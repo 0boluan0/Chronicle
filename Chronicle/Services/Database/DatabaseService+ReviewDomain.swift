@@ -3196,7 +3196,7 @@ extension DatabaseService {
             sql: """
             DELETE FROM RawEvents
             WHERE ts >= ? AND ts < ?
-              AND type NOT IN ('tracking_paused', 'tracking_resumed');
+              AND type NOT IN ('tracking_paused', 'tracking_resumed', 'observation_ended');
             """,
             bindings: [rangeStart, rangeEnd]
         )

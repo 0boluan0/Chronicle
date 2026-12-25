@@ -926,23 +926,9 @@ final class AppState: ObservableObject {
 #endif
     }
 
-    private static var defaultIdleSuppressedBundleIDs: [String] {
-        [
-            "com.apple.Safari",
-            "com.google.Chrome",
-            "com.microsoft.edgemac",
-            "org.mozilla.firefox",
-            "com.apple.QuickTimePlayerX",
-            "org.videolan.vlc",
-            "com.colliderli.iina",
-            "com.apple.Preview",
-            "com.apple.iWork.Keynote",
-            "com.microsoft.Powerpoint",
-            "us.zoom.xos",
-            "com.microsoft.teams",
-            "com.microsoft.teams2"
-        ]
-    }
+    // Only an explicit user choice can keep a foreground app active indefinitely.
+    // Otherwise a forgotten browser tab or PDF could turn an absence into hours of work.
+    private static let defaultIdleSuppressedBundleIDs: [String] = []
 
     /// Publishes only authenticated SQLCipher rollback terminals that have not
     /// been explicitly acknowledged. Returning true lets the app bring the

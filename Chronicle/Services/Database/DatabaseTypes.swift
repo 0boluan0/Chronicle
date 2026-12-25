@@ -81,6 +81,9 @@ struct CompactionSegment {
     var end: Int64
     let originalStart: Int64
     let originalEnd: Int64
+    let windowTitle: String?
+    let userTagOverrideId: Int64?
+    let ruleTagId: Int64?
     let appName: String
     let bundleId: String?
     let tagId: Int64?
@@ -93,6 +96,9 @@ struct CompactionSegment {
         end = row.endTime
         originalStart = row.startTime
         originalEnd = row.endTime
+        windowTitle = row.windowTitle
+        userTagOverrideId = row.userTagOverrideId
+        ruleTagId = row.ruleTagId
         appName = row.appName
         bundleId = row.bundleId
         tagId = row.tagId

@@ -160,6 +160,17 @@ final class ActivityTracker {
     private var publishedPauseFailureMessage: String?
 
     private var observer: NSObjectProtocol?
+    private var availabilityObservers: [(NotificationCenter, NSObjectProtocol)] = []
+    // Multiple signals can overlap. A wake event alone must not resume a still locked Mac.
+    enum Interruption: Hashable { case systemSleep, displaySleep, inactiveSession, screenLocked }
+    private var interruptions = Set<Interruption>()
+
+    private var canObserveDesktop: Bool {
+        rawEventAcceptanceLock.lock()
+        defer { rawEventAcceptanceLock.unlock() }
+        return acceptsRawEvents && interruptions.isEmpty && !isStopped
+    }
+
     private var windowContextTimer: Timer?
     private var lastObservedBundleId: String?
     private var lastObservedWindowTitle: String?
@@ -462,6 +473,7 @@ final class ActivityTracker {
             }
             self?.handleActivation(app, immediate: false)
         }
+        observeDesktopAvailability()
         configureIdleDetection()
         startWindowContextPolling()
 
@@ -494,6 +506,7 @@ final class ActivityTracker {
         // behind the final eventQueue barrier and recreate a session after the flush.
         rawEventAcceptanceLock.lock()
         isStopped = true
+        interruptions.removeAll()
         rawEventLifecycleGeneration = lifecycleGeneration
         acceptsRawEvents = false
         // Production stop time is captured only after acceptance is closed. An event that won
@@ -503,6 +516,8 @@ final class ActivityTracker {
         rawEventAcceptanceLock.unlock()
         acceptanceClosed?()
 
+        for (center, token) in availabilityObservers { center.removeObserver(token) }
+        availabilityObservers.removeAll()
         if let observer {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
             self.observer = nil
@@ -587,11 +602,74 @@ final class ActivityTracker {
         rawEventAcceptanceLock.unlock()
     }
 
+    private func observeDesktopAvailability() {
+        let workspace = NSWorkspace.shared.notificationCenter
+        let distributed = DistributedNotificationCenter.default()
+        let signals: [(NotificationCenter, Notification.Name, Interruption, Bool)] = [
+            (workspace, NSWorkspace.willSleepNotification, .systemSleep, true),
+            (workspace, NSWorkspace.didWakeNotification, .systemSleep, false),
+            (workspace, NSWorkspace.screensDidSleepNotification, .displaySleep, true),
+            (workspace, NSWorkspace.screensDidWakeNotification, .displaySleep, false),
+            (workspace, NSWorkspace.sessionDidResignActiveNotification, .inactiveSession, true),
+            (workspace, NSWorkspace.sessionDidBecomeActiveNotification, .inactiveSession, false),
+            (distributed, Notification.Name("com.apple.screenIsLocked"), .screenLocked, true),
+            (distributed, Notification.Name("com.apple.screenIsUnlocked"), .screenLocked, false)
+        ]
+        for (center, name, reason, interrupted) in signals {
+            let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.setDesktopInterruption(reason, active: interrupted, at: Date())
+            }
+            availabilityObservers.append((center, token))
+        }
+    }
+
+    /// Desktop interruptions end an observation, never the user's recording preference.
+    /// Keep a timestamp-only boundary for raw replay and stop the live session even if the
+    /// insert fails. Subsequent reads and activations are serialized behind the close.
+    func setDesktopInterruption(_ reason: Interruption, active: Bool, at time: Date) {
+        rawEventAcceptanceLock.lock()
+        guard !isStopped else { rawEventAcceptanceLock.unlock(); return }
+        let wasAvailable = interruptions.isEmpty
+        if active { interruptions.insert(reason) } else { interruptions.remove(reason) }
+        let available = interruptions.isEmpty
+        let accepting = acceptsRawEvents
+        guard available != wasAvailable else { rawEventAcceptanceLock.unlock(); return }
+        if !available, accepting {
+            let event = RawEvent(id: nil, timestamp: Int64(time.timeIntervalSince1970),
+                                 type: .observationEnded, bundleId: nil, appName: nil,
+                                 windowTitle: nil, payload: nil)
+            eventQueue.async { [self] in
+                let closed = DispatchSemaphore(value: 0)
+                rawEventInserter(event) { [self] result in
+                    if case .failure = result {
+                        AppLogger.log("Could not persist desktop interruption", category: "tracker")
+                    }
+                    normalizer.pauseTracking(at: time) { _ in closed.signal() }
+                }
+                closed.wait()
+            }
+        }
+        rawEventAcceptanceLock.unlock()
+        guard startsRuntimeProducers else { return }
+        lastObservedBundleId = nil
+        lastObservedWindowTitle = nil
+        lastSessionCheckpointAt = nil
+        if !available {
+            queue.async { [weak self] in self?.idleDetector?.stop() }
+            clearIdleStatus()
+        } else if accepting, !appState.trackingPaused {
+            if let app = NSWorkspace.shared.frontmostApplication {
+                handleActivation(app, immediate: true)
+            }
+            setIdleDetectionEnabled(appState.idleDetectionEnabled)
+        }
+    }
+
     private func handleActivation(_ app: NSRunningApplication, immediate: Bool) {
         // Preserve the privacy boundary before asking Accessibility for any title. The shared
         // ingest repeats this check under admission so a concurrent pause cannot persist the
         // already privacy-filtered observation either.
-        guard !appState.trackingPaused else { return }
+        guard canObserveDesktop, !appState.trackingPaused else { return }
         let appName = app.localizedName ?? app.bundleIdentifier ?? "Unknown"
         let bundleId = app.bundleIdentifier
         let windowTitle = capturedWindowTitle(bundleId: bundleId)
@@ -633,7 +711,7 @@ final class ActivityTracker {
         }
 
         rawEventAcceptanceLock.lock()
-        guard acceptsRawEvents else {
+        guard acceptsRawEvents, interruptions.isEmpty else {
             rawEventAcceptanceLock.unlock()
             return false
         }
@@ -665,6 +743,7 @@ final class ActivityTracker {
     }
 
     private func observeWindowContextChange() {
+        guard canObserveDesktop else { return }
         checkpointCurrentSessionIfNeeded()
 
         guard !appState.trackingPaused,
@@ -878,7 +957,7 @@ final class ActivityTracker {
 
     private func setIdleDetectionEnabled(_ enabled: Bool) {
         queue.async { [self] in
-            if enabled && !appState.trackingPaused {
+            if enabled && canObserveDesktop && !appState.trackingPaused {
                 idleDetector?.start()
             } else {
                 idleDetector?.stop()
@@ -917,7 +996,7 @@ final class ActivityTracker {
     private func rebuildIdleDetector(startIfEnabled enabled: Bool) {
         idleDetector?.stop()
         idleDetector = makeIdleDetector()
-        if enabled && !appState.trackingPaused {
+        if enabled && canObserveDesktop && !appState.trackingPaused {
             idleDetector?.start()
         }
     }
@@ -939,14 +1018,16 @@ final class ActivityTracker {
 
         detector.onStateChange = { [weak self] (state: IdleDetector.State, idleSeconds: TimeInterval) in
             guard let self else { return }
-            self.handleIdleStateChange(state, idleSeconds: idleSeconds)
+            DispatchQueue.main.async { [weak self] in
+                self?.handleIdleStateChange(state, idleSeconds: idleSeconds)
+            }
         }
 
         return detector
     }
 
     private func handleIdleStateChange(_ state: IdleDetector.State, idleSeconds: TimeInterval) {
-        guard !appState.trackingPaused else { return }
+        guard canObserveDesktop, !appState.trackingPaused else { return }
         let now = Date()
         if state == .idle {
             let payload = RawEventPayload.idle(idleSeconds: idleSeconds).toJSONString()
@@ -1058,7 +1139,7 @@ final class ActivityTracker {
     @discardableResult
     private func enqueueRawEvent(_ event: RawEvent, process: @escaping () -> Void) -> Bool {
         rawEventAcceptanceLock.lock()
-        guard acceptsRawEvents else {
+        guard acceptsRawEvents, interruptions.isEmpty else {
             rawEventAcceptanceLock.unlock()
             return false
         }
@@ -1276,7 +1357,7 @@ final class ActivityTracker {
         if startsRuntimeProducers, let app = NSWorkspace.shared.frontmostApplication {
             handleActivation(app, immediate: true)
         }
-        if startsRuntimeProducers, appState.idleDetectionEnabled {
+        if startsRuntimeProducers, canObserveDesktop, appState.idleDetectionEnabled {
             queue.async {
                 self.idleDetector?.start()
             }

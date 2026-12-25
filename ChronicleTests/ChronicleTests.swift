@@ -1330,6 +1330,7 @@ final class ChronicleTests: XCTestCase {
         end: Int64,
         appName: String,
         bundleId: String? = nil,
+        windowTitle: String? = nil,
         tagId: Int64? = nil
     ) throws -> Int64 {
         try awaitResult("insert test activity") { completion in
@@ -1337,7 +1338,7 @@ final class ChronicleTests: XCTestCase {
                 start: start,
                 end: end,
                 appName: appName,
-                windowTitle: nil,
+                windowTitle: windowTitle,
                 isIdle: false,
                 tagId: tagId,
                 bundleId: bundleId,
@@ -1506,6 +1507,57 @@ final class ChronicleTests: XCTestCase {
         let rows = fetchActivities(db: db, rangeStart: 1000, rangeEnd: 1200)
         XCTAssertEqual(rows.count, 3)
         XCTAssertTrue(rows.allSatisfy { $0.endTime >= $0.startTime })
+    }
+
+    func testLiveTrackerWaitsForBothWakeAndUnlockBeforeObservingAgain() {
+        let db = makeTestDatabase("sleep-and-lock")
+        let normalizer = SessionNormalizer.makeTestInstance(database: db)
+        let tracker = ActivityTracker.makeTestInstance(
+            normalizer: normalizer,
+            rawEventInserter: { db.insertRawEvent($0, completion: $1) },
+            pauseBoundaryCheckpointStore: TestPauseBoundaryCheckpointStore(),
+            startsRuntimeProducers: false
+        )
+        func observe(_ time: Int64) -> Bool {
+            tracker.ingestForegroundObservationsForTesting([
+                ForegroundApplicationObservation(timestamp: time, bundleIdentifier: "com.apple.Safari",
+                                                 appName: "Safari", windowTitle: "ST447")
+            ], immediate: true)
+        }
+        AppState.shared.trackingPaused = false
+        XCTAssertTrue(observe(1_000))
+        tracker.setDesktopInterruption(.screenLocked, active: true, at: Date(timeIntervalSince1970: 1_060))
+        tracker.setDesktopInterruption(.systemSleep, active: true, at: Date(timeIntervalSince1970: 1_070))
+        XCTAssertFalse(observe(2_000))
+        tracker.setDesktopInterruption(.systemSleep, active: false, at: Date(timeIntervalSince1970: 4_000))
+        XCTAssertFalse(observe(4_010))
+        tracker.setDesktopInterruption(.screenLocked, active: false, at: Date(timeIntervalSince1970: 4_120))
+        XCTAssertTrue(observe(4_120))
+        tracker.stop(at: Date(timeIntervalSince1970: 4_180))
+        let rows = fetchActivities(db: db, rangeStart: 1_000, rangeEnd: 4_200).sorted { $0.startTime < $1.startTime }
+        XCTAssertEqual(rows.map(\.startTime), [1_000, 4_120])
+        XCTAssertEqual(rows.map(\.endTime), [1_060, 4_180])
+    }
+
+    func testScreenOffEndsObservationWithoutChangingTheUserPausePreference() throws {
+        let db = makeTestDatabase("screen-off-replay")
+        let endObservation = try XCTUnwrap(RawEventType(rawValue: "observation_ended"))
+        func activation(_ time: Int64) -> RawEvent {
+            RawEvent(id: nil, timestamp: time, type: .appActivated, bundleId: "com.apple.Safari",
+                     appName: "Safari", windowTitle: "ST447", payload: nil)
+        }
+        insertRawEvents([
+            activation(100),
+            RawEvent(id: nil, timestamp: 160, type: endObservation, bundleId: nil,
+                     appName: nil, windowTitle: nil, payload: nil),
+            activation(10_000)
+        ], into: db)
+        _ = rebuild(db: db, rangeStart: 100, rangeEnd: 10_060)
+        let rows = fetchActivities(db: db, rangeStart: 100, rangeEnd: 10_060)
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertEqual(rows.map { $0.endTime - $0.startTime }.sorted(), [60, 60])
+        let control = try awaitResult("latest pause state") { db.fetchLatestCaptureControlEvent(completion: $0) }.get()
+        XCTAssertNil(control)
     }
 
     func testReplayTrackingPauseBoundarySplitsSameAppSession() {
@@ -10364,6 +10416,25 @@ final class ChronicleTests: XCTestCase {
         XCTAssertEqual(rows.first?.endTime, base + 100)
     }
 
+    func testCompactionPreservesSubjectChangesInsideOneBrowser() throws {
+        let db = makeTestDatabase("compaction-window-subjects")
+        let start = Int64(Date().timeIntervalSince1970) - 600
+        let titles = ["ST447 lecture", "YouTube", "YouTube", "ST445 coursework"]
+        for (index, title) in titles.enumerated() {
+            let time = start + Int64(index) * 100
+            _ = try insertTestActivity(db: db, start: time, end: time + 100,
+                                       appName: "Safari", bundleId: "com.apple.Safari", windowTitle: title)
+        }
+        let summary = try awaitResult("compact adjacent browser tabs") { completion in
+            db.compactRecentActivities(days: 1, minDurationSeconds: 5, mergeGapSeconds: 3, completion: completion)
+        }.get()
+        XCTAssertEqual(summary.mergedCount, 1)
+        let rows = fetchActivities(db: db, rangeStart: start, rangeEnd: start + 400)
+            .sorted { $0.startTime < $1.startTime }
+        XCTAssertEqual(rows.compactMap(\.windowTitle), ["ST447 lecture", "YouTube", "ST445 coursework"])
+        XCTAssertEqual(rows.map { $0.endTime - $0.startTime }, [100, 200, 100])
+    }
+
     func testCompactionDoesNotMergeSameAppAcrossPauseBoundary() throws {
         let db = makeTestDatabase("compaction-pause-boundary")
         let base = Int64(Date().timeIntervalSince1970) - 600
@@ -12139,6 +12210,9 @@ final class ChronicleTests: XCTestCase {
 
         let state = AppState.makeTestInstance(defaults: defaults)
         XCTAssertTrue(state.usesRecommendedTrackingSettings)
+        XCTAssertEqual(state.idleSuppressedBundleIDs, [], "An open browser must not exempt the Mac from idle detection.")
+        state.idleSuppressedBundleIDs = ["com.example.meet"]
+        XCTAssertEqual(AppState.makeTestInstance(defaults: defaults).idleSuppressedBundleIDs, ["com.example.meet"])
 
         state.trackingAggregationEnabled = false
         state.minSessionDurationSeconds = 12

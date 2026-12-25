@@ -398,7 +398,7 @@ extension DatabaseService {
         let sql = """
         SELECT ts
         FROM RawEvents
-        WHERE type = ? AND ts >= ? AND ts <= ?
+        WHERE type IN (?, 'observation_ended') AND ts >= ? AND ts <= ?
         ORDER BY ts ASC, id ASC;
         """
         var statement: OpaquePointer?
@@ -1169,7 +1169,10 @@ extension DatabaseService {
     }
 
     func segmentsMatch(_ lhs: CompactionSegment, _ rhs: CompactionSegment) -> Bool {
-        guard lhs.isIdle == rhs.isIdle else { return false }
+        // Once merged, the second tab's title and classification provenance cannot be recovered
+        // from Activities. Keep the same boundary that the live and replay paths respect.
+        guard lhs.isIdle == rhs.isIdle, lhs.windowTitle == rhs.windowTitle,
+              lhs.userTagOverrideId == rhs.userTagOverrideId, lhs.ruleTagId == rhs.ruleTagId else { return false }
         let bundleMatch: Bool
         if let lhsBundle = lhs.bundleId, let rhsBundle = rhs.bundleId {
             bundleMatch = lhsBundle == rhsBundle
@@ -1197,7 +1200,7 @@ extension DatabaseService {
         let sql = """
         SELECT 1
         FROM RawEvents
-        WHERE type = ? AND ts >= ? AND ts <= ?
+        WHERE type IN (?, 'observation_ended') AND ts >= ? AND ts <= ?
         LIMIT 1;
         """
         var statement: OpaquePointer?

@@ -250,7 +250,7 @@ final class SessionNormalizer {
                     isIdle: false,
                     start: event.timestamp
                 )
-            case .trackingPaused:
+            case .trackingPaused, .observationEnded:
                 try closeCurrentSession(at: event.timestamp)
                 state.currentAppName = nil
                 state.isIdle = false
@@ -370,6 +370,8 @@ final class SessionNormalizer {
                 frontmostBundleId: event.bundleId,
                 frontmostWindowTitle: event.windowTitle
             )
+        case .observationEnded:
+            pauseTracking(at: Date(timeIntervalSince1970: TimeInterval(event.timestamp)))
         case .trackingPaused:
             flushCurrentSession(
                 timestamp: Date(timeIntervalSince1970: TimeInterval(event.timestamp))
