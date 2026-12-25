@@ -10416,6 +10416,74 @@ final class ChronicleTests: XCTestCase {
         XCTAssertEqual(rows.first?.endTime, base + 100)
     }
 
+    func testTimeCorrectionIsExplicitAtomicAndOptionalForMatchingFutureWindows() throws {
+        let db = makeTestDatabase("time-correction")
+        func add(_ time: Int64, title: String) throws {
+            _ = try insertTestActivity(db: db, start: time, end: time + 120, appName: "Safari",
+                                       bundleId: "com.apple.Safari", windowTitle: title)
+        }
+        func estimate() throws -> TimeEstimate {
+            try awaitResult("read estimates") {
+                db.fetchTimeEstimate(start: 1_000, end: 2_000, includeReading: true, completion: $0)
+            }.get()
+        }
+        try add(1_000, title: "Course portal")
+        let original = try XCTUnwrap(estimate().slices.first?.source)
+        try awaitResult("correct one record") {
+            db.correctTime(original, edit: .set(.study, "Linear algebra", remember: true), completion: $0)
+        }.get()
+        let stale = awaitResult("stale correction") {
+            db.correctTime(original, edit: .set(.light, "Stale", remember: true), completion: $0)
+        }
+        XCTAssertThrowsError(try stale.get())
+        try add(1_120, title: "Course portal")
+        try add(1_240, title: "Another window")
+        let time = try estimate()
+        XCTAssertEqual(time.learning, 240)
+        XCTAssertEqual(time.seconds(.other), 120)
+        XCTAssertEqual(time.subjects.first?.subject, .named("Linear algebra"))
+        XCTAssertEqual(time.slices.map(\.label.basis), [.tag, .tag, .unclear])
+        let tags = try awaitResult("settings") { db.fetchTags(completion: $0) }.get()
+        XCTAssertFalse(tags.contains { $0.name.contains("Stale") })
+        let current = try XCTUnwrap(time.slices.last?.source)
+        try awaitResult("one record only") {
+            db.correctTime(current, edit: .set(.practice, "Writing", remember: false), completion: $0)
+        }.get()
+        let changed = try XCTUnwrap(estimate().slices.last?.source)
+        XCTAssertEqual(try estimate().seconds(.practice), 120)
+        try awaitResult("return to automatic") {
+            db.correctTime(changed, edit: .automatic, completion: $0)
+        }.get()
+        XCTAssertEqual(try estimate().seconds(.other), 120)
+    }
+
+    func testMonthWithoutReviewUsesRecordedActivityInsteadOfDefaultBrowserTags() throws {
+        let db = makeTestDatabase("automatic-month")
+        let start: Int64 = 1_750_032_000
+        for day in 0..<30 {
+            let t = start + Int64(day) * 86_400
+            for (index, title) in ["ST447 Moodle", "Funny cats — YouTube", nil].enumerated() {
+                let offset = Int64(index) * 600
+                _ = try insertTestActivity(db: db, start: t + offset, end: t + offset + 600,
+                                           appName: "Safari", bundleId: "com.apple.Safari", windowTitle: title)
+            }
+            _ = try insertTestActivity(db: db, start: t + 1_800, end: t + 3_600,
+                                       appName: "Xcode", bundleId: "com.apple.dt.Xcode", windowTitle: "Atlas — Main.swift")
+        }
+
+        let time = try awaitResult("unattended month") { completion in
+            db.fetchTimeEstimate(start: start, end: start + 30 * 86_400, includeReading: true,
+                                 completion: completion)
+        }.get()
+        XCTAssertEqual(time.observed, 30 * 3_600)
+        XCTAssertEqual(time.learning, 5 * 3_600)
+        XCTAssertEqual(time.seconds(.project), 15 * 3_600)
+        XCTAssertEqual(time.seconds(.other), 5 * 3_600)
+        XCTAssertEqual(time.seconds(.leisure), 5 * 3_600)
+        XCTAssertEqual(time.subjects.map(\.subject), [.named("Atlas"), .named("ST447")])
+        XCTAssertNil(time.reviewCheckpoint)
+    }
+
     func testCompactionPreservesSubjectChangesInsideOneBrowser() throws {
         let db = makeTestDatabase("compaction-window-subjects")
         let start = Int64(Date().timeIntervalSince1970) - 600

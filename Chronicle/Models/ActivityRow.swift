@@ -7,7 +7,7 @@
 
 import Foundation
 
-struct ActivityRow: Identifiable {
+nonisolated struct ActivityRow: Identifiable, Equatable, Sendable {
     let id: Int64
     let startTime: Int64
     let endTime: Int64

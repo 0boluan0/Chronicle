@@ -21,6 +21,7 @@
 		D1A600000000000000000001 /* DiagnosticsPackageServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A600000000000000000002 /* DiagnosticsPackageServiceTests.swift */; };
 		E71000000000000000000001 /* SQLCipherDatabaseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E71000000000000000000002 /* SQLCipherDatabaseTests.swift */; };
 		E71000000000000000000003 /* ExportHistoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E71000000000000000000004 /* ExportHistoryTests.swift */; };
+		F23810000000000000000001 /* TimeEstimateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F23810000000000000000002 /* TimeEstimateTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -55,6 +56,7 @@
 		D1A600000000000000000002 /* DiagnosticsPackageServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsPackageServiceTests.swift; sourceTree = "<group>"; };
 		E71000000000000000000002 /* SQLCipherDatabaseTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SQLCipherDatabaseTests.swift; sourceTree = "<group>"; };
 		E71000000000000000000004 /* ExportHistoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExportHistoryTests.swift; sourceTree = "<group>"; };
+		F23810000000000000000002 /* TimeEstimateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimeEstimateTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -100,6 +102,7 @@
 				D1A600000000000000000002 /* DiagnosticsPackageServiceTests.swift */,
 				E71000000000000000000002 /* SQLCipherDatabaseTests.swift */,
 				E71000000000000000000004 /* ExportHistoryTests.swift */,
+				F23810000000000000000002 /* TimeEstimateTests.swift */,
 				82E20EE77BC7500257ADC66F /* Fixtures */,
 			);
 			path = ChronicleTests;
@@ -320,6 +323,7 @@
 				D1A600000000000000000001 /* DiagnosticsPackageServiceTests.swift in Sources */,
 				E71000000000000000000001 /* SQLCipherDatabaseTests.swift in Sources */,
 				E71000000000000000000003 /* ExportHistoryTests.swift in Sources */,
+				F23810000000000000000001 /* TimeEstimateTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -137,7 +137,7 @@ final class DatabaseService {
         ("System", "#9B9B9B"),
         ("Uncategorized", "#B0B0B0")
     ]
-    static let defaultAppMappings: [String: (name: String, tagName: String)] = [
+    nonisolated static let defaultAppMappings: [String: (name: String, tagName: String)] = [
         "com.apple.dt.Xcode": ("Xcode", "Coding"),
         "com.microsoft.VSCode": ("Visual Studio Code", "Coding"),
         "com.microsoft.VSCodeInsiders": ("VS Code Insiders", "Coding"),

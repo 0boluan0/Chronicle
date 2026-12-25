@@ -1,0 +1,177 @@
+import XCTest
+@testable import Chronicle
+
+final class TimeEstimateTests: XCTestCase {
+    private func row(_ id: Int64, _ start: Int64, _ end: Int64,
+                     _ app: String = "Safari", _ title: String? = nil,
+                     tag: Int64? = nil, idle: Bool = false) -> ActivityRow {
+        ActivityRow(id: id, startTime: start, endTime: end, appName: app, bundleId: nil,
+                    windowTitle: title, isIdle: idle, tagId: tag, ruleTagId: nil,
+                    userTagOverrideId: nil, effectiveTagId: tag)
+    }
+
+    func testUnreviewedTimeFollowsTheCourseAcrossAppsWithoutChargingMailOrEntertainment() {
+        let result = TimeEstimate.calculate(activities: [
+            row(1, 0, 900, "Safari", "ST447 · Introduction to bootstrap — Moodle"),
+            row(2, 900, 1_500, "Preview", "ST447-Lecture4.pdf"),
+            row(3, 1_500, 1_800, "Mail", "Re: ST447 lecture"),
+            row(4, 1_800, 2_400, "Safari", "Funny cats - YouTube"),
+            row(5, 2_400, 2_700, "Safari", "Machine Learning lecture 1 | YouTube"),
+            row(6, 2_700, 3_000, "Anki"),
+            row(7, 3_000, 3_600, "Xcode", "ProjectAtlas — Main.swift")
+        ], tags: [], start: 0, end: 3_600)
+        XCTAssertEqual(result.seconds(.study), 1_800)
+        XCTAssertEqual(result.seconds(.practice), 300)
+        XCTAssertEqual(result.seconds(.project), 600)
+        XCTAssertEqual(result.seconds(.light), 300)
+        XCTAssertEqual(result.seconds(.leisure), 600)
+        XCTAssertEqual(result.invested, 2_700)
+        XCTAssertEqual(result.learning, 2_100)
+        XCTAssertEqual(result.subjects.first?.subject, .named("ST447"))
+        XCTAssertEqual(result.subjects.first?.seconds, 1_500)
+        XCTAssertTrue(result.subjects.contains { $0.subject == .named("ProjectAtlas") && $0.seconds == 600 })
+        XCTAssertEqual(result.observed, 3_600)
+    }
+}
+
+extension TimeEstimateTests {
+    func testEverySecondHasOneOwnerEvenWithOverlapsGapsAndIdle() {
+        let rows = [row(1, 0, 600, "Safari", "ST447 — Lecture"),
+                    row(2, 50, 200, "Mail"),
+                    row(3, 100, 150, idle: true), row(4, 120, 130, "Anki"),
+                    row(5, 200, 200), row(6, 400, 300),
+                    row(7, 800, 1_200, "Xcode"), row(8, 800, 1_200, "Anki")]
+        for input in [rows, Array(rows.reversed())] {
+            let value = TimeEstimate.calculate(activities: input, tags: [], start: 10, end: 900)
+            XCTAssertEqual(value.observed, 690)
+            XCTAssertEqual(value.active, 640)
+            XCTAssertEqual(value.seconds(.study), 440)
+            XCTAssertEqual(value.seconds(.light), 100)
+            XCTAssertEqual(value.seconds(.practice), 100)
+            XCTAssertEqual(value.seconds(.idle), 50)
+            XCTAssertTrue(zip(value.slices, value.slices.dropFirst()).allSatisfy { $0.end <= $1.start })
+        }
+    }
+
+    func testAnUnattendedAgentIsNotCountedDuringIdle() {
+        let result = TimeEstimate.calculate(activities: [
+            row(1, 0, 300, "Codex"), row(2, 300, 11_000, "Idle", idle: true),
+            row(3, 11_000, 11_050, "Codex")
+        ], tags: [], start: 0, end: 11_050)
+        XCTAssertEqual(result.seconds(.project), 350)
+        XCTAssertEqual(result.seconds(.idle), 10_700)
+    }
+}
+
+extension TimeEstimateTests {
+    func testTitleAndTagSignalsWorkWithChineseEnglishAndPrivacyModes() {
+        let samples: [(String, String?, String?, TimeKind, TimeSubject?)] = [
+            ("Safari", "ST 447 — Moodle", nil, .study, .named("ST447")),
+            ("预览", "ic447-lecture-2.pdf", nil, .study, .named("IC447")),
+            ("Chrome", "量子力学公开课 - 哔哩哔哩", nil, .study, .topic(.quantum)),
+            ("Safari", "第八讲 机器学习 | YouTube", nil, .study, .topic(.machineLearning)),
+            ("Safari", "Calculus lecture 5 - YouTube", nil, .study, .topic(.course)),
+            ("Safari", "Inbox (4) - Gmail", nil, .light, .topic(.mail)),
+            ("Safari", "Re: ST447 review - Gmail", nil, .light, .topic(.mail)),
+            ("Safari", "Quantum of Solace • Netflix", nil, .leisure, nil),
+            ("Safari", "An evening walk | 哔哩哔哩", nil, .leisure, nil),
+            ("Safari", "HTTP 404", nil, .other, nil),
+            ("Safari", "IMG_602.jpeg", nil, .other, nil),
+            ("Safari", "ISO 9001", nil, .other, nil),
+            ("Safari", "sha256:ST447 — Machine Learning", nil, .other, nil),
+            ("Safari", "length:447", nil, .other, nil),
+            ("Safari", nil, "ST445", .study, .named("ST445")),
+            ("Safari", "YouTube", "Study / Econometrics", .study, .named("Econometrics")),
+            ("Safari", "ST447", "休闲 / 球赛", .leisure, .named("球赛")),
+            ("Safari", nil, "实务 / 报销", .light, .named("报销")),
+            ("Preview", nil, nil, .other, nil),
+            ("Code", "index.ts — Atlas — Visual Studio Code", nil, .project, .named("Atlas")),
+            ("Safari", "Issue #42 · acme/Orbit · GitHub", nil, .project, .named("acme/Orbit")),
+            ("Safari", "Neural networks | arXiv.org", nil, .study, .topic(.machineLearning)),
+            ("开口练", nil, nil, .practice, nil),
+            ("Safari", "LeetCode - Two Sum", nil, .practice, nil),
+            ("微信", nil, nil, .light, nil),
+            ("Safari", "ST447 exercises | Moodle", "Browsing", .study, .named("ST447")),
+            ("Unknown", nil, nil, .other, nil)
+        ]
+        for (app, title, tag, kind, subject) in samples {
+            let label = TimeClassifier.label(for: row(1, 0, 30, app, title), tag: tag)
+            XCTAssertEqual(label.kind, kind, "Unexpected activity kind for \(app), \(title ?? tag ?? "—")")
+            if let subject { XCTAssertEqual(label.subject, subject, "Unexpected subject for \(app)") }
+        }
+    }
+}
+
+extension TimeEstimateTests {
+    func testReadingRequiresMatchingTitlesOnBothSidesAndAReasonableInterval() {
+        let rows = [row(1, 0, 300, "Preview", "ST447 lecture 4.pdf"),
+                    row(2, 300, 1_200, "Idle", idle: true),
+                    row(3, 1_200, 1_300, "Preview", "ST447 lecture 4.pdf")]
+        let time = TimeEstimate.calculate(activities: rows, tags: [], start: 0, end: 1_300)
+        XCTAssertEqual(time.seconds(.study), 1_300)
+        XCTAssertEqual(time.slices.filter { $0.label.basis == .reading }.first?.seconds, 900)
+        for last in [row(3, 1_200, 1_300, "Preview", "ST447 another.pdf"),
+                     row(3, 1_200, 1_300, "Safari", "ST447 lecture 4.pdf"),
+                     row(3, 1_300, 1_400, "Preview", "ST447 lecture 4.pdf")] {
+            let different = TimeEstimate.calculate(activities: Array(rows.prefix(2)) + [last],
+                                                   tags: [], start: 0, end: 1_400)
+            XCTAssertEqual(different.seconds(.idle), 900)
+        }
+        let open = TimeEstimate.calculate(activities: Array(rows.prefix(2)), tags: [], start: 0, end: 1_200)
+        XCTAssertEqual(open.seconds(.idle), 900)
+        let dayPart = TimeEstimate.calculate(activities: rows, tags: [], start: 650, end: 1_200)
+        XCTAssertEqual(dayPart.seconds(.study), 550)
+        let away = TimeEstimate.calculate(activities: [rows[0], row(2, 300, 3_600, idle: true),
+            row(3, 3_600, 3_660, "Preview", "ST447 lecture 4.pdf")], tags: [], start: 0, end: 3_660)
+        XCTAssertEqual(away.seconds(.idle), 3_300)
+    }
+
+    func testContextJoinsBriefToolsButRespectsMailIdleMissingTimeAndProjectChanges() {
+        let rows = [
+            row(1, 0, 600, "Safari", "ST447 lecture 1"),
+            row(2, 600, 650, "Calculator"), row(3, 650, 690, "Codex"),
+            row(4, 690, 1_200, "Preview", "ST447 lecture 1.pdf"),
+            row(5, 1_200, 1_260, "Mail"), row(6, 1_260, 1_330, "Safari", "ST447"),
+            row(7, 1_330, 1_399, "Calculator"), row(8, 1_400, 1_500, "Safari", "ST447"),
+            row(9, 1_500, 1_550, "Calculator"), row(10, 1_550, 1_620, "Safari", "ST445")
+        ]
+        let result = TimeEstimate.calculate(activities: rows, tags: [], start: 0, end: 1_620)
+        XCTAssertEqual(result.slices.filter { $0.label.basis == .context }.map(\.source.id), [2, 3])
+        XCTAssertEqual(result.seconds(.light), 60)
+        XCTAssertEqual(result.seconds(.other), 119)
+        XCTAssertEqual(result.seconds(.study), 1_440)
+        XCTAssertEqual(result.subjects.first?.seconds, 1_370)
+    }
+}
+
+extension TimeEstimateTests {
+    func testPauseInvalidatesReadingAndStrictModeKeepsRecordedIdle() {
+        let rows = [row(1, 0, 300, "Preview", "ST447 - Lecture.pdf"),
+                    row(2, 300, 900, idle: true),
+                    row(3, 900, 1_000, "Preview", "ST447 - Lecture.pdf")]
+        for value in [
+            TimeEstimate.calculate(activities: rows, tags: [], start: 0, end: 1_000, boundaries: [650]),
+            TimeEstimate.calculate(activities: rows, tags: [], start: 0, end: 1_000, includeReading: false)
+        ] {
+            XCTAssertEqual(value.reading, 0)
+            XCTAssertEqual(value.seconds(.idle), 600)
+        }
+    }
+
+    func testDayAndMonthTotalsConserveSecondsThroughLondonDaylightSaving() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Europe/London"))
+        let date = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: 1)))
+        let start = Int64(date.timeIntervalSince1970)
+        let end = start + 31 * 86_400 - 3_600
+        let result = TimeEstimate.calculate(activities: [row(1, start - 60, end + 10, "Xcode")],
+                                            tags: [], start: start, end: end)
+        let days = result.buckets(by: .day, calendar: calendar)
+        XCTAssertEqual(days.count, 31)
+        XCTAssertEqual(days[28].invested, 23 * 3_600)
+        XCTAssertEqual(days.reduce(0) { $0 + $1.invested }, result.invested)
+        XCTAssertEqual(result.buckets(by: .month, calendar: calendar).map(\.invested), [end - start])
+        let empty = TimeEstimate.calculate(activities: [], tags: [], start: start, end: end)
+        XCTAssertTrue(empty.buckets(by: .day, calendar: calendar).allSatisfy { $0.observed == 0 })
+    }
+}
