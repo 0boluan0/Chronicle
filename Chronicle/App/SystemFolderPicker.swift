@@ -7,12 +7,46 @@
 
 import AppKit
 
+nonisolated struct SystemFolderPickerPresentationTicket: Equatable, Sendable {
+    let id: UUID
+}
+
+/// Keeps folder selection single-flight across every Chronicle window. Without a
+/// process-wide gate, a second click while a sheet is attached falls back to a
+/// separate app-modal panel and the two callbacks can apply in an arbitrary order.
+nonisolated struct SystemFolderPickerPresentationState: Equatable, Sendable {
+    private(set) var activeTicket: SystemFolderPickerPresentationTicket?
+
+    var isPresenting: Bool {
+        activeTicket != nil
+    }
+
+    mutating func begin(
+        id: UUID = UUID()
+    ) -> SystemFolderPickerPresentationTicket? {
+        guard activeTicket == nil else { return nil }
+        let ticket = SystemFolderPickerPresentationTicket(id: id)
+        activeTicket = ticket
+        return ticket
+    }
+
+    mutating func finish(ticket: SystemFolderPickerPresentationTicket) -> Bool {
+        guard activeTicket == ticket else { return false }
+        activeTicket = nil
+        return true
+    }
+}
+
 @MainActor
 enum SystemFolderPicker {
+    private static var presentationState = SystemFolderPickerPresentationState()
+
     static func chooseFolder(
         prompt: String,
         onCompletion: @MainActor @escaping (URL?) -> Void
     ) {
+        guard let ticket = presentationState.begin() else { return }
+
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -21,16 +55,21 @@ enum SystemFolderPicker {
 
         NSApp.activate(ignoringOtherApps: true)
 
+        let finish: @MainActor (URL?) -> Void = { url in
+            guard presentationState.finish(ticket: ticket) else { return }
+            onCompletion(url)
+        }
+
         DispatchQueue.main.async {
             if let window = presentingWindow(), window.attachedSheet == nil {
                 panel.beginSheetModal(for: window) { response in
-                    onCompletion(response == .OK ? panel.url : nil)
+                    finish(response == .OK ? panel.url : nil)
                 }
                 return
             }
 
             let response = panel.runModal()
-            onCompletion(response == .OK ? panel.url : nil)
+            finish(response == .OK ? panel.url : nil)
         }
     }
 

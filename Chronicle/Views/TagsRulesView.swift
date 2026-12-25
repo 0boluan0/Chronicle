@@ -8,6 +8,125 @@
 import AppKit
 import SwiftUI
 
+nonisolated struct TaggingComposerDraft: Equatable, Sendable {
+    let text: String
+    let colorHex: String?
+
+    init(text: String, colorHex: String? = nil) {
+        self.text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.colorHex = colorHex?.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+nonisolated struct TaggingComposerSubmissionTicket: Equatable, Sendable {
+    let id: UUID
+    let draft: TaggingComposerDraft
+}
+
+/// Keeps category and rule composers single-flight while letting the user prepare the next
+/// draft. A completion may clear only the exact text (and category color) it submitted.
+nonisolated struct TaggingComposerSubmissionState: Equatable, Sendable {
+    private(set) var activeTicket: TaggingComposerSubmissionTicket?
+
+    var isSubmitting: Bool {
+        activeTicket != nil
+    }
+
+    mutating func begin(
+        draft: TaggingComposerDraft,
+        id: UUID = UUID()
+    ) -> TaggingComposerSubmissionTicket? {
+        guard activeTicket == nil else { return nil }
+        let ticket = TaggingComposerSubmissionTicket(id: id, draft: draft)
+        activeTicket = ticket
+        return ticket
+    }
+
+    mutating func finish(
+        ticket: TaggingComposerSubmissionTicket,
+        currentDraft: TaggingComposerDraft
+    ) -> Bool? {
+        guard activeTicket?.id == ticket.id else { return nil }
+        activeTicket = nil
+        return currentDraft == ticket.draft
+    }
+
+    mutating func fail(ticket: TaggingComposerSubmissionTicket) -> Bool {
+        guard activeTicket?.id == ticket.id else { return false }
+        activeTicket = nil
+        return true
+    }
+}
+
+nonisolated struct TagEditorDraftSnapshot: Equatable, Sendable {
+    let name: String
+    let colorHex: String?
+
+    init(name: String, colorHex: String?) {
+        self.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedColor = colorHex?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.colorHex = normalizedColor?.isEmpty == false ? normalizedColor : nil
+    }
+
+    init(tag: TagRow) {
+        self.init(name: tag.name, colorHex: tag.color)
+    }
+}
+
+nonisolated struct RuleEditorDraftSnapshot: Equatable, Sendable {
+    let name: String
+    let enabled: Bool
+    let matchBundleId: String?
+    let matchAppName: String?
+    let matchWindowTitle: String?
+    let matchMode: RuleMatchMode
+    let tagId: Int64?
+    let priority: Int
+
+    init(rule: RuleRow) {
+        self.init(
+            originalName: rule.name,
+            name: rule.name,
+            enabled: rule.enabled,
+            matchBundleId: rule.matchBundleId,
+            matchAppName: rule.matchAppName,
+            matchWindowTitle: rule.matchWindowTitle,
+            matchMode: rule.matchMode,
+            tagId: rule.tagId,
+            priority: rule.priority
+        )
+    }
+
+    init(
+        originalName: String,
+        name: String,
+        enabled: Bool,
+        matchBundleId: String?,
+        matchAppName: String?,
+        matchWindowTitle: String?,
+        matchMode: RuleMatchMode,
+        tagId: Int64?,
+        priority: Int
+    ) {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.name = trimmedName.isEmpty
+            ? originalName.trimmingCharacters(in: .whitespacesAndNewlines)
+            : trimmedName
+        self.enabled = enabled
+        self.matchBundleId = Self.normalized(matchBundleId)
+        self.matchAppName = Self.normalized(matchAppName)
+        self.matchWindowTitle = Self.normalized(matchWindowTitle)
+        self.matchMode = matchMode
+        self.tagId = tagId
+        self.priority = priority
+    }
+
+    private static func normalized(_ value: String?) -> String? {
+        let normalized = value?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return normalized?.isEmpty == false ? normalized : nil
+    }
+}
+
 private func tagsRulesActionLabel(_ title: String, systemImage: String) -> some View {
     ActionButtonLabel(title, systemImage: systemImage, fillsWidth: false)
 }
@@ -66,9 +185,23 @@ struct TagsRulesView: View {
 
     @AppStorage("preferences.tagsRules.selectedSection") private var selectedSectionRaw = Section.tags.rawValue
     let showHeader: Bool
+    let editSessionGeneration: Int
+    let onDepartureProtectionChange: (PreferencesDepartureProtection) -> Void
 
-    init(showHeader: Bool = true) {
+    @State private var tagsProtection = PreferencesDepartureProtection.clean
+    @State private var rulesProtection = PreferencesDepartureProtection.clean
+    @State private var localEditSessionGeneration = 0
+    @State private var pendingSectionRaw: String?
+    @State private var showsBlockedDepartureAlert = false
+
+    init(
+        showHeader: Bool = true,
+        editSessionGeneration: Int = 0,
+        onDepartureProtectionChange: @escaping (PreferencesDepartureProtection) -> Void = { _ in }
+    ) {
         self.showHeader = showHeader
+        self.editSessionGeneration = editSessionGeneration
+        self.onDepartureProtectionChange = onDepartureProtectionChange
     }
 
     var body: some View {
@@ -82,11 +215,62 @@ struct TagsRulesView: View {
             Group {
                 switch selection {
                 case .tags:
-                    TagsManagementView(showHeader: false)
+                    TagsManagementView(
+                        showHeader: false,
+                        onDepartureProtectionChange: { protection in
+                            tagsProtection = protection
+                        }
+                    )
+                    .id("tags:\(editSessionGeneration):\(localEditSessionGeneration)")
                 case .rules:
-                    RulesManagementView(showHeader: false)
+                    RulesManagementView(
+                        showHeader: false,
+                        onDepartureProtectionChange: { protection in
+                            rulesProtection = protection
+                        }
+                    )
+                    .id("rules:\(editSessionGeneration):\(localEditSessionGeneration)")
                 }
             }
+        }
+        .onAppear {
+            reportDepartureProtection()
+        }
+        .onDisappear {
+            onDepartureProtectionChange(.clean)
+        }
+        .onChange(of: effectiveDepartureProtection) { _, _ in
+            reportDepartureProtection()
+        }
+        .onChange(of: editSessionGeneration) { _, _ in
+            tagsProtection = .clean
+            rulesProtection = .clean
+            localEditSessionGeneration &+= 1
+        }
+        .confirmationDialog(
+            L("preferences.navigation.unsaved.title"),
+            isPresented: pendingSectionConfirmationBinding,
+            titleVisibility: .visible
+        ) {
+            Button(L("preferences.navigation.unsaved.discard"), role: .destructive) {
+                confirmPendingSection()
+            }
+            .accessibilityIdentifier("tagsRules.navigation.discard")
+
+            Button(L("preferences.navigation.unsaved.keep"), role: .cancel) {
+                pendingSectionRaw = nil
+            }
+            .accessibilityIdentifier("tagsRules.navigation.keepEditing")
+        } message: {
+            Text(L("preferences.navigation.unsaved.message"))
+        }
+        .alert(
+            L("preferences.navigation.busy.title"),
+            isPresented: $showsBlockedDepartureAlert
+        ) {
+            Button(L("preferences.navigation.unsaved.keep"), role: .cancel) {}
+        } message: {
+            Text(L("preferences.navigation.busy.message"))
         }
     }
 
@@ -132,7 +316,13 @@ struct TagsRulesView: View {
     }
 
     private var sectionModePicker: some View {
-        Picker("Section", selection: $selectedSectionRaw) {
+        Picker(
+            "Section",
+            selection: Binding(
+                get: { selectedSectionRaw },
+                set: { requestSection($0) }
+            )
+        ) {
             ForEach(Section.allCases) { section in
                 Text(section.titleKey).tag(section.rawValue)
             }
@@ -141,6 +331,58 @@ struct TagsRulesView: View {
         .tint(DesignSystem.Colors.accentSkyBlue)
         .frame(maxWidth: 340, alignment: .leading)
         .accessibilityIdentifier("tagsRules.modePicker")
+    }
+
+    private var effectiveDepartureProtection: PreferencesDepartureProtection {
+        switch selection {
+        case .tags:
+            return tagsProtection
+        case .rules:
+            return rulesProtection
+        }
+    }
+
+    private var pendingSectionConfirmationBinding: Binding<Bool> {
+        Binding(
+            get: { pendingSectionRaw != nil },
+            set: { isPresented in
+                if !isPresented {
+                    pendingSectionRaw = nil
+                }
+            }
+        )
+    }
+
+    private func requestSection(_ rawValue: String) {
+        guard pendingSectionRaw == nil,
+              !showsBlockedDepartureAlert else {
+            return
+        }
+        let decision = PreferencesDepartureGate.decision(
+            isLeaving: selectedSectionRaw != rawValue,
+            protection: effectiveDepartureProtection
+        )
+        switch decision {
+        case .proceed:
+            selectedSectionRaw = rawValue
+        case .confirmDiscard:
+            pendingSectionRaw = rawValue
+        case .stayInPresentedEditor, .waitUntilIdle:
+            showsBlockedDepartureAlert = true
+        }
+    }
+
+    private func confirmPendingSection() {
+        guard let rawValue = pendingSectionRaw else { return }
+        pendingSectionRaw = nil
+        tagsProtection = .clean
+        rulesProtection = .clean
+        localEditSessionGeneration &+= 1
+        selectedSectionRaw = rawValue
+    }
+
+    private func reportDepartureProtection() {
+        onDepartureProtectionChange(effectiveDepartureProtection)
     }
 
     private var sectionPickerSummary: some View {
@@ -192,12 +434,21 @@ struct TagsManagementView: View {
     @State private var lastActionMessage: StatusMessage?
     @State private var activeColorPopoverId: UUID?
     @State private var newTagPopoverId = UUID()
+    @State private var createState = TaggingComposerSubmissionState()
+    @State private var rowProtections: [Int64: PreferencesDepartureProtection] = [:]
+    @State private var savingTagIDs = Set<Int64>()
+    @State private var isRestoringStarterCategories = false
     @FocusState private var isTagNameFocused: Bool
 
     let showHeader: Bool
+    let onDepartureProtectionChange: (PreferencesDepartureProtection) -> Void
 
-    init(showHeader: Bool = true) {
+    init(
+        showHeader: Bool = true,
+        onDepartureProtectionChange: @escaping (PreferencesDepartureProtection) -> Void = { _ in }
+    ) {
         self.showHeader = showHeader
+        self.onDepartureProtectionChange = onDepartureProtectionChange
     }
 
     var body: some View {
@@ -221,7 +472,14 @@ struct TagsManagementView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onAppear {
+            reportDepartureProtection()
             reloadTags()
+        }
+        .onDisappear {
+            onDepartureProtectionChange(.clean)
+        }
+        .onChange(of: departureProtection) { _, _ in
+            reportDepartureProtection()
         }
     }
 
@@ -391,11 +649,16 @@ struct TagsManagementView: View {
             Button {
                 restoreStarterCategories()
             } label: {
-                tagsRulesActionLabel(L("tags.review.restore_starters"), systemImage: "arrow.clockwise")
+                if isRestoringStarterCategories {
+                    ProgressView().controlSize(.small)
+                } else {
+                    tagsRulesActionLabel(L("tags.review.restore_starters"), systemImage: "arrow.clockwise")
+                }
             }
             .buttonStyle(.borderedProminent)
             .tint(DesignSystem.Colors.accentSkyBlue)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .disabled(isRestoringStarterCategories)
             .accessibilityIdentifier("tags.review.restoreStarters")
         case .ready:
             Button {
@@ -458,7 +721,6 @@ struct TagsManagementView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .accessibilityIdentifier("tags.create.card")
     }
 
     private var tagComposerHeader: some View {
@@ -559,12 +821,18 @@ struct TagsManagementView: View {
         Button {
             addTag()
         } label: {
-            tagsRulesActionLabel(L("tags.create.add"), systemImage: "plus")
+            if createState.isSubmitting {
+                ProgressView()
+                    .controlSize(.small)
+            } else {
+                tagsRulesActionLabel(L("tags.create.add"), systemImage: "plus")
+            }
         }
         .buttonStyle(.borderedProminent)
         .tint(DesignSystem.Colors.accentSkyBlue)
-        .disabled(!tagComposerHasText)
+        .disabled(createState.isSubmitting || !tagComposerHasText)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityLabel(L("tags.create.add"))
         .accessibilityIdentifier("tags.create.add")
     }
 
@@ -582,6 +850,31 @@ struct TagsManagementView: View {
 
     private var tagComposerTone: DesignSystem.StatusTone {
         tagComposerHasText ? .success : .neutral
+    }
+
+    private var departureProtection: PreferencesDepartureProtection {
+        let composerColor = TagEditorDraftSnapshot(
+            name: "",
+            colorHex: newTagColorHex
+        ).colorHex
+        let defaultColor = TagEditorDraftSnapshot(
+            name: "",
+            colorHex: TagColorPalette.defaultHex
+        ).colorHex
+        let composer = PreferencesDepartureProtection(
+            hasUnsavedChanges: tagComposerHasText || composerColor != defaultColor,
+            hasPresentedEditor: activeColorPopoverId != nil,
+            isBusy: createState.isSubmitting
+                || !savingTagIDs.isEmpty
+                || isRestoringStarterCategories
+        )
+        return PreferencesDepartureProtection.combining(
+            [composer] + Array(rowProtections.values)
+        )
+    }
+
+    private func reportDepartureProtection() {
+        onDepartureProtectionChange(departureProtection)
     }
 
     private var tagLibrary: some View {
@@ -603,9 +896,17 @@ struct TagsManagementView: View {
                         ForEach(tags) { tag in
                             TagEditorRow(
                                 tag: tag,
+                                isSaving: savingTagIDs.contains(tag.id),
                                 activePopoverId: $activeColorPopoverId,
                                 onSave: updateTag,
-                                onDelete: { deleteTag(id: tag.id) }
+                                onDelete: { deleteTag(id: tag.id) },
+                                onDepartureProtectionChange: { protection in
+                                    if protection == .clean {
+                                        rowProtections.removeValue(forKey: tag.id)
+                                    } else {
+                                        rowProtections[tag.id] = protection
+                                    }
+                                }
                             )
                         }
                     }
@@ -736,9 +1037,17 @@ struct TagsManagementView: View {
                 switch result {
                 case .success(let rows):
                     self.tags = rows
+                    if self.lastActionMessage?.isError == true {
+                        self.lastActionMessage = nil
+                    }
                 case .failure(let error):
                     self.lastActionMessage = StatusMessage(
-                        text: String(format: L("tags.status.fetch_failed"), error.localizedDescription),
+                        text: UserFacingErrorMessage.loggedFormattedMessage(
+                            for: error,
+                            formatKey: "tags.status.fetch_failed",
+                            context: "Load categories failed",
+                            category: "db"
+                        ),
                         isError: true
                     )
                 }
@@ -755,7 +1064,9 @@ struct TagsManagementView: View {
 
     private func restoreStarterCategories() {
         let tagsToRestore = missingStarterTags
-        guard !tagsToRestore.isEmpty else { return }
+        guard !tagsToRestore.isEmpty,
+              !isRestoringStarterCategories else { return }
+        isRestoringStarterCategories = true
 
         let group = DispatchGroup()
         var restoredCount = 0
@@ -777,9 +1088,15 @@ struct TagsManagementView: View {
         }
 
         group.notify(queue: .main) {
+            self.isRestoringStarterCategories = false
             if let firstError {
                 self.lastActionMessage = StatusMessage(
-                    text: String(format: L("tags.status.restore_failed"), firstError.localizedDescription),
+                    text: UserFacingErrorMessage.loggedFormattedMessage(
+                        for: firstError,
+                        formatKey: "tags.status.restore_failed",
+                        context: "Restore starter categories failed",
+                        category: "db"
+                    ),
                     isError: true
                 )
             } else {
@@ -796,19 +1113,36 @@ struct TagsManagementView: View {
     private func addTag() {
         let name = newTagName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
-        DatabaseService.shared.insertTag(name: name, color: newTagColorHex) { result in
+        let draft = TaggingComposerDraft(text: name, colorHex: newTagColorHex)
+        guard let ticket = createState.begin(draft: draft) else { return }
+        DatabaseService.shared.insertTag(name: name, color: draft.colorHex) { result in
             DispatchQueue.main.async {
                 switch result {
                 case .success:
-                    self.newTagName = ""
-                    self.newTagColorHex = TagColorPalette.defaultHex
+                    guard let clearsDraft = self.createState.finish(
+                        ticket: ticket,
+                        currentDraft: TaggingComposerDraft(
+                            text: self.newTagName,
+                            colorHex: self.newTagColorHex
+                        )
+                    ) else { return }
+                    if clearsDraft {
+                        self.newTagName = ""
+                        self.newTagColorHex = TagColorPalette.defaultHex
+                    }
                     self.lastActionMessage = StatusMessage(text: L("tags.status.added"), isError: false)
                     TelemetryService.shared.increment("tag_created")
                     notifyTaggingSetupDidChange()
                     self.reloadTags()
                 case .failure(let error):
+                    guard self.createState.fail(ticket: ticket) else { return }
                     self.lastActionMessage = StatusMessage(
-                        text: String(format: L("tags.status.add_failed"), error.localizedDescription),
+                        text: UserFacingErrorMessage.loggedFormattedMessage(
+                            for: error,
+                            formatKey: "tags.status.add_failed",
+                            context: "Create category failed",
+                            category: "db"
+                        ),
                         isError: true
                     )
                 }
@@ -817,8 +1151,10 @@ struct TagsManagementView: View {
     }
 
     private func updateTag(_ tag: TagRow) {
+        guard savingTagIDs.insert(tag.id).inserted else { return }
         DatabaseService.shared.updateTag(tag: tag) { result in
             DispatchQueue.main.async {
+                self.savingTagIDs.remove(tag.id)
                 switch result {
                 case .success:
                     self.lastActionMessage = StatusMessage(text: L("tags.status.updated"), isError: false)
@@ -826,7 +1162,12 @@ struct TagsManagementView: View {
                     self.reloadTags()
                 case .failure(let error):
                     self.lastActionMessage = StatusMessage(
-                        text: String(format: L("tags.status.update_failed"), error.localizedDescription),
+                        text: UserFacingErrorMessage.loggedFormattedMessage(
+                            for: error,
+                            formatKey: "tags.status.update_failed",
+                            context: "Update category failed",
+                            category: "db"
+                        ),
                         isError: true
                     )
                 }
@@ -835,8 +1176,10 @@ struct TagsManagementView: View {
     }
 
     private func deleteTag(id: Int64) {
+        guard savingTagIDs.insert(id).inserted else { return }
         DatabaseService.shared.deleteTag(id: id) { result in
             DispatchQueue.main.async {
+                self.savingTagIDs.remove(id)
                 switch result {
                 case .success:
                     self.lastActionMessage = StatusMessage(text: L("tags.status.deleted"), isError: false)
@@ -844,7 +1187,12 @@ struct TagsManagementView: View {
                     self.reloadTags()
                 case .failure(let error):
                     self.lastActionMessage = StatusMessage(
-                        text: String(format: L("tags.status.delete_failed"), error.localizedDescription),
+                        text: UserFacingErrorMessage.loggedFormattedMessage(
+                            for: error,
+                            formatKey: "tags.status.delete_failed",
+                            context: "Delete category failed",
+                            category: "db"
+                        ),
                         isError: true
                     )
                 }
@@ -877,12 +1225,22 @@ struct RulesManagementView: View {
     @State private var isLoadingSuggestions = false
     @State private var lastActionMessage: StatusMessage?
     @State private var newRuleName = ""
+    @State private var createState = TaggingComposerSubmissionState()
+    @State private var rowProtections: [Int64: PreferencesDepartureProtection] = [:]
+    @State private var savingRuleIDs = Set<Int64>()
+    @State private var isCreatingSuggestedRule = false
+    @State private var isRecomputingTags = false
     @FocusState private var isRuleNameFocused: Bool
 
     let showHeader: Bool
+    let onDepartureProtectionChange: (PreferencesDepartureProtection) -> Void
 
-    init(showHeader: Bool = true) {
+    init(
+        showHeader: Bool = true,
+        onDepartureProtectionChange: @escaping (PreferencesDepartureProtection) -> Void = { _ in }
+    ) {
         self.showHeader = showHeader
+        self.onDepartureProtectionChange = onDepartureProtectionChange
     }
 
     var body: some View {
@@ -912,7 +1270,14 @@ struct RulesManagementView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onAppear {
+            reportDepartureProtection()
             reloadData()
+        }
+        .onDisappear {
+            onDepartureProtectionChange(.clean)
+        }
+        .onChange(of: departureProtection) { _, _ in
+            reportDepartureProtection()
         }
     }
 
@@ -1044,6 +1409,7 @@ struct RulesManagementView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(DesignSystem.Colors.accentSkyBlue)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .disabled(isCreatingSuggestedRule)
                 .accessibilityIdentifier("rules.review.acceptTopSuggestion")
             }
         case .empty:
@@ -1065,6 +1431,7 @@ struct RulesManagementView: View {
             .buttonStyle(.borderedProminent)
             .tint(DesignSystem.Colors.accentSkyBlue)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .disabled(isRecomputingTags)
             .accessibilityIdentifier("rules.review.recompute")
         case .ready:
             Button {
@@ -1075,6 +1442,7 @@ struct RulesManagementView: View {
             .buttonStyle(.borderedProminent)
             .tint(DesignSystem.Colors.accentSkyBlue)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .disabled(isRecomputingTags)
             .accessibilityIdentifier("rules.review.applyNow")
         }
     }
@@ -1235,12 +1603,18 @@ struct RulesManagementView: View {
         Button {
             addRule()
         } label: {
-            tagsRulesActionLabel(L("rules.create.add"), systemImage: "plus")
+            if createState.isSubmitting {
+                ProgressView()
+                    .controlSize(.small)
+            } else {
+                tagsRulesActionLabel(L("rules.create.add"), systemImage: "plus")
+            }
         }
         .buttonStyle(.borderedProminent)
         .tint(DesignSystem.Colors.accentSkyBlue)
-        .disabled(!ruleComposerHasText)
+        .disabled(createState.isSubmitting || !ruleComposerHasText)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityLabel(L("rules.create.add"))
         .accessibilityIdentifier("rules.create.add")
     }
 
@@ -1258,6 +1632,24 @@ struct RulesManagementView: View {
 
     private var ruleComposerTone: DesignSystem.StatusTone {
         ruleComposerHasText ? .success : .neutral
+    }
+
+    private var departureProtection: PreferencesDepartureProtection {
+        let composer = PreferencesDepartureProtection(
+            hasUnsavedChanges: ruleComposerHasText,
+            hasPresentedEditor: false,
+            isBusy: createState.isSubmitting
+                || !savingRuleIDs.isEmpty
+                || isCreatingSuggestedRule
+                || isRecomputingTags
+        )
+        return PreferencesDepartureProtection.combining(
+            [composer] + Array(rowProtections.values)
+        )
+    }
+
+    private func reportDepartureProtection() {
+        onDepartureProtectionChange(departureProtection)
     }
 
     private var rulesList: some View {
@@ -1281,6 +1673,7 @@ struct RulesManagementView: View {
                         tagsRulesActionLabel(L("rules.recompute_range"), systemImage: "arrow.triangle.2.circlepath")
                     }
                     .buttonStyle(.bordered)
+                    .disabled(isRecomputingTags)
                 }
 
                 if rules.isEmpty {
@@ -1297,8 +1690,16 @@ struct RulesManagementView: View {
                                 rule: rule,
                                 tags: tags,
                                 appMappings: appMappings,
+                                isSaving: savingRuleIDs.contains(rule.id),
                                 onSave: updateRule,
-                                onDelete: { deleteRule(id: rule.id) }
+                                onDelete: { deleteRule(id: rule.id) },
+                                onDepartureProtectionChange: { protection in
+                                    if protection == .clean {
+                                        rowProtections.removeValue(forKey: rule.id)
+                                    } else {
+                                        rowProtections[rule.id] = protection
+                                    }
+                                }
                             )
                         }
                     }
@@ -1429,12 +1830,15 @@ struct RulesManagementView: View {
         var fetchedTags: [TagRow] = []
         var fetchedMappings: [AppMappingRow] = []
         var fetchedSuggestions: [RuleSuggestionRow] = []
+        var firstError: Error?
         isLoadingSuggestions = true
 
         group.enter()
         DatabaseService.shared.fetchRules { result in
             if case .success(let rows) = result {
                 fetchedRules = rows
+            } else if case .failure(let error) = result, firstError == nil {
+                firstError = error
             }
             group.leave()
         }
@@ -1443,6 +1847,8 @@ struct RulesManagementView: View {
         DatabaseService.shared.fetchTags { result in
             if case .success(let rows) = result {
                 fetchedTags = rows
+            } else if case .failure(let error) = result, firstError == nil {
+                firstError = error
             }
             group.leave()
         }
@@ -1451,6 +1857,8 @@ struct RulesManagementView: View {
         DatabaseService.shared.fetchAppMappings { result in
             if case .success(let rows) = result {
                 fetchedMappings = rows
+            } else if case .failure(let error) = result, firstError == nil {
+                firstError = error
             }
             group.leave()
         }
@@ -1459,16 +1867,33 @@ struct RulesManagementView: View {
         DatabaseService.shared.fetchRuleSuggestions { result in
             if case .success(let rows) = result {
                 fetchedSuggestions = rows
+            } else if case .failure(let error) = result, firstError == nil {
+                firstError = error
             }
             group.leave()
         }
 
         group.notify(queue: .main) {
+            self.isLoadingSuggestions = false
+            if let firstError {
+                self.lastActionMessage = StatusMessage(
+                    text: UserFacingErrorMessage.loggedFormattedMessage(
+                        for: firstError,
+                        formatKey: "rules.status.fetch_failed",
+                        context: "Load category rules workspace failed",
+                        category: "db"
+                    ),
+                    isError: true
+                )
+                return
+            }
             self.rules = fetchedRules
             self.tags = fetchedTags
             self.appMappings = fetchedMappings
             self.ruleSuggestions = fetchedSuggestions
-            self.isLoadingSuggestions = false
+            if self.lastActionMessage?.isError == true {
+                self.lastActionMessage = nil
+            }
         }
     }
 
@@ -1482,6 +1907,8 @@ struct RulesManagementView: View {
     private func addRule() {
         let name = newRuleName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
+        let draft = TaggingComposerDraft(text: name)
+        guard let ticket = createState.begin(draft: draft) else { return }
         DatabaseService.shared.insertRule(
             name: name,
             enabled: true,
@@ -1494,13 +1921,25 @@ struct RulesManagementView: View {
             DispatchQueue.main.async {
                 switch result {
                 case .success:
-                    self.newRuleName = ""
+                    guard let clearsDraft = self.createState.finish(
+                        ticket: ticket,
+                        currentDraft: TaggingComposerDraft(text: self.newRuleName)
+                    ) else { return }
+                    if clearsDraft {
+                        self.newRuleName = ""
+                    }
                     self.lastActionMessage = StatusMessage(text: L("rules.status.added"), isError: false)
                     notifyTaggingSetupDidChange()
                     self.reloadData()
                 case .failure(let error):
+                    guard self.createState.fail(ticket: ticket) else { return }
                     self.lastActionMessage = StatusMessage(
-                        text: String(format: L("rules.status.add_failed"), error.localizedDescription),
+                        text: UserFacingErrorMessage.loggedFormattedMessage(
+                            for: error,
+                            formatKey: "rules.status.add_failed",
+                            context: "Create category rule failed",
+                            category: "db"
+                        ),
                         isError: true
                     )
                 }
@@ -1509,8 +1948,10 @@ struct RulesManagementView: View {
     }
 
     private func updateRule(_ rule: RuleRow) {
+        guard savingRuleIDs.insert(rule.id).inserted else { return }
         DatabaseService.shared.updateRule(rule: rule) { result in
             DispatchQueue.main.async {
+                self.savingRuleIDs.remove(rule.id)
                 switch result {
                 case .success:
                     self.lastActionMessage = StatusMessage(text: L("rules.status.updated"), isError: false)
@@ -1518,7 +1959,12 @@ struct RulesManagementView: View {
                     self.reloadData()
                 case .failure(let error):
                     self.lastActionMessage = StatusMessage(
-                        text: String(format: L("rules.status.update_failed"), error.localizedDescription),
+                        text: UserFacingErrorMessage.loggedFormattedMessage(
+                            for: error,
+                            formatKey: "rules.status.update_failed",
+                            context: "Update category rule failed",
+                            category: "db"
+                        ),
                         isError: true
                     )
                 }
@@ -1527,8 +1973,10 @@ struct RulesManagementView: View {
     }
 
     private func deleteRule(id: Int64) {
+        guard savingRuleIDs.insert(id).inserted else { return }
         DatabaseService.shared.deleteRule(id: id) { result in
             DispatchQueue.main.async {
+                self.savingRuleIDs.remove(id)
                 switch result {
                 case .success:
                     self.lastActionMessage = StatusMessage(text: L("rules.status.deleted"), isError: false)
@@ -1536,7 +1984,12 @@ struct RulesManagementView: View {
                     self.reloadData()
                 case .failure(let error):
                     self.lastActionMessage = StatusMessage(
-                        text: String(format: L("rules.status.delete_failed"), error.localizedDescription),
+                        text: UserFacingErrorMessage.loggedFormattedMessage(
+                            for: error,
+                            formatKey: "rules.status.delete_failed",
+                            context: "Delete category rule failed",
+                            category: "db"
+                        ),
                         isError: true
                     )
                 }
@@ -1545,9 +1998,12 @@ struct RulesManagementView: View {
     }
 
     private func recomputeForCurrentRange() {
+        guard !isRecomputingTags else { return }
+        isRecomputingTags = true
         let bounds = appState.dateRangeMode.bounds(for: appState.selectedDate)
         DatabaseService.shared.recomputeTags(rangeStart: bounds.start, rangeEnd: bounds.end) { result in
             DispatchQueue.main.async {
+                self.isRecomputingTags = false
                 switch result {
                 case .success(let count):
                     self.lastActionMessage = StatusMessage(
@@ -1556,7 +2012,12 @@ struct RulesManagementView: View {
                     )
                 case .failure(let error):
                     self.lastActionMessage = StatusMessage(
-                        text: String(format: L("rules.status.recompute_failed"), error.localizedDescription),
+                        text: UserFacingErrorMessage.loggedFormattedMessage(
+                            for: error,
+                            formatKey: "rules.status.recompute_failed",
+                            context: "Recompute categories for the selected range failed",
+                            category: "db"
+                        ),
                         isError: true
                     )
                 }
@@ -1678,6 +2139,7 @@ struct RulesManagementView: View {
         }
         .buttonStyle(.borderedProminent)
         .tint(DesignSystem.Colors.accentSkyBlue)
+        .disabled(isCreatingSuggestedRule)
         .frame(maxWidth: .infinity, minHeight: 34, alignment: .trailing)
     }
 
@@ -1745,6 +2207,8 @@ struct RulesManagementView: View {
     }
 
     private func createRuleFromSuggestion(_ suggestion: RuleSuggestionRow) {
+        guard !isCreatingSuggestedRule else { return }
+        isCreatingSuggestedRule = true
         let tagNameText = tagName(for: suggestion.tagId)
         let ruleName = String(format: L("rules.suggestions.rule_name"), suggestion.appName, tagNameText)
         let suggestedBundleId = suggestion.bundleId?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1762,6 +2226,7 @@ struct RulesManagementView: View {
             priority: 5
         ) { result in
             DispatchQueue.main.async {
+                self.isCreatingSuggestedRule = false
                 switch result {
                 case .success:
                     self.lastActionMessage = StatusMessage(
@@ -1772,7 +2237,12 @@ struct RulesManagementView: View {
                     self.reloadData()
                 case .failure(let error):
                     self.lastActionMessage = StatusMessage(
-                        text: String(format: L("rules.suggestions.create_failed"), error.localizedDescription),
+                        text: UserFacingErrorMessage.loggedFormattedMessage(
+                            for: error,
+                            formatKey: "rules.suggestions.create_failed",
+                            context: "Create suggested category rule failed",
+                            category: "db"
+                        ),
                         isError: true
                     )
                 }
@@ -1783,8 +2253,10 @@ struct RulesManagementView: View {
 
 private struct TagEditorRow: View {
     let tag: TagRow
+    let isSaving: Bool
     let onSave: (TagRow) -> Void
     let onDelete: () -> Void
+    let onDepartureProtectionChange: (PreferencesDepartureProtection) -> Void
     @Binding var activePopoverId: UUID?
     @State private var isHovering = false
 
@@ -1795,13 +2267,17 @@ private struct TagEditorRow: View {
 
     init(
         tag: TagRow,
+        isSaving: Bool = false,
         activePopoverId: Binding<UUID?>,
         onSave: @escaping (TagRow) -> Void,
-        onDelete: @escaping () -> Void
+        onDelete: @escaping () -> Void,
+        onDepartureProtectionChange: @escaping (PreferencesDepartureProtection) -> Void = { _ in }
     ) {
         self.tag = tag
+        self.isSaving = isSaving
         self.onSave = onSave
         self.onDelete = onDelete
+        self.onDepartureProtectionChange = onDepartureProtectionChange
         _activePopoverId = activePopoverId
         _name = State(initialValue: tag.name)
         _colorHex = State(initialValue: tag.color)
@@ -1820,6 +2296,28 @@ private struct TagEditorRow: View {
         }
         .onHover { hovering in
             isHovering = hovering
+        }
+        .disabled(isSaving)
+        .onAppear {
+            reportDepartureProtection()
+        }
+        .onDisappear {
+            onDepartureProtectionChange(.clean)
+        }
+        .onChange(of: draftSnapshot) { _, _ in
+            reportDepartureProtection()
+        }
+        .onChange(of: baselineSnapshot) { _, _ in
+            reportDepartureProtection()
+        }
+        .onChange(of: isConfirmingDelete) { _, _ in
+            reportDepartureProtection()
+        }
+        .onChange(of: activePopoverId) { _, _ in
+            reportDepartureProtection()
+        }
+        .onChange(of: isSaving) { _, _ in
+            reportDepartureProtection()
         }
         .confirmationDialog(
             L("tags.delete.confirm.title"),
@@ -1901,6 +2399,26 @@ private struct TagEditorRow: View {
         name.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private var baselineSnapshot: TagEditorDraftSnapshot {
+        TagEditorDraftSnapshot(tag: tag)
+    }
+
+    private var draftSnapshot: TagEditorDraftSnapshot {
+        TagEditorDraftSnapshot(name: name, colorHex: colorHex)
+    }
+
+    private var departureProtection: PreferencesDepartureProtection {
+        PreferencesDepartureProtection(
+            hasUnsavedChanges: draftSnapshot != baselineSnapshot,
+            hasPresentedEditor: isConfirmingDelete || activePopoverId == popoverId,
+            isBusy: isSaving
+        )
+    }
+
+    private func reportDepartureProtection() {
+        onDepartureProtectionChange(departureProtection)
+    }
+
     private var rowTone: DesignSystem.StatusTone {
         hasColor ? .info : .neutral
     }
@@ -1925,8 +2443,10 @@ private struct RuleEditorRow: View {
     let rule: RuleRow
     let tags: [TagRow]
     let appMappings: [AppMappingRow]
+    let isSaving: Bool
     let onSave: (RuleRow) -> Void
     let onDelete: () -> Void
+    let onDepartureProtectionChange: (PreferencesDepartureProtection) -> Void
 
     @State private var name: String
     @State private var enabled: Bool
@@ -1942,12 +2462,22 @@ private struct RuleEditorRow: View {
     private let unassignedTagId: Int64 = -1
     private let anyBundleId: String = "__any__"
 
-    init(rule: RuleRow, tags: [TagRow], appMappings: [AppMappingRow], onSave: @escaping (RuleRow) -> Void, onDelete: @escaping () -> Void) {
+    init(
+        rule: RuleRow,
+        tags: [TagRow],
+        appMappings: [AppMappingRow],
+        isSaving: Bool = false,
+        onSave: @escaping (RuleRow) -> Void,
+        onDelete: @escaping () -> Void,
+        onDepartureProtectionChange: @escaping (PreferencesDepartureProtection) -> Void = { _ in }
+    ) {
         self.rule = rule
         self.tags = tags
         self.appMappings = appMappings
+        self.isSaving = isSaving
         self.onSave = onSave
         self.onDelete = onDelete
+        self.onDepartureProtectionChange = onDepartureProtectionChange
         _name = State(initialValue: rule.name)
         _enabled = State(initialValue: rule.enabled)
         _matchAppName = State(initialValue: rule.matchAppName ?? "")
@@ -2015,6 +2545,25 @@ private struct RuleEditorRow: View {
         }
         .onHover { hovering in
             isHovering = hovering
+        }
+        .disabled(isSaving)
+        .onAppear {
+            reportDepartureProtection()
+        }
+        .onDisappear {
+            onDepartureProtectionChange(.clean)
+        }
+        .onChange(of: draftSnapshot) { _, _ in
+            reportDepartureProtection()
+        }
+        .onChange(of: baselineSnapshot) { _, _ in
+            reportDepartureProtection()
+        }
+        .onChange(of: isConfirmingDelete) { _, _ in
+            reportDepartureProtection()
+        }
+        .onChange(of: isSaving) { _, _ in
+            reportDepartureProtection()
         }
         .confirmationDialog(
             L("rules.delete.confirm.title"),
@@ -2168,6 +2717,26 @@ private struct RuleEditorRow: View {
         )
     }
 
+    private var baselineSnapshot: RuleEditorDraftSnapshot {
+        RuleEditorDraftSnapshot(rule: rule)
+    }
+
+    private var draftSnapshot: RuleEditorDraftSnapshot {
+        RuleEditorDraftSnapshot(rule: updatedRule)
+    }
+
+    private var departureProtection: PreferencesDepartureProtection {
+        PreferencesDepartureProtection(
+            hasUnsavedChanges: draftSnapshot != baselineSnapshot,
+            hasPresentedEditor: isConfirmingDelete,
+            isBusy: isSaving
+        )
+    }
+
+    private func reportDepartureProtection() {
+        onDepartureProtectionChange(departureProtection)
+    }
+
     private var ruleTone: DesignSystem.StatusTone {
         enabled ? .success : .warning
     }
@@ -2222,17 +2791,53 @@ private struct ColorSwatchView: View {
 }
 
 private enum TagColorPalette {
-    static let hexes: [String] = [
-        "#EF4444", "#F97316", "#F59E0B", "#EAB308", "#84CC16", "#22C55E",
-        "#10B981", "#14B8A6", "#06B6D4", "#0EA5E9", "#3B82F6", "#6366F1",
-        "#8B5CF6", "#A855F7", "#EC4899", "#F43F5E", "#64748B", "#6B7280",
-        "#A3A3A3", "#111827"
+    struct Option: Identifiable {
+        let hex: String
+        let titleKey: String
+
+        var id: String { hex }
+    }
+
+    static let options: [Option] = [
+        Option(hex: "#EF4444", titleKey: "tags.color.option.red"),
+        Option(hex: "#F97316", titleKey: "tags.color.option.orange"),
+        Option(hex: "#F59E0B", titleKey: "tags.color.option.amber"),
+        Option(hex: "#EAB308", titleKey: "tags.color.option.yellow"),
+        Option(hex: "#84CC16", titleKey: "tags.color.option.lime"),
+        Option(hex: "#22C55E", titleKey: "tags.color.option.green"),
+        Option(hex: "#10B981", titleKey: "tags.color.option.emerald"),
+        Option(hex: "#14B8A6", titleKey: "tags.color.option.teal"),
+        Option(hex: "#06B6D4", titleKey: "tags.color.option.cyan"),
+        Option(hex: "#0EA5E9", titleKey: "tags.color.option.sky"),
+        Option(hex: "#3B82F6", titleKey: "tags.color.option.blue"),
+        Option(hex: "#6366F1", titleKey: "tags.color.option.indigo"),
+        Option(hex: "#8B5CF6", titleKey: "tags.color.option.violet"),
+        Option(hex: "#A855F7", titleKey: "tags.color.option.purple"),
+        Option(hex: "#EC4899", titleKey: "tags.color.option.pink"),
+        Option(hex: "#F43F5E", titleKey: "tags.color.option.rose"),
+        Option(hex: "#64748B", titleKey: "tags.color.option.slate"),
+        Option(hex: "#6B7280", titleKey: "tags.color.option.gray"),
+        Option(hex: "#A3A3A3", titleKey: "tags.color.option.silver"),
+        Option(hex: "#111827", titleKey: "tags.color.option.ink")
     ]
 
     static let defaultHex = "#3B82F6"
+
+    static func localizedName(for hex: String?) -> String {
+        guard let normalized = hex?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !normalized.isEmpty else {
+            return L("tags.summary.default_color")
+        }
+        if let option = options.first(where: { $0.hex.caseInsensitiveCompare(normalized) == .orderedSame }) {
+            return L(option.titleKey)
+        }
+        return normalized.uppercased()
+    }
 }
 
 private struct TagColorSwatchButton: View {
+    @Environment(\.locale) private var locale
+
     @Binding var hex: String?
     @Binding var activePopoverId: UUID?
     let popoverId: UUID
@@ -2247,6 +2852,13 @@ private struct TagColorSwatchButton: View {
                 ColorSwatchView(hex: hex ?? "")
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(
+                String(
+                    format: L("tags.color.swatch.accessibility"),
+                    TagColorPalette.localizedName(for: hex)
+                )
+            )
+            .accessibilityHint(L("tags.color.swatch.hint"))
             .popover(isPresented: popoverBinding) {
                 TagColorPopoverContent(
                     hex: $hex,
@@ -2254,6 +2866,7 @@ private struct TagColorSwatchButton: View {
                 )
                 .padding(10)
                 .frame(width: 220)
+                .environment(\.locale, locale)
             }
 
             if showChooseButton {
@@ -2312,19 +2925,24 @@ private struct TagColorPopoverContent: View {
             }
 
             LazyVGrid(columns: paletteColumns, alignment: .leading, spacing: 6) {
-                ForEach(TagColorPalette.hexes, id: \.self) { colorHex in
+                ForEach(TagColorPalette.options) { option in
+                    let isSelected = selectedColorHex.caseInsensitiveCompare(option.hex) == .orderedSame
                     Button {
-                        selectPalette(colorHex)
+                        selectPalette(option.hex)
                     } label: {
                         Circle()
-                            .fill(Color(hex: colorHex) ?? .clear)
+                            .fill(Color(hex: option.hex) ?? .clear)
                             .frame(width: 16, height: 16)
                             .overlay(
                                 Circle()
-                                    .stroke(selectedColorHex == colorHex ? Color.primary : Color.clear, lineWidth: 2)
+                                    .stroke(isSelected ? Color.primary : Color.clear, lineWidth: 2)
                             )
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(
+                        String(format: L("tags.color.palette.accessibility"), L(option.titleKey))
+                    )
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
 

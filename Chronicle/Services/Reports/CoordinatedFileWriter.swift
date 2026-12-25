@@ -11,7 +11,7 @@ import Foundation
 /// read/modify/write attempts. Existing files use one anchored `RENAME_SWAP` only.
 /// A durable receipt makes an interrupted swap fail closed on the next operation.
 struct CoordinatedFileWriter {
-    struct FileIdentity: Codable, Equatable {
+    nonisolated struct FileIdentity: Codable, Equatable, Sendable {
         let device: UInt64
         let inode: UInt64
         let generation: UInt64
@@ -24,6 +24,18 @@ struct CoordinatedFileWriter {
             generation = UInt64(metadata.st_gen)
             changeSeconds = Int64(metadata.st_ctimespec.tv_sec)
             changeNanoseconds = Int64(metadata.st_ctimespec.tv_nsec)
+        }
+    }
+
+    nonisolated struct CommitProof: Equatable, Sendable {
+        let url: URL
+        let fileIdentity: FileIdentity
+        let parentDevice: UInt64
+        let parentInode: UInt64
+        let parentGeneration: UInt64
+
+        nonisolated var destinationIdentifier: String {
+            "\(parentDevice):\(parentInode):\(parentGeneration)"
         }
     }
 
@@ -112,7 +124,7 @@ struct CoordinatedFileWriter {
         let error: Error
     }
 
-    struct Baseline {
+    nonisolated struct Baseline {
         let url: URL
         let originalData: Data?
         let identity: FileIdentity?
@@ -253,19 +265,20 @@ struct CoordinatedFileWriter {
         return Baseline(url: url, originalData: nil, identity: nil)
     }
 
-    func write(_ data: Data, ifUnchanged baseline: Baseline) throws {
+    @discardableResult
+    func write(_ data: Data, ifUnchanged baseline: Baseline) throws -> CommitProof {
         try Self.failIfPendingReceipt(for: baseline.url)
         try beforeCommitHook?(baseline)
         switch (baseline.originalData, baseline.identity) {
         case (.some(let originalData), .some(let originalIdentity)):
-            try replaceExistingFile(
+            return try replaceExistingFile(
                 with: data,
                 baseline: baseline,
                 originalData: originalData,
                 originalIdentity: originalIdentity
             )
         case (nil, nil):
-            try createNewFile(with: data, baseline: baseline)
+            return try createNewFile(with: data, baseline: baseline)
         default:
             throw Error.writeFailed(
                 path: baseline.url.path,
@@ -279,7 +292,7 @@ struct CoordinatedFileWriter {
         baseline: Baseline,
         originalData: Data,
         originalIdentity: FileIdentity
-    ) throws {
+    ) throws -> CommitProof {
         guard let preflightIdentity = try Self.regularFileIdentity(
             at: baseline.url,
             access: .write
@@ -290,7 +303,7 @@ struct CoordinatedFileWriter {
         let staged = try stageRegularFile(data, beside: baseline.url)
         let coordinator = NSFileCoordinator(filePresenter: nil)
         var coordinationError: NSError?
-        var writeResult: Result<Void, Swift.Error>?
+        var writeResult: Result<CommitProof, Swift.Error>?
         coordinator.coordinate(
             writingItemAt: baseline.url,
             options: .forMerging,
@@ -321,7 +334,7 @@ struct CoordinatedFileWriter {
                     in: staged.directory,
                     reportedURL: baseline.url
                 )
-                try installExistingReplacement(
+                return try installExistingReplacement(
                     staged,
                     destinationURL: coordinatedURL,
                     reportedURL: baseline.url,
@@ -333,8 +346,7 @@ struct CoordinatedFileWriter {
 
         do {
             if let writeResult {
-                try writeResult.get()
-                return
+                return try writeResult.get()
             }
             throw Error.coordinationFailed(
                 path: baseline.url.path,
@@ -352,7 +364,7 @@ struct CoordinatedFileWriter {
         reportedURL: URL,
         originalData: Data,
         originalIdentity: FileIdentity
-    ) throws {
+    ) throws -> CommitProof {
         _ = try Self.validatePreSwapState(
             staged,
             originalData: originalData,
@@ -496,6 +508,14 @@ struct CoordinatedFileWriter {
                     original: Error.writeFailed(path: reportedURL.path, message: failure.message)
                 )
             }
+
+            return CommitProof(
+                url: reportedURL,
+                fileIdentity: destinationSnapshot.identity,
+                parentDevice: staged.directory.identity.device,
+                parentInode: staged.directory.identity.inode,
+                parentGeneration: staged.directory.identity.generation
+            )
         } catch let error as Error {
             if case .cleanupFailed = error {
                 throw error
@@ -518,24 +538,23 @@ struct CoordinatedFileWriter {
         }
     }
 
-    private func createNewFile(with data: Data, baseline: Baseline) throws {
+    private func createNewFile(with data: Data, baseline: Baseline) throws -> CommitProof {
         if try Self.regularFileIdentity(at: baseline.url, access: .write) != nil {
             throw Error.concurrentModification(path: baseline.url.path)
         }
 
         let coordinator = NSFileCoordinator(filePresenter: nil)
         var coordinationError: NSError?
-        var writeResult: Result<Void, Swift.Error>?
+        var writeResult: Result<CommitProof, Swift.Error>?
         coordinator.coordinate(writingItemAt: baseline.url, options: [], error: &coordinationError) { coordinatedURL in
             writeResult = Result {
                 try Self.validateCoordinatedURL(coordinatedURL, requestedURL: baseline.url)
-                try createNewFileDirectly(data, at: coordinatedURL, reportedURL: baseline.url)
+                return try createNewFileDirectly(data, at: coordinatedURL, reportedURL: baseline.url)
             }
         }
 
         if let writeResult {
-            try writeResult.get()
-            return
+            return try writeResult.get()
         }
         throw Error.coordinationFailed(
             path: baseline.url.path,
@@ -547,7 +566,7 @@ struct CoordinatedFileWriter {
         _ data: Data,
         at destinationURL: URL,
         reportedURL: URL
-    ) throws {
+    ) throws -> CommitProof {
         let directory = try Self.openAnchoredDirectory(
             containing: destinationURL,
             reportedURL: reportedURL
@@ -741,6 +760,14 @@ struct CoordinatedFileWriter {
                     original: Error.writeFailed(path: reportedURL.path, message: failure.message)
                 )
             }
+
+            return CommitProof(
+                url: reportedURL,
+                fileIdentity: pathSnapshot.identity,
+                parentDevice: directory.identity.device,
+                parentInode: directory.identity.inode,
+                parentGeneration: directory.identity.generation
+            )
         } catch {
             if descriptorIsOpen {
                 _ = Darwin.fsync(descriptor)
@@ -1223,6 +1250,7 @@ struct CoordinatedFileWriter {
               ), destination.fileType == S_IFREG,
               destination.identity == originalIdentity,
               destination.data == originalData,
+              destination.linkCount == 1,
               let stagedSnapshot = try anchoredEntrySnapshot(
                   named: staged.temporaryName,
                   in: staged.directory,
@@ -1578,8 +1606,15 @@ struct CoordinatedFileWriter {
             )
         }
 
-        let recoveryName = payload.recoveryName!
-        let recoveryQuarantineName = payload.recoveryQuarantineName!
+        guard let recoveryName = payload.recoveryName,
+              let recoveryQuarantineName = payload.recoveryQuarantineName else {
+            return .cleanupFailed(
+                path: destination.path,
+                temporaryPath: receiptURL.path,
+                message: "The validated Chronicle swap claim omitted its recovery binding. Destination: \(destination.path) [\(destinationStatus)]; Recovery: unknown; Receipt: \(receiptURL.path) [present]",
+                originalMessage: "Chronicle will not overwrite or automatically resolve an incomplete swap claim."
+            )
+        }
         let recovery = currentDirectory.appendingPathComponent(recoveryName)
         let recoveryQuarantine = currentDirectory.appendingPathComponent(recoveryQuarantineName)
         let recoveryStatus = entryPresence(
@@ -1967,6 +2002,9 @@ struct CoordinatedFileWriter {
             }
         }
         guard isRegularFile(metadata) else {
+            throw Error.unsupportedFileType(path: url.path)
+        }
+        if case .write = access, UInt64(metadata.st_nlink) != 1 {
             throw Error.unsupportedFileType(path: url.path)
         }
         return FileIdentity(metadata)

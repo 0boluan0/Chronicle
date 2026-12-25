@@ -45,6 +45,10 @@ final class AppLanguageManager: ObservableObject {
         bundle.localizedString(forKey: key, value: nil, table: nil)
     }
 
+    static func localizedString(_ key: String, languageIdentifier: String) -> String {
+        resolveBundle(for: languageIdentifier).localizedString(forKey: key, value: nil, table: nil)
+    }
+
     private static func resolveBundle(for language: String) -> Bundle {
         guard let path = Bundle.main.path(forResource: language, ofType: "lproj"),
               let bundle = Bundle(path: path) else {

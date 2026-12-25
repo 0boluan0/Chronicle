@@ -60,6 +60,7 @@ final class SessionNormalizer {
     private let appState = AppState.shared
     private let database: DatabaseService
     private let pauseActivityEndUpdater: ActivityEndUpdater
+    private let runtimePerformanceMonitor: RuntimePerformanceMonitor
 
     private let ignoredBundleIds: Set<String> = ["com.Chronicle.Chronicle"]
     private let ignoredAppNames: Set<String> = ["Chronicle"]
@@ -93,27 +94,29 @@ final class SessionNormalizer {
     private var trackingGeneration: UInt64 = 0
 
     private var idleThresholdSeconds: Int64 = 300
-    private var mergeCountToday = 0
-    private var mergeCountDate: Date?
 
     private init(
         database: DatabaseService,
-        pauseActivityEndUpdater: ActivityEndUpdater? = nil
+        pauseActivityEndUpdater: ActivityEndUpdater? = nil,
+        runtimePerformanceMonitor: RuntimePerformanceMonitor = .shared
     ) {
         self.database = database
         self.pauseActivityEndUpdater = pauseActivityEndUpdater ?? { id, endTime, completion in
             database.updateActivityEndTime(id: id, endTime: endTime, completion: completion)
         }
+        self.runtimePerformanceMonitor = runtimePerformanceMonitor
     }
 
     #if DEBUG
     static func makeTestInstance(
         database: DatabaseService,
-        pauseActivityEndUpdater: ActivityEndUpdater? = nil
+        pauseActivityEndUpdater: ActivityEndUpdater? = nil,
+        runtimePerformanceMonitor: RuntimePerformanceMonitor = .shared
     ) -> SessionNormalizer {
         SessionNormalizer(
             database: database,
-            pauseActivityEndUpdater: pauseActivityEndUpdater
+            pauseActivityEndUpdater: pauseActivityEndUpdater,
+            runtimePerformanceMonitor: runtimePerformanceMonitor
         )
     }
     #endif
@@ -460,7 +463,7 @@ final class SessionNormalizer {
                                 )
                             case .failure(let error):
                                 AppLogger.log("Failed to close session for idle: \(error.localizedDescription)", category: "tracker")
-                                self.updateDbError(error.localizedDescription)
+                                self.recordCaptureProjectionFailure(error)
                             }
                             self.startIdleSession(
                                 idleStartEpoch: idleStartEpoch,
@@ -536,7 +539,7 @@ final class SessionNormalizer {
                                 )
                             case .failure(let error):
                                 AppLogger.log("Failed to close idle session: \(error.localizedDescription)", category: "tracker")
-                                self.updateDbError(error.localizedDescription)
+                                self.recordCaptureProjectionFailure(error)
                             }
                             startForegroundSession()
                         }
@@ -578,7 +581,7 @@ final class SessionNormalizer {
                             )
                         case .failure(let error):
                             AppLogger.log("Flush session failed: \(error.localizedDescription)", category: "tracker")
-                            self.updateDbError(error.localizedDescription)
+                            self.recordCaptureProjectionFailure(error)
                         }
                         completion()
                         finish()
@@ -692,7 +695,7 @@ final class SessionNormalizer {
                                 self.isIdleState = currentSession.isIdle
                                 self.suppressActivationsUntilIdleExit = currentSession.isIdle
                             }
-                            self.updateDbError(error.localizedDescription)
+                            self.recordCaptureProjectionFailure(error)
                             completeTransition(.failure(error))
                         }
                     }
@@ -714,33 +717,76 @@ final class SessionNormalizer {
                 completion(.failure(SessionNormalizerLifecycleError.stopped))
                 return
             }
-            enqueueSessionTransition { finish in
-                guard let session = self.currentSession else {
-                    completion(.success(nil))
-                    finish()
-                    return
-                }
+            enqueueCheckpointTransition(
+                requestedEnd: requestedEnd,
+                notifiesActivityChange: true,
+                completion: completion
+            )
+        }
+    }
 
-                let persistedEnd = max(session.startTime, requestedEnd)
-                self.database.updateActivityEndTime(id: session.id, endTime: persistedEnd) { result in
-                    self.queue.async {
-                        switch result {
-                        case .success:
-                            self.updateLastRecordedChange(
-                                Date(timeIntervalSince1970: TimeInterval(persistedEnd))
-                            )
-                            self.updateDbError(nil)
-                            completion(.success(session.id))
-                        case .failure(let error):
-                            AppLogger.log(
-                                "Session checkpoint failed: \(error.localizedDescription)",
-                                category: "tracker"
-                            )
-                            self.updateDbError(error.localizedDescription)
-                            completion(.failure(error))
+    /// Read barriers must include a foreground switch that Chronicle already
+    /// accepted even when the normal debounce delay has not elapsed yet.
+    func checkpointCurrentSessionForRead(
+        at timestamp: Date,
+        completion: @escaping (Result<Int64?, Error>) -> Void
+    ) {
+        let requestedEnd = Int64(timestamp.timeIntervalSince1970)
+        queue.async { [self] in
+            guard !isStopped else {
+                completion(.failure(SessionNormalizerLifecycleError.stopped))
+                return
+            }
+            debounceWorkItem?.cancel()
+            debounceWorkItem = nil
+            enqueuePendingActivationForProcessing()
+            enqueueCheckpointTransition(
+                requestedEnd: requestedEnd,
+                notifiesActivityChange: false,
+                completion: completion
+            )
+        }
+    }
+
+    private func enqueueCheckpointTransition(
+        requestedEnd: Int64,
+        notifiesActivityChange: Bool,
+        completion: @escaping (Result<Int64?, Error>) -> Void
+    ) {
+        enqueueSessionTransition { finish in
+            guard let session = self.currentSession else {
+                completion(.success(nil))
+                finish()
+                return
+            }
+
+            let persistedEnd = max(session.startTime, requestedEnd)
+            self.database.extendActivityEndTimeForCheckpoint(
+                id: session.id,
+                endTime: persistedEnd
+            ) { result in
+                self.queue.async {
+                    switch result {
+                    case .success(let checkpoint):
+                        self.updateLastRecordedChange(
+                            Date(timeIntervalSince1970: TimeInterval(checkpoint.durableEnd))
+                        )
+                        self.updateDbError(nil)
+                        if notifiesActivityChange,
+                           checkpoint.didAdvance,
+                           checkpoint.durableEnd > session.startTime {
+                            self.postSessionRecorded()
                         }
-                        finish()
+                        completion(.success(session.id))
+                    case .failure(let error):
+                        AppLogger.log(
+                            "Session checkpoint failed: \(error.localizedDescription)",
+                            category: "tracker"
+                        )
+                        self.recordCaptureProjectionFailure(error)
+                        completion(.failure(error))
                     }
+                    finish()
                 }
             }
         }
@@ -808,7 +854,7 @@ final class SessionNormalizer {
                                 cutoff: cutoffEpoch
                             )))
                         case .failure(let error):
-                            self.updateDbError(error.localizedDescription)
+                            self.recordCaptureProjectionFailure(error)
                             completion(.failure(error))
                         }
                         finish()
@@ -866,6 +912,10 @@ final class SessionNormalizer {
                         self.appState.lastCompactionAt = Date()
                         self.appState.lastCompactionMergedCount = summary.mergedCount
                         self.appState.lastCompactionDroppedCount = summary.droppedCount
+                        self.appState.recordNormalizationAdjustment(
+                            merged: summary.mergedCount,
+                            dropped: summary.droppedCount
+                        )
                     }
                     if summary.mergedCount > 0 || summary.droppedCount > 0 {
                         self.postSessionRecorded()
@@ -938,7 +988,7 @@ final class SessionNormalizer {
                         shouldMerge = true
                     case .failure(let error):
                         AppLogger.log("Failed to close session id=\(previousSession.id): \(error.localizedDescription)", category: "tracker")
-                        self.updateDbError(error.localizedDescription)
+                        self.recordCaptureProjectionFailure(error)
                         shouldMerge = false
                     }
 
@@ -975,7 +1025,7 @@ final class SessionNormalizer {
                         shouldMerge = true
                     case .failure(let error):
                         AppLogger.log("Failed to close session id=\(previousSession.id): \(error.localizedDescription)", category: "tracker")
-                        self.updateDbError(error.localizedDescription)
+                        self.recordCaptureProjectionFailure(error)
                         shouldMerge = false
                     }
 
@@ -1067,7 +1117,9 @@ final class SessionNormalizer {
                                 AppLogger.log("Started session id=\(rowId)", category: "tracker")
                             case .failure(let error):
                                 AppLogger.log("Resolve tag failed for activity id=\(rowId): \(error.localizedDescription)", category: "tracker")
-                                self.updateDbError(error.localizedDescription)
+                                // The Activity row and its boundary are already durable. Tag
+                                // enrichment failure must not claim that the whole segment was lost.
+                                self.updateDbError(error)
                                 self.postSessionRecorded()
                                 AppLogger.log("Started session id=\(rowId)", category: "tracker")
                             }
@@ -1076,7 +1128,7 @@ final class SessionNormalizer {
                     }
                 case .failure(let error):
                     AppLogger.log("Failed to start session: \(error.localizedDescription)", category: "tracker")
-                    self.updateDbError(error.localizedDescription)
+                    self.recordCaptureProjectionFailure(error)
                     completion()
                 }
             }
@@ -1115,7 +1167,7 @@ final class SessionNormalizer {
                     AppLogger.log("Started idle session id=\(rowId)", category: "tracker")
                 case .failure(let error):
                     AppLogger.log("Failed to start idle session: \(error.localizedDescription)", category: "tracker")
-                    self.updateDbError(error.localizedDescription)
+                    self.recordCaptureProjectionFailure(error)
                 }
                 completion()
             }
@@ -1138,18 +1190,26 @@ final class SessionNormalizer {
                 switch result {
                 case .success(let outcome):
                     if outcome.mergedCount > 0 {
-                        self.recordAutoMerge(count: outcome.mergedCount)
                         AppLogger.log("Merged short session id=\(previousSession.id)", category: "tracker")
                     }
                     if outcome.droppedCount > 0 {
                         AppLogger.log("Dropped short session id=\(previousSession.id)", category: "tracker")
                     }
                     if outcome.mergedCount > 0 || outcome.droppedCount > 0 {
-                        self.postSessionRecorded()
+                        DispatchQueue.main.async {
+                            self.appState.recordNormalizationAdjustment(
+                                merged: outcome.mergedCount,
+                                dropped: outcome.droppedCount
+                            )
+                        }
                     }
                 case .failure(let error):
                     AppLogger.log("Merge short session failed: \(error.localizedDescription)", category: "tracker")
                 }
+                // The end boundary was already durable before normalization ran. Even when
+                // the segment was long enough to remain unchanged (or cleanup itself failed),
+                // projections must learn that visible activity time changed.
+                self.postSessionRecorded()
             }
         }
     }
@@ -1217,20 +1277,6 @@ final class SessionNormalizer {
         }
     }
 
-    private func recordAutoMerge(count: Int) {
-        let now = Date()
-        if let mergeCountDate, Calendar.current.isDate(mergeCountDate, inSameDayAs: now) {
-            mergeCountToday += count
-        } else {
-            mergeCountDate = now
-            mergeCountToday = count
-        }
-        let newCount = mergeCountToday
-        DispatchQueue.main.async {
-            self.appState.autoMergedSegmentsToday = newCount
-        }
-    }
-
     private func isIgnoredApp(appName: String, bundleId: String?) -> Bool {
         if appState.ignoreChronicleSelf {
             if let bundleId, ignoredBundleIds.contains(bundleId) {
@@ -1254,9 +1300,21 @@ final class SessionNormalizer {
         }
     }
 
-    private func updateDbError(_ message: String?) {
+    private func recordCaptureProjectionFailure(_ error: Error) {
+        runtimePerformanceMonitor.recordCaptureProjectionFailure()
+        updateDbError(error)
+    }
+
+    private func updateDbError(_ error: Error?) {
+        let safeMessage = error.map {
+            UserFacingErrorMessage.loggedMessage(
+                for: $0,
+                context: "Background capture archive operation failed",
+                category: "tracker"
+            )
+        }
         DispatchQueue.main.async {
-            self.appState.lastDbErrorMessage = message
+            self.appState.lastDbErrorMessage = safeMessage
         }
     }
 

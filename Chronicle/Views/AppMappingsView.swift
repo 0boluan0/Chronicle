@@ -20,6 +20,105 @@ private enum MappingFilterScope: String, Hashable {
     case untagged
 }
 
+struct AppMappingTagUpdateTicket: Equatable {
+    let mappingID: Int64
+    let requestID: UUID
+    let previousValue: Int64?
+    let requestedValue: Int64?
+
+    func resolvedVisibleValue(
+        afterSucceeded succeeded: Bool,
+        currentValue: Int64?
+    ) -> Int64? {
+        guard !succeeded, currentValue == requestedValue else { return currentValue }
+        return previousValue
+    }
+}
+
+struct AppMappingModeUpdateTicket: Equatable {
+    let mappingID: Int64
+    let requestID: UUID
+    let previousValue: AppTaggingMode
+    let requestedValue: AppTaggingMode
+
+    func resolvedVisibleValue(
+        afterSucceeded succeeded: Bool,
+        currentValue: AppTaggingMode
+    ) -> AppTaggingMode {
+        guard !succeeded, currentValue == requestedValue else { return currentValue }
+        return previousValue
+    }
+}
+
+struct AppMappingEditState {
+    private var pendingTagRequestIDs: [Int64: UUID] = [:]
+    private var pendingModeRequestIDs: [Int64: UUID] = [:]
+
+    mutating func beginTagUpdate(
+        mappingID: Int64,
+        previousValue: Int64?,
+        requestedValue: Int64?
+    ) -> AppMappingTagUpdateTicket? {
+        guard previousValue != requestedValue,
+              pendingTagRequestIDs[mappingID] == nil
+        else {
+            return nil
+        }
+        let ticket = AppMappingTagUpdateTicket(
+            mappingID: mappingID,
+            requestID: UUID(),
+            previousValue: previousValue,
+            requestedValue: requestedValue
+        )
+        pendingTagRequestIDs[mappingID] = ticket.requestID
+        return ticket
+    }
+
+    mutating func finishTagUpdate(_ ticket: AppMappingTagUpdateTicket) -> Bool {
+        guard pendingTagRequestIDs[ticket.mappingID] == ticket.requestID else { return false }
+        pendingTagRequestIDs.removeValue(forKey: ticket.mappingID)
+        return true
+    }
+
+    func isTagUpdatePending(for mappingID: Int64) -> Bool {
+        pendingTagRequestIDs[mappingID] != nil
+    }
+
+    mutating func beginModeUpdate(
+        mappingID: Int64,
+        previousValue: AppTaggingMode,
+        requestedValue: AppTaggingMode
+    ) -> AppMappingModeUpdateTicket? {
+        guard previousValue != requestedValue,
+              pendingModeRequestIDs[mappingID] == nil
+        else {
+            return nil
+        }
+        let ticket = AppMappingModeUpdateTicket(
+            mappingID: mappingID,
+            requestID: UUID(),
+            previousValue: previousValue,
+            requestedValue: requestedValue
+        )
+        pendingModeRequestIDs[mappingID] = ticket.requestID
+        return ticket
+    }
+
+    mutating func finishModeUpdate(_ ticket: AppMappingModeUpdateTicket) -> Bool {
+        guard pendingModeRequestIDs[ticket.mappingID] == ticket.requestID else { return false }
+        pendingModeRequestIDs.removeValue(forKey: ticket.mappingID)
+        return true
+    }
+
+    func isModeUpdatePending(for mappingID: Int64) -> Bool {
+        pendingModeRequestIDs[mappingID] != nil
+    }
+
+    var hasPendingUpdates: Bool {
+        !pendingTagRequestIDs.isEmpty || !pendingModeRequestIDs.isEmpty
+    }
+}
+
 struct AppMappingsView: View {
     @EnvironmentObject private var appState: AppState
 
@@ -30,13 +129,19 @@ struct AppMappingsView: View {
     @State private var lastActionMessage: StatusMessage?
     @State private var isLoadingMappings = false
     @State private var hasMoreMappings = false
+    @State private var editState = AppMappingEditState()
 
     private let pageSize = 200
 
     let showHeader: Bool
+    let onDepartureProtectionChange: (PreferencesDepartureProtection) -> Void
 
-    init(showHeader: Bool = true) {
+    init(
+        showHeader: Bool = true,
+        onDepartureProtectionChange: @escaping (PreferencesDepartureProtection) -> Void = { _ in }
+    ) {
         self.showHeader = showHeader
+        self.onDepartureProtectionChange = onDepartureProtectionChange
     }
 
     var body: some View {
@@ -75,8 +180,27 @@ struct AppMappingsView: View {
             }
         }
         .onAppear {
+            reportDepartureProtection()
             reloadData()
         }
+        .onDisappear {
+            onDepartureProtectionChange(.clean)
+        }
+        .onChange(of: departureProtection) { _, _ in
+            reportDepartureProtection()
+        }
+    }
+
+    private var departureProtection: PreferencesDepartureProtection {
+        PreferencesDepartureProtection(
+            hasUnsavedChanges: false,
+            hasPresentedEditor: false,
+            isBusy: editState.hasPendingUpdates
+        )
+    }
+
+    private func reportDepartureProtection() {
+        onDepartureProtectionChange(departureProtection)
     }
 
     private var mappingSummaryStrip: some View {
@@ -825,6 +949,8 @@ struct AppMappingsView: View {
                         AppMappingRowView(
                             mapping: $mapping,
                             tags: tags,
+                            isTagUpdatePending: editState.isTagUpdatePending(for: mapping.id),
+                            isModeUpdatePending: editState.isModeUpdatePending(for: mapping.id),
                             onUpdateTag: updateMappingTag,
                             onUpdateMode: updateMappingTaggingMode,
                             onApplyToDay: applyMappingToDay,
@@ -943,7 +1069,7 @@ struct AppMappingsView: View {
         if appMappings.isEmpty {
             if appState.trackingPaused {
                 Button {
-                    appState.trackingPaused = false
+                    ActivityTracker.shared.requestTrackingPausedState(false)
                     AppWindowRouter.shared.open(.dashboard)
                 } label: {
                     mappingActionLabel(L("apps.empty.action.resume_capture"), systemImage: "play.fill")
@@ -1131,8 +1257,19 @@ struct AppMappingsView: View {
         loadMappings(reset: true)
         DatabaseService.shared.fetchTags { result in
             DispatchQueue.main.async {
-                if case .success(let rows) = result {
+                switch result {
+                case .success(let rows):
                     self.tags = rows
+                case .failure(let error):
+                    self.lastActionMessage = StatusMessage(
+                        text: UserFacingErrorMessage.loggedFormattedMessage(
+                            for: error,
+                            formatKey: "apps.status.fetch_failed",
+                            context: "Load categories for app mappings failed",
+                            category: "db"
+                        ),
+                        isError: true
+                    )
                 }
             }
         }
@@ -1154,12 +1291,14 @@ struct AppMappingsView: View {
                     }
                     self.hasMoreMappings = rows.count == self.pageSize
                 case .failure(let error):
-                    if reset {
-                        self.appMappings = []
-                    }
                     self.hasMoreMappings = false
                     self.lastActionMessage = StatusMessage(
-                        text: String(format: L("apps.status.update_failed"), error.localizedDescription),
+                        text: UserFacingErrorMessage.loggedFormattedMessage(
+                            for: error,
+                            formatKey: "apps.status.fetch_failed",
+                            context: "Load app mappings failed",
+                            category: "db"
+                        ),
                         isError: true
                     )
                 }
@@ -1167,9 +1306,27 @@ struct AppMappingsView: View {
         }
     }
 
-    private func updateMappingTag(mapping: AppMappingRow, tagId: Int64?) {
+    private func updateMappingTag(
+        mapping: AppMappingRow,
+        previousTagId: Int64?,
+        tagId: Int64?
+    ) {
+        guard let ticket = editState.beginTagUpdate(
+            mappingID: mapping.id,
+            previousValue: previousTagId,
+            requestedValue: tagId
+        ) else {
+            restoreVisibleTag(
+                mappingID: mapping.id,
+                expectedCurrentValue: tagId,
+                restoredValue: previousTagId
+            )
+            return
+        }
+
         DatabaseService.shared.updateAppMappingTag(id: mapping.id, tagId: tagId) { result in
             DispatchQueue.main.async {
+                guard self.editState.finishTagUpdate(ticket) else { return }
                 switch result {
                 case .success:
                     self.lastActionMessage = StatusMessage(
@@ -1179,8 +1336,14 @@ struct AppMappingsView: View {
                     NotificationCenter.default.post(name: .chronicleTaggingSetupDidChange, object: nil)
                     NotificationCenter.default.post(name: ActivityTracker.didRecordSessionNotification, object: nil)
                 case .failure(let error):
+                    self.reconcileFailedVisibleTag(ticket)
                     self.lastActionMessage = StatusMessage(
-                        text: String(format: L("apps.status.update_failed"), error.localizedDescription),
+                        text: UserFacingErrorMessage.loggedFormattedMessage(
+                            for: error,
+                            formatKey: "apps.status.update_failed",
+                            context: "Update app mapping category failed",
+                            category: "db"
+                        ),
                         isError: true
                     )
                 }
@@ -1188,9 +1351,27 @@ struct AppMappingsView: View {
         }
     }
 
-    private func updateMappingTaggingMode(mapping: AppMappingRow, mode: AppTaggingMode) {
+    private func updateMappingTaggingMode(
+        mapping: AppMappingRow,
+        previousMode: AppTaggingMode,
+        mode: AppTaggingMode
+    ) {
+        guard let ticket = editState.beginModeUpdate(
+            mappingID: mapping.id,
+            previousValue: previousMode,
+            requestedValue: mode
+        ) else {
+            restoreVisibleMode(
+                mappingID: mapping.id,
+                expectedCurrentValue: mode,
+                restoredValue: previousMode
+            )
+            return
+        }
+
         DatabaseService.shared.updateAppMappingTaggingMode(id: mapping.id, mode: mode) { result in
             DispatchQueue.main.async {
+                guard self.editState.finishModeUpdate(ticket) else { return }
                 switch result {
                 case .success:
                     self.lastActionMessage = StatusMessage(
@@ -1198,13 +1379,67 @@ struct AppMappingsView: View {
                         isError: false
                     )
                 case .failure(let error):
+                    self.reconcileFailedVisibleMode(ticket)
                     self.lastActionMessage = StatusMessage(
-                        text: String(format: L("apps.status.update_failed"), error.localizedDescription),
+                        text: UserFacingErrorMessage.loggedFormattedMessage(
+                            for: error,
+                            formatKey: "apps.status.update_failed",
+                            context: "Update app mapping classification mode failed",
+                            category: "db"
+                        ),
                         isError: true
                     )
                 }
             }
         }
+    }
+
+    private func restoreVisibleTag(
+        mappingID: Int64,
+        expectedCurrentValue: Int64?,
+        restoredValue: Int64?
+    ) {
+        guard let index = appMappings.firstIndex(where: { $0.id == mappingID }),
+              appMappings[index].tagId == expectedCurrentValue
+        else {
+            return
+        }
+        appMappings[index].tagId = restoredValue
+    }
+
+    private func restoreVisibleMode(
+        mappingID: Int64,
+        expectedCurrentValue: AppTaggingMode,
+        restoredValue: AppTaggingMode
+    ) {
+        guard let index = appMappings.firstIndex(where: { $0.id == mappingID }),
+              appMappings[index].taggingMode == expectedCurrentValue
+        else {
+            return
+        }
+        appMappings[index].taggingMode = restoredValue
+    }
+
+    private func reconcileFailedVisibleTag(_ ticket: AppMappingTagUpdateTicket) {
+        guard let index = appMappings.firstIndex(where: { $0.id == ticket.mappingID }) else {
+            return
+        }
+        let currentValue = appMappings[index].tagId
+        appMappings[index].tagId = ticket.resolvedVisibleValue(
+            afterSucceeded: false,
+            currentValue: currentValue
+        )
+    }
+
+    private func reconcileFailedVisibleMode(_ ticket: AppMappingModeUpdateTicket) {
+        guard let index = appMappings.firstIndex(where: { $0.id == ticket.mappingID }) else {
+            return
+        }
+        let currentValue = appMappings[index].taggingMode
+        appMappings[index].taggingMode = ticket.resolvedVisibleValue(
+            afterSucceeded: false,
+            currentValue: currentValue
+        )
     }
 
     private func applyMappingToDay(mapping: AppMappingRow, tagId: Int64?) {
@@ -1226,7 +1461,12 @@ struct AppMappingsView: View {
                     NotificationCenter.default.post(name: ActivityTracker.didRecordSessionNotification, object: nil)
                 case .failure(let error):
                     self.lastActionMessage = StatusMessage(
-                        text: String(format: L("apps.status.apply_failed"), error.localizedDescription),
+                        text: UserFacingErrorMessage.loggedFormattedMessage(
+                            for: error,
+                            formatKey: "apps.status.apply_failed",
+                            context: "Apply app category to today failed",
+                            category: "db"
+                        ),
                         isError: true
                     )
                 }
@@ -1252,7 +1492,12 @@ struct AppMappingsView: View {
                     NotificationCenter.default.post(name: ActivityTracker.didRecordSessionNotification, object: nil)
                 case .failure(let error):
                     self.lastActionMessage = StatusMessage(
-                        text: String(format: L("apps.status.apply_failed"), error.localizedDescription),
+                        text: UserFacingErrorMessage.loggedFormattedMessage(
+                            for: error,
+                            formatKey: "apps.status.apply_failed",
+                            context: "Apply app category to all history failed",
+                            category: "db"
+                        ),
                         isError: true
                     )
                 }
@@ -1279,7 +1524,12 @@ struct AppMappingsView: View {
                     NotificationCenter.default.post(name: ActivityTracker.didRecordSessionNotification, object: nil)
                 case .failure(let error):
                     self.lastActionMessage = StatusMessage(
-                        text: String(format: L("apps.status.apply_failed"), error.localizedDescription),
+                        text: UserFacingErrorMessage.loggedFormattedMessage(
+                            for: error,
+                            formatKey: "apps.status.apply_failed",
+                            context: "Apply app classification mode to today failed",
+                            category: "db"
+                        ),
                         isError: true
                     )
                 }
@@ -1305,7 +1555,12 @@ struct AppMappingsView: View {
                     NotificationCenter.default.post(name: ActivityTracker.didRecordSessionNotification, object: nil)
                 case .failure(let error):
                     self.lastActionMessage = StatusMessage(
-                        text: String(format: L("apps.status.apply_failed"), error.localizedDescription),
+                        text: UserFacingErrorMessage.loggedFormattedMessage(
+                            for: error,
+                            formatKey: "apps.status.apply_failed",
+                            context: "Apply app classification mode to all history failed",
+                            category: "db"
+                        ),
                         isError: true
                     )
                 }
@@ -1332,8 +1587,10 @@ private struct AppMappingRowView: View {
 
     @Binding var mapping: AppMappingRow
     let tags: [TagRow]
-    let onUpdateTag: (AppMappingRow, Int64?) -> Void
-    let onUpdateMode: (AppMappingRow, AppTaggingMode) -> Void
+    let isTagUpdatePending: Bool
+    let isModeUpdatePending: Bool
+    let onUpdateTag: (AppMappingRow, Int64?, Int64?) -> Void
+    let onUpdateMode: (AppMappingRow, AppTaggingMode, AppTaggingMode) -> Void
     let onApplyToDay: (AppMappingRow, Int64?) -> Void
     let onApplyAllTime: (AppMappingRow, Int64?) -> Void
     let onApplyModeToDay: (AppMappingRow, AppTaggingMode) -> Void
@@ -1454,6 +1711,7 @@ private struct AppMappingRowView: View {
             Label(L("apps.backfill.menu"), systemImage: "clock.arrow.circlepath")
         }
         .menuStyle(.button)
+        .disabled(isTagUpdatePending || isModeUpdatePending)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("appMappings.row.backfill")
     }
@@ -1527,6 +1785,7 @@ private struct AppMappingRowView: View {
                 }
             }
             .labelsHidden()
+            .disabled(isTagUpdatePending)
             .frame(minWidth: 190, maxWidth: 240, alignment: .leading)
         }
     }
@@ -1542,6 +1801,7 @@ private struct AppMappingRowView: View {
                 }
             }
             .labelsHidden()
+            .disabled(isModeUpdatePending)
             .frame(minWidth: 170, maxWidth: 220, alignment: .leading)
 
             Text(modeDetailText)
@@ -1577,8 +1837,9 @@ private struct AppMappingRowView: View {
             get: { mapping.tagId ?? unassignedTagId },
             set: { newValue in
                 let tagId = newValue == unassignedTagId ? nil : newValue
+                let previousTagId = mapping.tagId
                 mapping.tagId = tagId
-                onUpdateTag(mapping, tagId)
+                onUpdateTag(mapping, previousTagId, tagId)
             }
         )
     }
@@ -1587,8 +1848,9 @@ private struct AppMappingRowView: View {
         Binding<AppTaggingMode>(
             get: { mapping.taggingMode },
             set: { newValue in
+                let previousMode = mapping.taggingMode
                 mapping.taggingMode = newValue
-                onUpdateMode(mapping, newValue)
+                onUpdateMode(mapping, previousMode, newValue)
             }
         )
     }

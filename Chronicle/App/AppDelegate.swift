@@ -16,10 +16,27 @@ extension Notification.Name {
     static let chroniclePrepareForArchiveWipe = Notification.Name("ChroniclePrepareForArchiveWipe")
 }
 
+enum RuntimeServiceActivationPolicy {
+    static func shouldStartRuntime(
+        archiveReady: Bool,
+        runtimeServicesDisabled: Bool
+    ) -> Bool {
+        archiveReady && !runtimeServicesDisabled
+    }
+
+    static func shouldStartActivityTracking(
+        onboardingCompleted: Bool,
+        runtimeServicesDisabled: Bool
+    ) -> Bool {
+        onboardingCompleted && !runtimeServicesDisabled
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
-    private let appState = AppState.shared
-    private let activityTracker = ActivityTracker.shared
-    private let languageManager = AppLanguageManager.shared
+    private lazy var appState = AppState.shared
+    private lazy var activityTracker = ActivityTracker.shared
+    private lazy var languageManager = AppLanguageManager.shared
+    private lazy var shortcutSettings = QuickCaptureShortcutSettings.shared
     private let popover = NSPopover()
     private var statusItem: NSStatusItem?
     private var uiTestPopoverWindow: NSWindow?
@@ -31,24 +48,188 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var retryArchiveObserver: NSObjectProtocol?
     private var prepareArchiveWipeObserver: NSObjectProtocol?
     private var languageCancellable: AnyCancellable?
+    private var shortcutSettingsCancellable: AnyCancellable?
+    private var onboardingCompletedCancellable: AnyCancellable?
+    private var captureRuntimeCancellable: AnyCancellable?
     private var trackingStatusMenuItem: NSMenuItem?
     private var dashboardItem: NSMenuItem?
     private var quickMarkerItem: NSMenuItem?
     private var manualWorkItem: NSMenuItem?
     private var preferencesItem: NSMenuItem?
     private var integrationsItem: NSMenuItem?
+    private var welcomeItem: NSMenuItem?
     private var pauseTrackingItem: NSMenuItem?
     private var quitItem: NSMenuItem?
     private var trackingPausedCancellable: AnyCancellable?
     private var reviewReminderTimer: Timer?
     private var runtimeServicesStarted = false
+    private var activityTrackingStarted = false
     private var archiveInitializationInProgress = false
     private var archiveLifecycleGeneration: UInt64 = 0
     private var archiveShutdownRequested = false
+    private var rejectedDuplicateLaunch = false
+    private var applicationLaunchConfigured = false
+    private var applicationTerminationReplyPending = false
+    private var archiveStartupRecoveryController: ArchiveStartupRecoveryWindowController?
+    #if DEBUG
+    private var uiTestRuntimeFixtureWorkItem: DispatchWorkItem?
+    private var uiTestRuntimeFixtureAttemptCount = 0
+    private var uiTestRuntimeFixtureInjectionCompleted = false
+    #endif
     private var isRunningUnitTests: Bool {
         AppRuntime.isRunningUnitTests
     }
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        guard AppRuntime.enforcesSingleApplicationInstance,
+              let bundleIdentifier = Bundle.main.bundleIdentifier else {
+            return
+        }
+
+        let currentApplication = NSRunningApplication.current
+        let currentProcessIdentifier = currentApplication.processIdentifier
+        var runningApplications = NSRunningApplication.runningApplications(
+            withBundleIdentifier: bundleIdentifier
+        )
+        if !runningApplications.contains(where: {
+            $0.processIdentifier == currentProcessIdentifier
+        }) {
+            runningApplications.append(currentApplication)
+        }
+
+        let eligibleApplications = runningApplications.filter {
+            !$0.isTerminated && $0.processIdentifier > 0
+        }
+        let candidates = eligibleApplications.map {
+            AppRuntime.RunningApplicationCandidate(
+                processIdentifier: $0.processIdentifier,
+                launchDate: $0.launchDate
+            )
+        }
+        guard let canonicalCandidate = AppRuntime.canonicalRunningApplication(from: candidates),
+              canonicalCandidate.processIdentifier != currentProcessIdentifier,
+              let canonicalApplication = eligibleApplications.first(where: {
+                  $0.processIdentifier == canonicalCandidate.processIdentifier
+              }),
+              !canonicalApplication.isTerminated else {
+            return
+        }
+
+        // No archive, capture producer, projection service, hot key, or notification observer has
+        // started at applicationWillFinishLaunching. Mark the duplicate before termination so the
+        // termination callback cannot instantiate or drain those services on this process.
+        rejectedDuplicateLaunch = true
+        _ = canonicalApplication.activate(options: [])
+        NSApp.terminate(nil)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        guard !rejectedDuplicateLaunch else { return }
+        ArchiveStartupCoordinator.shared.prepare { [weak self] disposition in
+            self?.handleArchiveStartupDisposition(disposition)
+        }
+    }
+
+    private func handleArchiveStartupDisposition(_ disposition: ArchiveStartupDisposition) {
+        guard !rejectedDuplicateLaunch, !applicationTerminationReplyPending else { return }
+        switch disposition {
+        case .ready:
+            dismissArchiveStartupRecovery()
+            completeApplicationLaunchAfterArchiveStartup()
+        case .interruptedWipeCompleted:
+            dismissArchiveStartupRecovery()
+            NSApp.terminate(nil)
+        case .blocked:
+            presentArchiveStartupRecovery()
+        }
+    }
+
+    private func presentArchiveStartupRecovery() {
+        let coordinator = ArchiveStartupCoordinator.shared
+        let failure = coordinator.failure ?? ArchiveStartupFailure(
+            stage: .archivePreparationFailed,
+            attemptNumber: 1,
+            occurredAt: Date(),
+            portableArchiveRecoveryOffered: false
+        )
+        if let controller = archiveStartupRecoveryController {
+            controller.updateAfterBlockedRetry(failure)
+            return
+        }
+
+        let controller = ArchiveStartupRecoveryWindowController(
+            failure: failure,
+            diagnosticsExportHandler: { url, currentFailure in
+                try Self.exportArchiveStartupDiagnostics(
+                    failure: currentFailure,
+                    to: url
+                )
+            },
+            retryHandler: { [weak self] in
+                ArchiveStartupCoordinator.shared.prepare { [weak self] retryDisposition in
+                    self?.handleArchiveStartupDisposition(retryDisposition)
+                }
+            },
+            quitHandler: {
+                NSApp.terminate(nil)
+            }
+        )
+        archiveStartupRecoveryController = controller
+        controller.present()
+    }
+
+    private func dismissArchiveStartupRecovery() {
+        archiveStartupRecoveryController?.dismissForCompletedStartup()
+        archiveStartupRecoveryController = nil
+    }
+
+    /// Builds and writes the small, allowlisted bootstrap payload without consulting Chronicle's
+    /// defaults-backed language, logging, health, report, telemetry, or application-state services.
+    nonisolated private static func exportArchiveStartupDiagnostics(
+        failure: ArchiveStartupFailure,
+        to destinationURL: URL
+    ) throws {
+        let operatingSystem = ProcessInfo.processInfo.operatingSystemVersion
+        let metadata = ArchiveStartupDiagnosticsMetadata(
+            generatedAt: Date(),
+            appVersion: Bundle.main.object(
+                forInfoDictionaryKey: "CFBundleShortVersionString"
+            ) as? String ?? "unknown",
+            appBuild: Bundle.main.object(
+                forInfoDictionaryKey: "CFBundleVersion"
+            ) as? String ?? "unknown",
+            bundleIdentifier: Bundle.main.bundleIdentifier ?? "unknown",
+            operatingSystemMajorVersion: operatingSystem.majorVersion,
+            operatingSystemMinorVersion: operatingSystem.minorVersion,
+            operatingSystemPatchVersion: operatingSystem.patchVersion,
+            isSandboxed: AppRuntime.isAppSandboxed
+        )
+        let stageCode: ArchiveStartupDiagnosticsStageCode
+        switch failure.stage {
+        case .criticalOperationUnavailable:
+            stageCode = .criticalOperationUnavailable
+        case .invalidTestFixture:
+            stageCode = .invalidIsolatedRuntimeRequest
+        case .wipeMarkerUnavailable:
+            stageCode = .stableMarkerReadFailed
+        case .archivePreparationFailed:
+            stageCode = .archivePreparationFailed
+        }
+        let context = ArchiveStartupDiagnosticsContext(
+            stageCode: stageCode,
+            attempt: failure.attemptNumber,
+            portableRecoveryOffered: failure.portableArchiveRecoveryOffered
+        )
+        let payload = try ArchiveStartupDiagnosticsEncoder.encode(
+            metadata: metadata,
+            context: context
+        )
+        try ArchiveStartupDiagnosticsSafeWriter().write(payload, to: destinationURL)
+    }
+
+    private func completeApplicationLaunchAfterArchiveStartup() {
+        guard !applicationLaunchConfigured else { return }
+        applicationLaunchConfigured = true
         _ = AppRuntime.prepareUITestDefaultsIfNeeded()
         if AppRuntime.isRunningUnitTests && !AppRuntime.isUITestMode {
             AppLogger.log("Unit test launch: app services skipped", category: "app")
@@ -60,7 +241,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             configureStatusItem()
         }
         configureLanguageUpdates()
+        configureQuickCaptureShortcutUpdates()
         configureTrackingPauseUpdates()
+        configureCaptureRuntimeUpdates()
+        configureOnboardingCompletionUpdates()
         configureAppNotifications()
         LaunchAtLoginManager.shared.syncAppState(appState)
         AccessibilityPermissionManager.shared.syncAppState(appState)
@@ -75,6 +259,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 appState.archiveReady = true
                 appState.archiveStartupErrorMessage = nil
             }
+            _ = appState.presentArchiveRecoveryNotice(
+                transactionIDs: AppRuntime.uiTestArchiveRecoveryNoticeTransactionIDs
+            )
+            applyUITestCaptureWriteFailureFixtureIfNeeded()
+            applyUITestIdleSuppressionFixtureIfNeeded()
             updateDynamicStatusMenuItems()
             updateStatusItemAppearance()
             AppLogger.log("Test mode launch: runtime services disabled", category: "app")
@@ -86,7 +275,136 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         AppLogger.log("App launched")
     }
 
+    private func applyUITestIdleSuppressionFixtureIfNeeded() {
+        guard let reason = AppRuntime.uiTestIdleSuppressionReason else { return }
+        appState.currentActiveAppName = "Video Player"
+        appState.idleRuntime.updateSuppression(
+            mediaPlaying: reason == "media" || reason == "all",
+            frontmostAllowed: reason == "allowedApp" || reason == "all",
+            resumeGrace: reason == "resumeGrace" || reason == "all"
+        )
+        appState.recordIdleSuppressionReasons(
+            appState.idleRuntime.status.activeSuppressionReasons
+        )
+    }
+
+    private func applyUITestCaptureWriteFailureFixtureIfNeeded() {
+        #if DEBUG
+        let failureCount = AppRuntime.uiTestCaptureWriteFailureCount
+        guard failureCount > 0 else { return }
+        appState.runtimePerformance = appState.runtimePerformance
+            .replacingCaptureWriteFailureCount(failureCount)
+        #endif
+    }
+
+    func applicationShouldTerminate(
+        _ sender: NSApplication
+    ) -> NSApplication.TerminateReply {
+        guard !rejectedDuplicateLaunch else { return .terminateNow }
+        if ArchiveCriticalOperationCoordinator.shared
+            .permitsImmediateUnconditionalTermination {
+            if applicationTerminationReplyPending {
+                applicationTerminationReplyPending = false
+                sender.reply(toApplicationShouldTerminate: true)
+                // The existing deferred request has just been answered. If a
+                // second termination query re-entered while it was pending,
+                // do not create another terminateLater reply obligation.
+                return .terminateNow
+            }
+            return .terminateNow
+        }
+        guard !applicationTerminationReplyPending else { return .terminateLater }
+
+        if ArchiveCriticalOperationCoordinator.shared.requestTerminationWhenIdle({
+            [weak self, weak sender] in
+            guard let self, let sender,
+                  self.applicationTerminationReplyPending else { return }
+            if ArchiveCriticalOperationCoordinator.shared
+                .permitsImmediateUnconditionalTermination {
+                self.applicationTerminationReplyPending = false
+                sender.reply(toApplicationShouldTerminate: true)
+                return
+            }
+            guard ArchiveStartupCoordinator.shared
+                .permitsLocalStateInitialization else {
+                self.applicationTerminationReplyPending = false
+                sender.reply(toApplicationShouldTerminate: true)
+                return
+            }
+            _ = self.requestProtectedTermination(
+                sender,
+                replyWasAlreadyDeferred: true
+            )
+        }) {
+            applicationTerminationReplyPending = true
+            return .terminateLater
+        }
+
+        if ArchiveCriticalOperationCoordinator.shared
+            .permitsImmediateUnconditionalTermination {
+            return .terminateNow
+        }
+        guard ArchiveStartupCoordinator.shared.permitsLocalStateInitialization else {
+            return .terminateNow
+        }
+        return requestProtectedTermination(sender, replyWasAlreadyDeferred: false)
+    }
+
+    private func requestProtectedTermination(
+        _ sender: NSApplication,
+        replyWasAlreadyDeferred: Bool
+    ) -> NSApplication.TerminateReply {
+        let rejectTermination: () -> Void = { [weak self, weak sender] in
+            guard let self, let sender,
+                  self.applicationTerminationReplyPending else { return }
+            self.applicationTerminationReplyPending = false
+            if ArchiveCriticalOperationCoordinator.shared
+                .permitsImmediateUnconditionalTermination {
+                sender.reply(toApplicationShouldTerminate: true)
+                return
+            }
+            ArchiveCriticalOperationCoordinator.shared.cancelTerminationRequest()
+            sender.reply(toApplicationShouldTerminate: false)
+        }
+        let result = ApplicationProtectedDepartureCoordinator.shared.requestDismissal(
+            ApplicationProtectedDepartureContinuation(
+                approve: { [weak self, weak sender] in
+                    guard let self, let sender,
+                          self.applicationTerminationReplyPending else { return }
+                    self.applicationTerminationReplyPending = false
+                    sender.reply(toApplicationShouldTerminate: true)
+                },
+                cancel: rejectTermination,
+                block: rejectTermination
+            )
+        )
+        switch result {
+        case .allow:
+            if replyWasAlreadyDeferred {
+                applicationTerminationReplyPending = false
+                sender.reply(toApplicationShouldTerminate: true)
+                return .terminateLater
+            }
+            return .terminateNow
+        case .deny:
+            ArchiveCriticalOperationCoordinator.shared.cancelTerminationRequest()
+            if replyWasAlreadyDeferred {
+                applicationTerminationReplyPending = false
+                sender.reply(toApplicationShouldTerminate: false)
+                return .terminateLater
+            }
+            return .terminateCancel
+        case .awaitingConfirmation:
+            applicationTerminationReplyPending = true
+            return .terminateLater
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        guard !rejectedDuplicateLaunch else { return }
+        guard ArchiveStartupCoordinator.shared.permitsLocalStateInitialization else {
+            return
+        }
         AppRuntime.clearUITestDefaultsOnTerminateIfNeeded()
         guard !AppRuntime.disablesRuntimeServices else {
             return
@@ -98,7 +416,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         } else {
             WorkBlockProjectionService.shared.stop()
             MarkerSpanService.shared.stopAcceptingRequests()
-            HotKeyManager.shared.unregister()
+            shortcutSettings.deactivate()
         }
         reviewReminderTimer?.invalidate()
         reviewReminderTimer = nil
@@ -126,6 +444,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         uiTestPopoverWindow = nil
         trackingPausedCancellable?.cancel()
         trackingPausedCancellable = nil
+        shortcutSettingsCancellable?.cancel()
+        shortcutSettingsCancellable = nil
+        onboardingCompletedCancellable?.cancel()
+        onboardingCompletedCancellable = nil
+        captureRuntimeCancellable?.cancel()
+        captureRuntimeCancellable = nil
         AppActivationCoordinator.shared.stop()
     }
 
@@ -149,12 +473,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         updateStatusItemAppearance()
 
-        let trackingStatusMenuItem = NSMenuItem(title: trackingStatusMenuTitle, action: nil, keyEquivalent: "")
-        trackingStatusMenuItem.isEnabled = false
+        let trackingStatusMenuItem = NSMenuItem(
+            title: trackingStatusMenuTitle,
+            action: #selector(openCaptureHealth),
+            keyEquivalent: ""
+        )
+        trackingStatusMenuItem.target = self
+        trackingStatusMenuItem.isEnabled = captureRuntimeState == .captureSaveFailed
         trackingStatusMenuItem.image = trackingStatusMenuImage
         let dashboardItem = NSMenuItem(title: L("menu.open_dashboard"), action: #selector(openDashboard), keyEquivalent: "r")
         dashboardItem.target = self
-        let quickMarkerItem = NSMenuItem(title: L("menu.quick_marker"), action: #selector(openQuickMarker), keyEquivalent: "m")
+        let quickMarkerItem = NSMenuItem(title: L("menu.quick_marker"), action: #selector(openQuickMarker), keyEquivalent: "")
         quickMarkerItem.target = self
         let manualWorkItem = NSMenuItem(title: L("menu.manual_work"), action: #selector(openManualWork), keyEquivalent: "")
         manualWorkItem.target = self
@@ -162,6 +491,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         preferencesItem.target = self
         let integrationsItem = NSMenuItem(title: L("menu.open_integrations"), action: #selector(openIntegrations), keyEquivalent: "e")
         integrationsItem.target = self
+        let welcomeItem = NSMenuItem(title: L("menu.welcome"), action: #selector(openWelcome), keyEquivalent: "")
+        welcomeItem.target = self
         let pauseTrackingItem = NSMenuItem(
             title: appState.trackingPaused ? L("menu.resume_tracking") : L("menu.pause_tracking"),
             action: #selector(toggleTrackingPaused),
@@ -177,8 +508,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         self.manualWorkItem = manualWorkItem
         self.preferencesItem = preferencesItem
         self.integrationsItem = integrationsItem
+        self.welcomeItem = welcomeItem
         self.pauseTrackingItem = pauseTrackingItem
         self.quitItem = quitItem
+        updateQuickCaptureMenuShortcut()
         updateStatusMenuItemImages()
 
         statusMenu.addItem(trackingStatusMenuItem)
@@ -190,6 +523,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         statusMenu.addItem(integrationsItem)
         statusMenu.addItem(pauseTrackingItem)
         statusMenu.addItem(preferencesItem)
+        statusMenu.addItem(welcomeItem)
         statusMenu.addItem(.separator())
         statusMenu.addItem(quitItem)
     }
@@ -217,6 +551,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         languageCancellable = languageManager.$currentLanguage
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
+                self?.appState.exportNowMessage = nil
+                self?.appState.exportNowMessageIsError = false
                 self?.updateLocalizedStrings()
             }
         updateLocalizedStrings()
@@ -231,6 +567,72 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         updateTrackingPauseMenuTitle()
     }
 
+    private func configureCaptureRuntimeUpdates() {
+        captureRuntimeCancellable = appState.$runtimePerformance
+            .map(\.captureDeliveryFailureCount)
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.updateTrackingStatusMenuItem()
+                self?.updateStatusItemAppearance()
+            }
+    }
+
+    private func configureOnboardingCompletionUpdates() {
+        onboardingCompletedCancellable = appState.$onboardingCompleted
+            .removeDuplicates()
+            .sink { [weak self] isCompleted in
+                guard isCompleted else { return }
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.startRuntimeServicesIfNeeded()
+                    self.startActivityTrackingIfNeeded()
+                    if self.runtimeServicesStarted {
+                        HealthCheckService.shared.runQuickChecks()
+                    }
+                    self.updateDynamicStatusMenuItems()
+                    self.updateStatusItemAppearance()
+                }
+            }
+    }
+
+    private func configureQuickCaptureShortcutUpdates() {
+        shortcutSettingsCancellable = shortcutSettings.$isEnabled
+            .combineLatest(shortcutSettings.$shortcut)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _, _ in
+                self?.updateQuickCaptureMenuShortcut()
+            }
+        updateQuickCaptureMenuShortcut()
+    }
+
+    private func updateQuickCaptureMenuShortcut() {
+        guard shortcutSettings.isEnabled,
+              shortcutSettings.shortcut.keyLabel.count == 1,
+              let scalar = shortcutSettings.shortcut.keyLabel.unicodeScalars.first,
+              !CharacterSet.controlCharacters.contains(scalar),
+              !CharacterSet.whitespacesAndNewlines.contains(scalar) else {
+            quickMarkerItem?.keyEquivalent = ""
+            quickMarkerItem?.keyEquivalentModifierMask = []
+            return
+        }
+        quickMarkerItem?.keyEquivalent = shortcutSettings.shortcut.keyLabel.lowercased()
+        quickMarkerItem?.keyEquivalentModifierMask = shortcutSettings.shortcut.appKitModifierFlags
+    }
+
+    private func activateQuickCaptureShortcut() {
+        guard AppRuntime.permitsSystemHotKeyRegistration else {
+            shortcutSettings.deactivate()
+            return
+        }
+        if case .failure(let error) = shortcutSettings.activate() {
+            AppLogger.log(
+                "Quick-capture shortcut activation failed: \(UserFacingErrorMessage.technicalDescription(for: error))",
+                category: "ui"
+            )
+        }
+    }
+
     private func updateLocalizedStrings() {
         updateTrackingStatusMenuItem()
         dashboardItem?.title = L("menu.open_dashboard")
@@ -238,6 +640,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         manualWorkItem?.title = L("menu.manual_work")
         integrationsItem?.title = L("menu.open_integrations")
         preferencesItem?.title = L("menu.preferences")
+        welcomeItem?.title = L("menu.welcome")
         updateTrackingPauseMenuTitle()
         quitItem?.title = L("menu.quit")
         updateStatusMenuItemImages()
@@ -255,23 +658,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private var trackingStatusMenuTitle: String {
-        if archivePreparing {
+        switch captureRuntimeState {
+        case .archivePreparing:
             return L("menu.status.archive_preparing")
-        }
-        if archiveUnavailable {
+        case .archiveUnavailable:
             return L("menu.status.archive_unavailable")
+        case .setupRequired:
+            return L("menu.status.setup_required")
+        case .captureSaveFailed:
+            return L("menu.status.capture_failed")
+        case .paused:
+            return L("menu.status.paused")
+        case .recording:
+            return L("menu.status.recording")
         }
-        return L(appState.trackingPaused ? "menu.status.paused" : "menu.status.recording")
     }
 
     private var trackingStatusMenuImage: NSImage? {
         let symbolName: String
-        if archivePreparing {
+        switch captureRuntimeState {
+        case .archivePreparing:
             symbolName = "clock.arrow.circlepath"
-        } else if archiveUnavailable {
+        case .archiveUnavailable:
             symbolName = "exclamationmark.triangle.fill"
-        } else {
-            symbolName = appState.trackingPaused ? "pause.circle.fill" : "record.circle"
+        case .setupRequired:
+            symbolName = "checklist"
+        case .captureSaveFailed:
+            symbolName = "externaldrive.badge.exclamationmark"
+        case .paused:
+            symbolName = "pause.circle.fill"
+        case .recording:
+            symbolName = "record.circle"
         }
         let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: trackingStatusMenuTitle)
         image?.isTemplate = true
@@ -281,6 +698,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func updateTrackingStatusMenuItem() {
         trackingStatusMenuItem?.title = trackingStatusMenuTitle
         trackingStatusMenuItem?.image = trackingStatusMenuImage
+        trackingStatusMenuItem?.isEnabled = captureRuntimeState == .captureSaveFailed
     }
 
     private func updateStatusMenuItemImages() {
@@ -309,21 +727,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func updateDynamicStatusMenuItems() {
         updateTrackingStatusMenuItem()
         updateTrackingPauseMenuTitle()
-        quickMarkerItem?.isEnabled = appState.archiveReady
-        manualWorkItem?.isEnabled = appState.archiveReady
-        pauseTrackingItem?.isEnabled = appState.archiveReady
+        let runtimeFeaturesAvailable = appState.archiveReady && appState.onboardingCompleted
+        quickMarkerItem?.isEnabled = runtimeFeaturesAvailable
+        manualWorkItem?.isEnabled = runtimeFeaturesAvailable
+        pauseTrackingItem?.isEnabled = runtimeFeaturesAvailable
     }
 
     private func updateStatusItemAppearance() {
         guard let button = statusItem?.button else { return }
-        let statusText: String
-        if archivePreparing {
-            statusText = L("popover.tracking.archive_preparing")
-        } else if archiveUnavailable {
-            statusText = L("popover.tracking.archive_unavailable")
-        } else {
-            statusText = L(appState.trackingPaused ? "popover.tracking.paused" : "popover.tracking.running")
-        }
+        let statusText = trackingStatusText
         button.image = statusBarImage(statusText: statusText)
         button.image?.isTemplate = true
         button.image?.accessibilityDescription = statusText
@@ -333,31 +745,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func statusBarImage(statusText: String) -> NSImage? {
-        if archivePreparing {
+        switch captureRuntimeState {
+        case .archivePreparing:
             return NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: statusText)
-        }
-        if archiveUnavailable {
+        case .archiveUnavailable:
             return NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: statusText)
-        }
-        if appState.trackingPaused {
+        case .setupRequired:
+            return NSImage(systemSymbolName: "checklist", accessibilityDescription: statusText)
+                ?? NSImage(systemSymbolName: "clock", accessibilityDescription: statusText)
+        case .captureSaveFailed:
+            return NSImage(
+                systemSymbolName: "externaldrive.badge.exclamationmark",
+                accessibilityDescription: statusText
+            ) ?? NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: statusText)
+        case .paused:
             return NSImage(systemSymbolName: "pause.circle.fill", accessibilityDescription: statusText)
                 ?? NSImage(systemSymbolName: "pause.circle", accessibilityDescription: statusText)
+        case .recording:
+            if let image = NSImage(named: "StatusBarIcon") {
+                image.isTemplate = true
+                return image
+            }
+            return NSImage(systemSymbolName: "record.circle", accessibilityDescription: statusText)
+                ?? NSImage(systemSymbolName: "clock", accessibilityDescription: statusText)
         }
-        if let image = NSImage(named: "StatusBarIcon") {
-            image.isTemplate = true
-            return image
-        }
-        return NSImage(systemSymbolName: "record.circle", accessibilityDescription: statusText)
-            ?? NSImage(systemSymbolName: "clock", accessibilityDescription: statusText)
     }
 
-    private var archiveUnavailable: Bool {
-        guard let message = appState.archiveStartupErrorMessage else { return false }
-        return !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    private var captureRuntimeState: CaptureRuntimePresentationState {
+        appState.captureRuntimePresentationState
     }
 
-    private var archivePreparing: Bool {
-        !appState.archiveReady && !archiveUnavailable
+    private var trackingStatusText: String {
+        switch captureRuntimeState {
+        case .archivePreparing:
+            return L("popover.tracking.archive_preparing")
+        case .archiveUnavailable:
+            return L("popover.tracking.archive_unavailable")
+        case .setupRequired:
+            return L("popover.tracking.setup_required")
+        case .captureSaveFailed:
+            return L("popover.tracking.capture_failed")
+        case .paused:
+            return L("popover.tracking.paused")
+        case .recording:
+            return L("popover.tracking.running")
+        }
     }
 
     @objc private func statusItemClicked(_ sender: Any?) {
@@ -420,6 +852,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func stopRuntimeServicesForArchiveWipe() {
+        cancelProductionLikeRuntimeFixtureDriver()
         archiveShutdownRequested = true
         archiveLifecycleGeneration &+= 1
         if runtimeServicesStarted {
@@ -429,7 +862,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             // prevents a delayed multi-stage callback from appending work behind it.
             WorkBlockProjectionService.shared.stop()
             MarkerSpanService.shared.stopAcceptingRequests()
-            HotKeyManager.shared.unregister()
+            shortcutSettings.deactivate()
         }
 
         guard !runtimeServicesStarted else {
@@ -451,6 +884,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         runtimeServicesStarted = false
         appState.archiveReady = false
         appState.archiveStartupErrorMessage = nil
+        appState.clearArchiveRecoveryNotice()
         updateDynamicStatusMenuItems()
         updateStatusItemAppearance()
     }
@@ -459,17 +893,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// MarkerSpan's lifecycle lock makes its final close the last possible stage of any marker
     /// pipeline, while WorkBlockProjection's token invalidates delayed main-queue callbacks.
     private func stopRuntimeWritersAndDrain(at timestamp: Date) {
+        cancelProductionLikeRuntimeFixtureDriver()
         WorkBlockProjectionService.shared.stop()
         MarkerSpanService.shared.stopAcceptingRequestsAndEndAllOpenSpans(at: timestamp) { result in
             if case .failure(let error) = result {
                 AppLogger.log(
-                    "Failed to close marker spans during shutdown: \(error.localizedDescription)",
+                    "Failed to close marker spans during shutdown: \(UserFacingErrorMessage.technicalDescription(for: error))",
                     category: "markers"
                 )
             }
         }
-        HotKeyManager.shared.unregister()
+        shortcutSettings.deactivate()
         activityTracker.stop(at: timestamp)
+        activityTrackingStarted = false
         runtimeServicesStarted = false
     }
 
@@ -490,36 +926,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 }
                 self.archiveInitializationInProgress = false
                 switch result {
-                case .success:
+                case .success(let outcome):
                     self.appState.archiveStartupErrorMessage = nil
                     self.appState.archiveReady = true
+                    NotificationCenter.default.post(
+                        name: .chronicleArchiveDidBecomeAvailable,
+                        object: nil
+                    )
                     self.startRuntimeServicesIfNeeded()
+                    if self.appState.presentArchiveRecoveryNotice(
+                        transactionIDs: outcome.recoveredPreviousArchiveTransactionIDs
+                    ), self.appState.onboardingCompleted {
+                        AppWindowRouter.shared.openDashboardPreservingSelection()
+                    }
                 case .failure(let error):
                     self.appState.archiveReady = false
-                    self.appState.archiveStartupErrorMessage = error.localizedDescription
-                    self.updateDynamicStatusMenuItems()
-                    self.updateStatusItemAppearance()
-                    AppLogger.log(
-                        "Archive unavailable; runtime capture was not started: \(error.localizedDescription)",
+                    self.appState.archiveStartupErrorMessage = UserFacingErrorMessage.loggedMessage(
+                        for: error,
+                        context: "Archive initialization failed; runtime capture was not started",
                         category: "db"
                     )
+                    self.updateDynamicStatusMenuItems()
+                    self.updateStatusItemAppearance()
+                    if DatabaseService.shared.completedInterruptedWipe {
+                        ArchiveCriticalOperationCoordinator.shared
+                            .requireUnconditionalTermination()
+                        NSApp.terminate(nil)
+                    }
                 }
             }
         }
     }
 
     private func startRuntimeServicesIfNeeded() {
-        guard !archiveShutdownRequested, !runtimeServicesStarted else { return }
+        guard !archiveShutdownRequested,
+              !runtimeServicesStarted,
+              RuntimeServiceActivationPolicy.shouldStartRuntime(
+                  archiveReady: appState.archiveReady,
+                  runtimeServicesDisabled: AppRuntime.disablesRuntimeServices
+              ) else { return }
         runtimeServicesStarted = true
         MarkerSpanService.shared.resumeAcceptingRequests()
-        activityTracker.start()
+        startActivityTrackingIfNeeded()
         WorkBlockProjectionService.shared.start()
-        HealthCheckService.shared.runQuickChecks()
-        ReportService.shared.autoExportIfNeeded(currentDate: Date())
         HotKeyManager.shared.onHotKeyPressed = { [weak self] in
             self?.showQuickMarkerPanel()
         }
-        HotKeyManager.shared.register()
+        activateQuickCaptureShortcut()
+        HealthCheckService.shared.runQuickChecks()
+        ReportService.shared.autoExportIfNeeded(currentDate: Date())
         dayChangeObserver = NotificationCenter.default.addObserver(
             forName: NSNotification.Name.NSCalendarDayChanged,
             object: nil,
@@ -537,12 +992,116 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         ) { [weak self] _ in
             guard let self else { return }
             AccessibilityPermissionManager.shared.syncAppState(self.appState)
+            if self.shortcutSettings.runtimeStatus == .unavailable {
+                self.activateQuickCaptureShortcut()
+            }
             DailyReviewReminderNotificationService.shared.maybeSendReminder(now: Date())
+            ReportService.shared.autoExportIfNeeded(currentDate: Date())
         }
         updateDynamicStatusMenuItems()
         updateStatusItemAppearance()
-        NotificationCenter.default.post(name: .chronicleArchiveDidBecomeAvailable, object: nil)
     }
+
+    private func startActivityTrackingIfNeeded() {
+        guard runtimeServicesStarted,
+              !activityTrackingStarted,
+              RuntimeServiceActivationPolicy.shouldStartActivityTracking(
+                  onboardingCompleted: appState.onboardingCompleted,
+                  runtimeServicesDisabled: AppRuntime.disablesRuntimeServices
+              ) else { return }
+        activityTrackingStarted = true
+        activityTracker.start()
+        #if DEBUG
+        DispatchQueue.main.async { [weak self] in
+            self?.scheduleProductionLikeRuntimeFixtureIfNeeded()
+        }
+        #endif
+    }
+
+    private func cancelProductionLikeRuntimeFixtureDriver() {
+        #if DEBUG
+        uiTestRuntimeFixtureWorkItem?.cancel()
+        uiTestRuntimeFixtureWorkItem = nil
+        uiTestRuntimeFixtureInjectionCompleted = true
+        #endif
+    }
+
+    #if DEBUG
+    private func scheduleProductionLikeRuntimeFixtureIfNeeded() {
+        guard !archiveShutdownRequested,
+              runtimeServicesStarted,
+              activityTrackingStarted,
+              !uiTestRuntimeFixtureInjectionCompleted,
+              uiTestRuntimeFixtureWorkItem == nil,
+              let fixture = AppRuntime.uiTestRuntimeFixture else {
+            return
+        }
+
+        let observations = fixture.captureObservations
+        guard !observations.isEmpty else {
+            uiTestRuntimeFixtureInjectionCompleted = true
+            return
+        }
+
+        attemptProductionLikeRuntimeFixtureInjection(
+            fixture: fixture,
+            observations: observations
+        )
+    }
+
+    private func attemptProductionLikeRuntimeFixtureInjection(
+        fixture: AppRuntime.UITestRuntimeFixture,
+        observations: [AppRuntime.UITestCaptureObservation]
+    ) {
+        uiTestRuntimeFixtureWorkItem = nil
+        guard !archiveShutdownRequested,
+              runtimeServicesStarted,
+              activityTrackingStarted,
+              !uiTestRuntimeFixtureInjectionCompleted else {
+            return
+        }
+
+        uiTestRuntimeFixtureAttemptCount += 1
+        let foregroundObservations = observations.map { observation in
+            ForegroundApplicationObservation(
+                timestamp: observation.timestamp,
+                bundleIdentifier: observation.bundleIdentifier,
+                appName: observation.appName,
+                windowTitle: nil
+            )
+        }
+        if activityTracker.ingestForegroundObservationsForTesting(
+            foregroundObservations,
+            immediate: true
+        ) {
+            uiTestRuntimeFixtureInjectionCompleted = true
+            AppLogger.log(
+                "Production-like UI runtime fixture accepted kind=\(fixture.kind.rawValue) "
+                    + "events=\(foregroundObservations.count)",
+                category: "tracker"
+            )
+            return
+        }
+
+        guard uiTestRuntimeFixtureAttemptCount < 200 else {
+            uiTestRuntimeFixtureInjectionCompleted = true
+            let message = "Production-like UI runtime fixture could not enter ActivityTracker "
+                + "after startup recovery."
+            AppLogger.log(message, category: "tracker")
+            let safeMessage = UserFacingErrorMessage.message(for: DatabaseError.unknown(message))
+            appState.lastDbErrorMessage = safeMessage
+            return
+        }
+        let workItem = DispatchWorkItem { [weak self] in
+            self?.attemptProductionLikeRuntimeFixtureInjection(
+                fixture: fixture,
+                observations: observations
+            )
+        }
+        uiTestRuntimeFixtureWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: workItem)
+    }
+    #endif
 
     private func openPopoverIfNeeded() {
         guard let button = statusItem?.button else { return }
@@ -558,6 +1117,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     @objc private func openPreferences() {
         TelemetryService.shared.increment("preferences_opened")
         AppWindowRouter.shared.open(.settings())
+    }
+
+    @objc private func openCaptureHealth() {
+        AppWindowRouter.shared.open(.settings(.supportHealth))
     }
 
     @objc private func openDashboard() {
@@ -577,6 +1140,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     @objc private func openIntegrations() {
         AppWindowRouter.shared.openDashboard(destination: .integrations)
+    }
+
+    @objc private func openWelcome() {
+        TelemetryService.shared.increment("onboarding_reopened")
+        AppWindowRouter.shared.open(.welcome)
     }
 
     @objc private func toggleTrackingPaused() {
@@ -606,8 +1174,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func setTrackingPaused(_ isPaused: Bool) {
-        appState.trackingPaused = isPaused
-        let state = appState.trackingPaused ? "paused" : "running"
+        activityTracker.requestTrackingPausedState(isPaused)
+        let state = isPaused ? "paused" : "resume requested"
         AppLogger.log("Tracking state changed from menu: \(state)", category: "tracker")
     }
 
@@ -665,6 +1233,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         window.title = L("app.name")
         window.minSize = AppWindowMetrics.popoverMinimum
         window.contentViewController = NSHostingController(rootView: rootView)
+        window.setContentSize(AppWindowMetrics.popoverDefault)
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -689,7 +1258,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let hostingController = NSHostingController(rootView: rootView)
         let window = NSWindow(contentViewController: hostingController)
         window.title = L("menu.quick_marker")
-        window.setContentSize(AppWindowMetrics.quickMarkerDefault)
+        #if DEBUG
+        let contentSize = AppRuntime.uiTestUsesMinimumQuickMarkerSize
+            ? AppWindowMetrics.quickMarkerMinimum
+            : AppWindowMetrics.quickMarkerDefault
+        #else
+        let contentSize = AppWindowMetrics.quickMarkerDefault
+        #endif
+        window.setContentSize(contentSize)
         window.minSize = AppWindowMetrics.quickMarkerMinimum
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         window.isReleasedWhenClosed = false
@@ -778,14 +1354,17 @@ enum DailyLogExportAction {
     }
 
     static let state = DailyLogExportState()
-    static var isRunning: Bool { state.isRunning }
+    static var isRunning: Bool {
+        state.isRunning || ReportService.shared.activeExportOperations.contains(.daily)
+    }
     private static var feedbackToken: UUID?
 
     static func presentation(
-        settings: ReportSettings = .shared,
+        settings: ReportSettings? = nil,
         now: Date = Date(),
         isRunning: Bool = Self.isRunning
     ) -> Presentation {
+        let settings = settings ?? .shared
         if isRunning {
             return Presentation(titleKey: "menu.exporting", symbolName: "arrow.clockwise")
         }
@@ -818,25 +1397,34 @@ enum DailyLogExportAction {
         state.setRunning(true)
         onStateChanged?()
         presentFeedback(message: L("menu.exporting"), isError: false)
-        ReportService.shared.generateDailyReport(date: Date()) { result in
+        let started = ReportService.shared.generateDailyReport(date: Date()) { result in
             DispatchQueue.main.async {
                 state.setRunning(false)
                 switch result {
                 case .success(let info):
                     let message = String(format: L("export.now.success"), info.fileName)
-                    ReportSettings.shared.recordExportResult(kind: .daily, message: message, isError: false)
+                    ReportSettings.shared.recordExportSuccess(kind: .daily, fileName: info.fileName)
                     TelemetryService.shared.increment(source.successEvent)
                     presentFeedback(message: message, isError: false)
                     onStateChanged?()
                 case .failure(let error):
-                    let message = String(format: L("export.now.failed"), error.localizedDescription)
-                    ReportSettings.shared.recordExportResult(kind: .daily, message: message, isError: true)
+                    let safeErrorMessage = UserFacingErrorMessage.loggedMessage(
+                        for: error,
+                        context: "Export daily report from the menu failed",
+                        category: "report"
+                    )
+                    let message = String(format: L("export.now.failed"), safeErrorMessage)
+                    ReportSettings.shared.recordExportFailure(kind: .daily)
                     TelemetryService.shared.increment(source.failureEvent)
                     presentFeedback(message: message, isError: true)
                     onStateChanged?()
-                    AppLogger.log("Export now failed: \(error.localizedDescription)", category: "report")
                 }
             }
+        }
+        if !started {
+            state.setRunning(false)
+            presentFeedback(message: L("reports.status.already_running"), isError: false)
+            onStateChanged?()
         }
     }
 

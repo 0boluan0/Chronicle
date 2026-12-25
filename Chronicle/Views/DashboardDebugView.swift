@@ -15,6 +15,7 @@ struct DashboardDebugView: View {
     @ObservedObject private var healthCheck = HealthCheckService.shared
     @State private var rangeStartDate = Calendar.current.startOfDay(for: Date())
     @State private var rangeEndDate = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: Date())) ?? Date()
+    @State private var handoffStatus: StatusMessage?
 
     var body: some View {
         ScrollView {
@@ -207,6 +208,11 @@ struct DashboardDebugView: View {
                     .accessibilityIdentifier("dashboard.debug.handoff.openDataFolder")
                 }
                 .accessibilityIdentifier("dashboard.debug.handoff.actions")
+
+                StatusBannerView(
+                    status: handoffStatus,
+                    accessibilityIdentifier: "dashboard.debug.handoff.status"
+                )
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -528,7 +534,7 @@ struct DashboardDebugView: View {
                     }
 
                     if let job = maintenance.currentJob {
-                        Text(String(format: L("debug.maintenance.current_job"), job.title, job.status.rawValue))
+                        Text(String(format: L("debug.maintenance.current_job"), job.title, job.status.title))
                             .font(DesignSystem.Typography.caption)
                             .foregroundColor(DesignSystem.Colors.secondaryText)
                             .lineLimit(3)
@@ -549,6 +555,22 @@ struct DashboardDebugView: View {
                             .foregroundColor(DesignSystem.Colors.secondaryText)
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
+
+                        if let job = maintenance.lastFinishedJob {
+                            Text(String(format: L("debug.maintenance.last_result"), job.title, job.status.title))
+                                .font(.caption2.weight(.semibold))
+                                .foregroundColor(DesignSystem.Colors.secondaryText)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if let message = job.message, !message.isEmpty {
+                                Text(message)
+                                    .font(.caption2)
+                                    .foregroundColor(DesignSystem.Colors.secondaryText)
+                                    .textSelection(.enabled)
+                                    .lineLimit(3)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
                     }
 
                     Text(String(format: L("debug.maintenance.queued"), maintenance.queuedJobs.count))
@@ -573,14 +595,14 @@ struct DashboardDebugView: View {
                     }
 
                     Button {
-                        maintenance.cancelCurrent()
+                        maintenance.clearQueuedJobs()
                     } label: {
-                        debugActionLabel(L("debug.maintenance.cancel_current"), systemImage: "xmark.circle")
+                        debugActionLabel(L("debug.maintenance.clear_queue"), systemImage: "text.badge.minus")
                     }
                     .buttonStyle(.bordered)
                     .tint(DesignSystem.StatusTone.critical.color)
-                    .disabled(maintenance.currentJob == nil)
-                    .accessibilityIdentifier("dashboard.debug.maintenance.cancelCurrent")
+                    .disabled(maintenance.queuedJobs.isEmpty)
+                    .accessibilityIdentifier("dashboard.debug.maintenance.clearQueue")
                 }
             }
         }
@@ -913,7 +935,14 @@ struct DashboardDebugView: View {
 
     private func openLocalDataFolder() {
         let databaseURL = URL(fileURLWithPath: DatabaseService.shared.databasePath)
-        NSWorkspace.shared.open(databaseURL.deletingLastPathComponent())
+        let folderURL = databaseURL.deletingLastPathComponent()
+        let opened = NSWorkspace.shared.open(folderURL)
+        handoffStatus = StatusMessage(
+            text: opened
+                ? L("support.status.opened_data_folder")
+                : String(format: L("support.status.open_failed_path"), folderURL.path),
+            isError: !opened
+        )
     }
 
     private var todayBounds: (start: Int64, end: Int64) {
@@ -941,7 +970,7 @@ struct DashboardDebugView: View {
     }
 
     private var dateFormatter: DateFormatter {
-        let formatter = DateFormatter()
+        let formatter = AppLanguageManager.shared.makeDateFormatter()
         formatter.dateStyle = .medium
         formatter.timeStyle = .short
         return formatter

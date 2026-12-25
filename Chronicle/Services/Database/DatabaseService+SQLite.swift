@@ -9,6 +9,37 @@ import SQLCipher
 // MARK: - SQLite Helpers
 
 extension DatabaseService {
+    /// Raw capture is latency-sensitive but must survive the longer write locks used by
+    /// maintenance and review transactions. The database queue serializes access to this
+    /// connection, so temporarily replacing its busy handler cannot race another local query.
+    func withTemporaryBusyTimeout<T>(
+        _ timeoutMillis: Int32,
+        operation: () throws -> T
+    ) throws -> T {
+        guard let connection = db else {
+            throw DatabaseError.openFailed("The encrypted database connection is unavailable.")
+        }
+
+        let applyResult = sqlite3_busy_timeout(connection, max(0, timeoutMillis))
+        guard applyResult == SQLITE_OK else {
+            let message = sqliteErrorMessage(connection)
+            logSQLiteError(operation: "set temporary busy timeout", sql: nil, message: message)
+            throw DatabaseError.executeFailed(message, sql: "PRAGMA busy_timeout")
+        }
+
+        defer {
+            let restoreResult = sqlite3_busy_timeout(connection, Self.busyTimeoutMillis)
+            if restoreResult != SQLITE_OK {
+                logSQLiteError(
+                    operation: "restore default busy timeout",
+                    sql: nil,
+                    message: sqliteErrorMessage(connection)
+                )
+            }
+        }
+        return try operation()
+    }
+
     func execute(sql: String) throws {
         guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
             let message = sqliteErrorMessage(db)

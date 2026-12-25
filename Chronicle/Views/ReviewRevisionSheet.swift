@@ -10,13 +10,18 @@ struct ReviewRevisionSheet: View {
     let onCommitted: (ReviewSnapshotDetail) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
+    @EnvironmentObject private var languageManager: AppLanguageManager
     @State private var preview: ReviewRevisionPreview?
     @State private var blocks: [EditableReviewRevisionBlock] = []
     @State private var tags: [TagRow] = []
+    @State private var tagsLoadError: String?
+    @State private var isLoadingTags = false
     @State private var overallNote = ""
     @State private var isLoading = true
     @State private var isCommitting = false
-    @State private var errorText: String?
+    @State private var loadErrorText: String?
+    @State private var commitErrorText: String?
     @State private var splitTarget: EditableReviewRevisionBlock?
     @State private var showsCommitConfirmation = false
 
@@ -25,17 +30,38 @@ struct ReviewRevisionSheet: View {
             header
                 .padding(DesignSystem.Spacing.xl)
 
+            if let commitErrorText {
+                StatusBannerView(
+                    status: StatusMessage(text: commitErrorText, isError: true),
+                    accessibilityIdentifier: "reviewRevision.commitError"
+                )
+                .padding(.horizontal, DesignSystem.Spacing.xl)
+                .padding(.bottom, DesignSystem.Spacing.lg)
+            }
+
             Divider()
 
             Group {
                 if isLoading {
                     ProgressView("review_revision.loading")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .accessibilityIdentifier("reviewRevision.loading")
+                } else if let loadErrorText {
+                    RecoverableContentUnavailableView(
+                        title: "review_revision.unavailable.title",
+                        message: loadErrorText,
+                        accessibilityIdentifier: "reviewRevision.error",
+                        retryAccessibilityIdentifier: "reviewRevision.retry",
+                        onRetry: load
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if preview == nil {
-                    ContentUnavailableView(
-                        "review_revision.unavailable.title",
-                        systemImage: "exclamationmark.triangle",
-                        description: Text(errorText ?? L("review_revision.unavailable.detail"))
+                    RecoverableContentUnavailableView(
+                        title: "review_revision.unavailable.title",
+                        message: L("review_revision.unavailable.detail"),
+                        accessibilityIdentifier: "reviewRevision.unavailable",
+                        retryAccessibilityIdentifier: "reviewRevision.retry",
+                        onRetry: load
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
@@ -50,12 +76,15 @@ struct ReviewRevisionSheet: View {
         .frame(minWidth: 760, idealWidth: 860, minHeight: 620, idealHeight: 760)
         .background(DesignSystem.Colors.background)
         .accessibilityIdentifier("reviewRevision.sheet")
+        .interactiveDismissDisabled(isCommitting)
         .onAppear { load() }
         .sheet(item: $splitTarget) { target in
             ReviewRevisionSplitSheet(block: target) { splitTime in
                 split(target.id, at: splitTime)
                 splitTarget = nil
             }
+            .environmentObject(languageManager)
+            .environment(\.locale, languageManager.currentLocale)
         }
         .alert("review_revision.confirm.title", isPresented: $showsCommitConfirmation) {
             Button("actions.cancel", role: .cancel) {}
@@ -70,6 +99,8 @@ struct ReviewRevisionSheet: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("review_revision.title")
                     .font(.title2.bold())
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("reviewRevision.heading")
                 Text("review_revision.subtitle")
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -77,7 +108,7 @@ struct ReviewRevisionSheet: View {
             Spacer()
             if let snapshot = preview?.baseSnapshot {
                 VStack(alignment: .trailing, spacing: 4) {
-                    Text(Self.rangeText(snapshot))
+                    Text(Self.rangeText(snapshot, locale: locale))
                         .font(.callout.weight(.medium))
                     Text(String(format: L("review_revision.snapshot_id"), snapshot.id))
                         .font(.caption.monospaced())
@@ -97,6 +128,30 @@ struct ReviewRevisionSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
 
+                if let tagsLoadError {
+                    VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
+                        StatusBannerView(
+                            status: StatusMessage(text: tagsLoadError, isError: true),
+                            accessibilityIdentifier: "reviewRevision.tagsError"
+                        )
+                        Button {
+                            loadTags()
+                        } label: {
+                            if isLoadingTags {
+                                HStack(spacing: DesignSystem.Spacing.xs) {
+                                    ProgressView().controlSize(.small)
+                                    Text("review_revision.loading")
+                                }
+                            } else {
+                                Label("actions.retry", systemImage: "arrow.clockwise")
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(isLoadingTags)
+                        .accessibilityIdentifier("reviewRevision.tagsRetry")
+                    }
+                }
+
                 VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
                     Text("review_revision.note")
                         .font(.headline)
@@ -104,6 +159,36 @@ struct ReviewRevisionSheet: View {
                         .lineLimit(2...5)
                         .textFieldStyle(.roundedBorder)
                         .accessibilityIdentifier("reviewRevision.note")
+                }
+
+                if let preview {
+                    SectionCard(title: "review_revision.context_notes") {
+                        VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
+                            Text(LocalizedStringKey(
+                                preview.baseSnapshot.notesCaptureVersion == nil
+                                    ? "review_revision.context_notes.legacy"
+                                    : "review_revision.context_notes.unchanged"
+                            ))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                            ForEach(preview.notes) { note in
+                                HStack(alignment: .firstTextBaseline, spacing: DesignSystem.Spacing.md) {
+                                    Image(systemName: note.kind == .point ? "note.text" : "timer")
+                                        .foregroundStyle(.secondary)
+                                    Text(note.text)
+                                        .font(.callout)
+                                        .textSelection(.enabled)
+                                    Spacer()
+                                }
+                                .accessibilityIdentifier(
+                                    "reviewRevision.note.\(note.ordinal)"
+                                )
+                            }
+                        }
+                    }
+                    .accessibilityIdentifier("reviewRevision.contextNotes")
                 }
 
                 VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
@@ -133,19 +218,12 @@ struct ReviewRevisionSheet: View {
                         .foregroundStyle(.red)
                         .accessibilityIdentifier("reviewRevision.validation")
                 }
-
-                if let errorText {
-                    Text(errorText)
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                        .textSelection(.enabled)
-                        .accessibilityIdentifier("reviewRevision.error")
-                }
             }
             .padding(DesignSystem.Spacing.xl)
             .frame(maxWidth: 900, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
+        .disabled(isCommitting)
     }
 
     private var footer: some View {
@@ -156,25 +234,36 @@ struct ReviewRevisionSheet: View {
             Spacer()
             Button("actions.cancel") { dismiss() }
                 .disabled(isCommitting)
+                .keyboardShortcut(.cancelAction)
+                .accessibilityIdentifier("reviewRevision.cancel")
             Button {
-                errorText = nil
                 showsCommitConfirmation = true
             } label: {
                 if isCommitting {
-                    ProgressView().controlSize(.small)
+                    HStack(spacing: DesignSystem.Spacing.xs) {
+                        ProgressView().controlSize(.small)
+                        Text("review_revision.saving")
+                    }
                 } else {
                     Text("review_revision.save")
                 }
             }
             .buttonStyle(.borderedProminent)
             .disabled(isLoading || isCommitting || validationMessage != nil || preview == nil)
+            .accessibilityLabel(L(isCommitting ? "review_revision.saving" : "review_revision.save"))
             .accessibilityIdentifier("reviewRevision.save")
         }
     }
 
     private var validationMessage: String? {
         guard let snapshot = preview?.baseSnapshot else { return L("review_revision.validation.unavailable") }
-        guard !blocks.isEmpty else { return L("review_revision.validation.empty") }
+        if blocks.isEmpty {
+            guard snapshot.notesCaptureVersion == 1,
+                  preview?.notes.isEmpty == false else {
+                return L("review_revision.validation.empty")
+            }
+            return nil
+        }
 
         var previousStart: Int64?
         var previousEnd: Int64?
@@ -202,7 +291,8 @@ struct ReviewRevisionSheet: View {
 
     private func load() {
         isLoading = true
-        errorText = nil
+        loadErrorText = nil
+        commitErrorText = nil
 
         DatabaseService.shared.fetchReviewRevisionPreview(snapshotID: snapshotID) { result in
             DispatchQueue.main.async {
@@ -213,7 +303,7 @@ struct ReviewRevisionSheet: View {
                     overallNote = loaded.proposedRevision.overallNote ?? ""
                     blocks = loaded.proposedRevision.blocks.map { EditableReviewRevisionBlock($0) }
                 case .failure(let error):
-                    errorText = UserFacingErrorMessage.loggedMessage(
+                    loadErrorText = UserFacingErrorMessage.loggedMessage(
                         for: error,
                         context: "Load review revision preview failed",
                         category: "review"
@@ -222,16 +312,32 @@ struct ReviewRevisionSheet: View {
             }
         }
 
+        loadTags()
+    }
+
+    private func loadTags() {
+        guard !isLoadingTags else { return }
+        isLoadingTags = true
         DatabaseService.shared.fetchTags { result in
             DispatchQueue.main.async {
-                if case .success(let loaded) = result {
+                isLoadingTags = false
+                switch result {
+                case .success(let loaded):
                     tags = loaded
+                    tagsLoadError = nil
+                case .failure(let error):
+                    tagsLoadError = UserFacingErrorMessage.loggedMessage(
+                        for: error,
+                        context: "Load tags for review revision failed",
+                        category: "review"
+                    )
                 }
             }
         }
     }
 
     private func split(_ id: UUID, at splitDate: Date) {
+        guard !isCommitting else { return }
         guard let index = blocks.firstIndex(where: { $0.id == id }) else { return }
         let original = blocks[index]
         let splitTime = Int64(splitDate.timeIntervalSince1970)
@@ -247,6 +353,7 @@ struct ReviewRevisionSheet: View {
     }
 
     private func mergeWithNext(at index: Int) {
+        guard !isCommitting else { return }
         guard blocks.indices.contains(index), blocks.indices.contains(index + 1) else { return }
         let first = blocks[index]
         let second = blocks[index + 1]
@@ -270,7 +377,7 @@ struct ReviewRevisionSheet: View {
     private func commit() {
         guard validationMessage == nil else { return }
         isCommitting = true
-        errorText = nil
+        commitErrorText = nil
         let note = overallNote.trimmingCharacters(in: .whitespacesAndNewlines)
         let input = ReviewRevisionInput(
             overallNote: note.isEmpty ? nil : note,
@@ -296,7 +403,7 @@ struct ReviewRevisionSheet: View {
                     onCommitted(detail)
                     dismiss()
                 case .failure(let error):
-                    errorText = UserFacingErrorMessage.loggedMessage(
+                    commitErrorText = UserFacingErrorMessage.loggedMessage(
                         for: error,
                         context: "Commit review revision failed",
                         category: "review"
@@ -306,11 +413,12 @@ struct ReviewRevisionSheet: View {
         }
     }
 
-    private static func rangeText(_ snapshot: ReviewSnapshotRow) -> String {
+    private static func rangeText(_ snapshot: ReviewSnapshotRow, locale: Locale) -> String {
         let start = Date(timeIntervalSince1970: TimeInterval(snapshot.rangeStart))
         let end = Date(timeIntervalSince1970: TimeInterval(max(snapshot.rangeStart, snapshot.rangeEnd - 1)))
         let formatter = DateFormatter()
         formatter.dateStyle = .medium
+        formatter.locale = locale
         if Calendar.current.isDate(start, inSameDayAs: end) {
             return formatter.string(from: start)
         }
@@ -436,6 +544,7 @@ private struct ReviewRevisionSplitSheet: View {
     let onSplit: (Date) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
     @State private var splitTime: Date
 
     init(block: EditableReviewRevisionBlock, onSplit: @escaping (Date) -> Void) {
@@ -449,6 +558,7 @@ private struct ReviewRevisionSplitSheet: View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.lg) {
             Text("review_revision.split.title")
                 .font(.title2.bold())
+                .accessibilityIdentifier("reviewRevision.split.heading")
             Text(String(format: L("review_revision.split.detail"), block.title))
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -469,11 +579,16 @@ private struct ReviewRevisionSplitSheet: View {
                     in: TimeInterval(block.startTimestamp + 1)...TimeInterval(block.endTimestamp - 1),
                     step: 1
                 )
+                .accessibilityLabel(L("pending_review.split.at"))
+                .accessibilityValue(splitTimeAccessibilityValue)
+                .accessibilityIdentifier("reviewRevision.split.preciseSlider")
             }
 
             HStack {
                 Spacer()
                 Button("actions.cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("reviewRevision.split.cancel")
                 Button("pending_review.split.action") { onSplit(splitTime) }
                     .buttonStyle(.borderedProminent)
                     .disabled(
@@ -492,5 +607,13 @@ private struct ReviewRevisionSplitSheet: View {
 
     private var end: Date {
         Date(timeIntervalSince1970: TimeInterval(block.endTimestamp - 1))
+    }
+
+    private var splitTimeAccessibilityValue: String {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        formatter.locale = locale
+        return formatter.string(from: splitTime)
     }
 }

@@ -48,20 +48,30 @@ extension DatabaseService {
                 guard cutoff > 0 else { throw ReviewDomainError.invalidRange }
                 try openDatabaseIfNeeded()
                 let checkpoint = try reviewInboxCheckpointInternal()
+                let reviewFloor = checkpoint ?? 0
                 let blocks = try fetchReviewInboxBlocksInternal(
-                    rangeStart: checkpoint ?? 0,
+                    rangeStart: reviewFloor,
+                    rangeEnd: cutoff
+                )
+                let notes = try fetchReviewInboxNotesInternal(
+                    rangeStart: reviewFloor,
                     rangeEnd: cutoff
                 )
                 let activityDigest = try reviewActivityDigestInternal(
-                    rangeStart: checkpoint ?? 0,
+                    rangeStart: reviewFloor,
                     rangeEnd: cutoff
                 )
+                let firstPendingTimestamp = [
+                    blocks.first?.startTime,
+                    notes.first?.startTime
+                ].compactMap { $0 }.min()
                 completion(.success(ReviewInbox(
                     checkpoint: checkpoint,
-                    rangeStart: checkpoint ?? blocks.first?.startTime ?? cutoff,
+                    rangeStart: checkpoint ?? firstPendingTimestamp ?? cutoff,
                     rangeEnd: cutoff,
                     activityDigest: activityDigest,
-                    blocks: blocks
+                    blocks: blocks,
+                    notes: notes
                 )))
             } catch {
                 AppLogger.log("Fetch review inbox failed: \(error.localizedDescription)", category: "db")
@@ -87,36 +97,49 @@ extension DatabaseService {
                     throw ReviewDomainError.invalidDraft
                 }
                 try openDatabaseIfNeeded()
-                if let checkpoint = try reviewInboxCheckpointInternal(), startTime < checkpoint {
-                    throw ReviewDomainError.reviewedRangeIsFrozen(checkpoint: checkpoint)
-                }
+                try execute(sql: "BEGIN IMMEDIATE TRANSACTION;")
+                do {
+                    if let checkpoint = try reviewInboxCheckpointInternal(), startTime < checkpoint {
+                        throw ReviewDomainError.reviewedRangeIsFrozen(checkpoint: checkpoint)
+                    }
 
-                let sql = """
-                INSERT INTO WorkBlocks (
-                    start_time, end_time, source, algorithm_version, inferred_title,
-                    inferred_tag_id, primary_app_name, reviewed_snapshot_id, created_at, updated_at
-                ) VALUES (?, ?, 'manual', 'manual-v1', ?, ?, NULL, NULL, ?, ?);
-                """
-                var statement: OpaquePointer?
-                guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-                    throw DatabaseError.prepareFailed(sqliteErrorMessage(db), sql: sql)
+                    let insertedID: Int64
+                    do {
+                        let sql = """
+                        INSERT INTO WorkBlocks (
+                            start_time, end_time, source, algorithm_version, inferred_title,
+                            inferred_tag_id, primary_app_name, reviewed_snapshot_id, created_at, updated_at
+                        ) VALUES (?, ?, 'manual', 'manual-v1', ?, ?, NULL, NULL, ?, ?);
+                        """
+                        var statement: OpaquePointer?
+                        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+                            throw DatabaseError.prepareFailed(sqliteErrorMessage(db), sql: sql)
+                        }
+                        defer { sqlite3_finalize(statement) }
+                        let createdAt = Int64(Date().timeIntervalSince1970)
+                        try bind(sql: sql, result: sqlite3_bind_int64(statement, 1, startTime), detail: "start_time")
+                        try bind(sql: sql, result: sqlite3_bind_int64(statement, 2, endTime), detail: "end_time")
+                        try bindText(statement, index: 3, value: normalizedTitle, sql: sql, detail: "inferred_title")
+                        if let tagId {
+                            try bind(sql: sql, result: sqlite3_bind_int64(statement, 4, tagId), detail: "inferred_tag_id")
+                        } else {
+                            try bind(sql: sql, result: sqlite3_bind_null(statement, 4), detail: "inferred_tag_id")
+                        }
+                        try bind(sql: sql, result: sqlite3_bind_int64(statement, 5, createdAt), detail: "created_at")
+                        try bind(sql: sql, result: sqlite3_bind_int64(statement, 6, createdAt), detail: "updated_at")
+                        guard sqlite3_step(statement) == SQLITE_DONE else {
+                            throw DatabaseError.stepFailed(sqliteErrorMessage(db), sql: sql)
+                        }
+                        insertedID = sqlite3_last_insert_rowid(db)
+                    }
+
+                    try validatePendingWorkBlockIntervalsInternal()
+                    try execute(sql: "COMMIT;")
+                    completion(.success(insertedID))
+                } catch {
+                    try? execute(sql: "ROLLBACK;")
+                    throw error
                 }
-                defer { sqlite3_finalize(statement) }
-                let createdAt = Int64(Date().timeIntervalSince1970)
-                try bind(sql: sql, result: sqlite3_bind_int64(statement, 1, startTime), detail: "start_time")
-                try bind(sql: sql, result: sqlite3_bind_int64(statement, 2, endTime), detail: "end_time")
-                try bindText(statement, index: 3, value: normalizedTitle, sql: sql, detail: "inferred_title")
-                if let tagId {
-                    try bind(sql: sql, result: sqlite3_bind_int64(statement, 4, tagId), detail: "inferred_tag_id")
-                } else {
-                    try bind(sql: sql, result: sqlite3_bind_null(statement, 4), detail: "inferred_tag_id")
-                }
-                try bind(sql: sql, result: sqlite3_bind_int64(statement, 5, createdAt), detail: "created_at")
-                try bind(sql: sql, result: sqlite3_bind_int64(statement, 6, createdAt), detail: "updated_at")
-                guard sqlite3_step(statement) == SQLITE_DONE else {
-                    throw DatabaseError.stepFailed(sqliteErrorMessage(db), sql: sql)
-                }
-                completion(.success(sqlite3_last_insert_rowid(db)))
             } catch {
                 AppLogger.log("Create manual work block failed: \(error.localizedDescription)", category: "db")
                 completion(.failure(error))
@@ -506,12 +529,16 @@ extension DatabaseService {
             func clippedToReviewRange(_ value: Int64) -> Int64 {
                 min(max(value, rangeStart), rangeEnd)
             }
+            let unclippedOriginalStart = sqlite3_column_int64(statement, 1)
+            let unclippedOriginalEnd = sqlite3_column_int64(statement, 2)
+            let unclippedStart = sqlite3_column_int64(statement, 3)
+            let unclippedEnd = sqlite3_column_int64(statement, 4)
             rows.append(ReviewInboxBlock(
                 id: sqlite3_column_int64(statement, 0),
-                originalStartTime: clippedToReviewRange(sqlite3_column_int64(statement, 1)),
-                originalEndTime: clippedToReviewRange(sqlite3_column_int64(statement, 2)),
-                startTime: clippedToReviewRange(sqlite3_column_int64(statement, 3)),
-                endTime: clippedToReviewRange(sqlite3_column_int64(statement, 4)),
+                originalStartTime: clippedToReviewRange(unclippedOriginalStart),
+                originalEndTime: clippedToReviewRange(unclippedOriginalEnd),
+                startTime: clippedToReviewRange(unclippedStart),
+                endTime: clippedToReviewRange(unclippedEnd),
                 title: String(cString: sqlite3_column_text(statement, 5)),
                 tagId: reviewInboxNullableInt64(statement, index: 6),
                 tagName: reviewInboxNullableText(statement, index: 7),
@@ -522,8 +549,98 @@ extension DatabaseService {
                 primaryAppName: reviewInboxNullableText(statement, index: 12),
                 evidenceCount: Int(sqlite3_column_int(statement, 13)),
                 hasUserOverride: sqlite3_column_int(statement, 14) != 0,
-                hasBoundaryOverride: sqlite3_column_int(statement, 15) != 0
+                hasBoundaryOverride: sqlite3_column_int(statement, 15) != 0,
+                unclippedOriginalStartTime: unclippedOriginalStart,
+                unclippedOriginalEndTime: unclippedOriginalEnd,
+                unclippedStartTime: unclippedStart,
+                unclippedEndTime: unclippedEnd
             ))
+        }
+    }
+
+    func fetchReviewInboxNotesInternal(
+        rangeStart: Int64,
+        rangeEnd: Int64
+    ) throws -> [ReviewInboxNote] {
+        let pointSQL = """
+        SELECT id, timestamp, text
+        FROM Markers
+        WHERE timestamp >= ? AND timestamp < ?
+        ORDER BY timestamp ASC, id ASC;
+        """
+        var pointStatement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, pointSQL, -1, &pointStatement, nil) == SQLITE_OK else {
+            throw DatabaseError.prepareFailed(sqliteErrorMessage(db), sql: pointSQL)
+        }
+        defer { sqlite3_finalize(pointStatement) }
+        try bind(sql: pointSQL, result: sqlite3_bind_int64(pointStatement, 1, rangeStart), detail: "range_start")
+        try bind(sql: pointSQL, result: sqlite3_bind_int64(pointStatement, 2, rangeEnd), detail: "range_end")
+
+        var notes: [ReviewInboxNote] = []
+        while true {
+            let result = sqlite3_step(pointStatement)
+            if result == SQLITE_DONE { break }
+            guard result == SQLITE_ROW else {
+                throw DatabaseError.stepFailed(sqliteErrorMessage(db), sql: pointSQL)
+            }
+            let timestamp = sqlite3_column_int64(pointStatement, 1)
+            notes.append(ReviewInboxNote(
+                kind: .point,
+                sourceID: sqlite3_column_int64(pointStatement, 0),
+                sourceStartTime: timestamp,
+                sourceEndTime: nil,
+                startTime: timestamp,
+                endTime: nil,
+                text: String(cString: sqlite3_column_text(pointStatement, 2))
+            ))
+        }
+
+        let intervalSQL = """
+        SELECT id, start_time, end_time,
+               MAX(start_time, ?) AS visible_start,
+               MIN(COALESCE(end_time, ?), ?) AS visible_end,
+               text
+        FROM MarkerSpans
+        WHERE start_time < ? AND (end_time IS NULL OR end_time > ?)
+        ORDER BY visible_start ASC, id ASC;
+        """
+        var intervalStatement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, intervalSQL, -1, &intervalStatement, nil) == SQLITE_OK else {
+            throw DatabaseError.prepareFailed(sqliteErrorMessage(db), sql: intervalSQL)
+        }
+        defer { sqlite3_finalize(intervalStatement) }
+        try bind(sql: intervalSQL, result: sqlite3_bind_int64(intervalStatement, 1, rangeStart), detail: "range_start")
+        try bind(sql: intervalSQL, result: sqlite3_bind_int64(intervalStatement, 2, rangeEnd), detail: "open_end")
+        try bind(sql: intervalSQL, result: sqlite3_bind_int64(intervalStatement, 3, rangeEnd), detail: "range_end_clip")
+        try bind(sql: intervalSQL, result: sqlite3_bind_int64(intervalStatement, 4, rangeEnd), detail: "range_end")
+        try bind(sql: intervalSQL, result: sqlite3_bind_int64(intervalStatement, 5, rangeStart), detail: "range_start_overlap")
+
+        while true {
+            let result = sqlite3_step(intervalStatement)
+            if result == SQLITE_DONE { break }
+            guard result == SQLITE_ROW else {
+                throw DatabaseError.stepFailed(sqliteErrorMessage(db), sql: intervalSQL)
+            }
+            let visibleStart = sqlite3_column_int64(intervalStatement, 3)
+            let visibleEnd = sqlite3_column_int64(intervalStatement, 4)
+            guard visibleEnd > visibleStart else { continue }
+            notes.append(ReviewInboxNote(
+                kind: .interval,
+                sourceID: sqlite3_column_int64(intervalStatement, 0),
+                sourceStartTime: sqlite3_column_int64(intervalStatement, 1),
+                sourceEndTime: reviewInboxNullableInt64(intervalStatement, index: 2),
+                startTime: visibleStart,
+                endTime: visibleEnd,
+                text: String(cString: sqlite3_column_text(intervalStatement, 5))
+            ))
+        }
+
+        return notes.sorted {
+            if $0.startTime != $1.startTime { return $0.startTime < $1.startTime }
+            if $0.kind.rawValue != $1.kind.rawValue {
+                return $0.kind.rawValue < $1.kind.rawValue
+            }
+            return $0.sourceID < $1.sourceID
         }
     }
 

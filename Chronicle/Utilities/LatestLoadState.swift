@@ -23,13 +23,17 @@ struct LatestLoadLifecycle {
         return generation
     }
 
+    func isCurrent(token: UInt64) -> Bool {
+        token == generation && isLoading
+    }
+
     @discardableResult
     mutating func complete(
         token: UInt64,
         errorDescription: String?,
         didLoadSuccessfully: Bool
     ) -> Bool {
-        guard token == generation, isLoading else { return false }
+        guard isCurrent(token: token) else { return false }
         isLoading = false
         self.errorDescription = errorDescription
         if didLoadSuccessfully {
@@ -58,13 +62,17 @@ struct LatestValueLoadState<Value> {
         lifecycle.begin()
     }
 
+    func isCurrent(token: UInt64) -> Bool {
+        lifecycle.isCurrent(token: token)
+    }
+
     @discardableResult
     mutating func complete<Failure: Error>(
         token: UInt64,
         result: Result<Value, Failure>,
         describeFailure: (Failure) -> String
     ) -> Bool {
-        guard token == lifecycle.generation, lifecycle.isLoading else { return false }
+        guard lifecycle.isCurrent(token: token) else { return false }
 
         switch result {
         case .success(let newValue):

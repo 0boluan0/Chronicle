@@ -6,30 +6,35 @@ PROJECT_PATH="${ROOT_DIR}/Chronicle.xcodeproj"
 DERIVED_DATA_PATH="${UNIT_TEST_DERIVED_DATA_PATH:-${ROOT_DIR}/build/unit-tests}"
 RESULT_BUNDLE_INPUT="${UNIT_TEST_RESULT_BUNDLE_PATH:-${ROOT_DIR}/build/unit-test-results/ChronicleTests.xcresult}"
 CLONED_SOURCE_PACKAGES_DIR="${UNIT_TEST_CLONED_SOURCE_PACKAGES_DIR:-}"
-DEFAULT_EXPECTED_TEST_COUNT=296
+DEFAULT_EXPECTED_TEST_COUNT=465
 EXPECTED_TEST_COUNT="${UNIT_TEST_EXPECTED_COUNT:-$DEFAULT_EXPECTED_TEST_COUNT}"
 
-validate_expected_test_count() {
-  local declared_test_count
+declared_unit_test_count() {
+  /usr/bin/ruby -e '
+    count = Dir["ChronicleTests/**/*.swift"].sum do |path|
+      File.read(path).scan(/^\s*func\s+test[A-Za-z0-9_]*\s*\(/).length
+    end
+    puts count
+  '
+}
 
+validate_declared_test_inventory() {
+  local declared_test_count
+  declared_test_count="$(declared_unit_test_count)"
+  if [[ "$declared_test_count" != "$DEFAULT_EXPECTED_TEST_COUNT" ]]; then
+    echo "Declared unit-test method count is ${declared_test_count}, but the committed expected count is ${DEFAULT_EXPECTED_TEST_COUNT}. Review the test change and update DEFAULT_EXPECTED_TEST_COUNT intentionally." >&2
+    return 1
+  fi
+}
+
+validate_expected_test_count() {
   if [[ ! "$EXPECTED_TEST_COUNT" =~ ^[1-9][0-9]*$ ]]; then
     echo "UNIT_TEST_EXPECTED_COUNT must be a positive integer; got: $EXPECTED_TEST_COUNT" >&2
     return 1
   fi
 
   if [[ -z "${UNIT_TEST_EXPECTED_COUNT:-}" ]]; then
-    declared_test_count="$(
-      /usr/bin/ruby -e '
-        count = Dir["ChronicleTests/**/*.swift"].sum do |path|
-          File.read(path).scan(/^\s*func\s+test[A-Za-z0-9_]*\s*\(/).length
-        end
-        puts count
-      '
-    )"
-    if [[ "$declared_test_count" != "$DEFAULT_EXPECTED_TEST_COUNT" ]]; then
-      echo "Declared unit-test method count is ${declared_test_count}, but the committed expected count is ${DEFAULT_EXPECTED_TEST_COUNT}. Review the test change and update DEFAULT_EXPECTED_TEST_COUNT intentionally." >&2
-      return 1
-    fi
+    validate_declared_test_inventory
   fi
 }
 
@@ -142,6 +147,27 @@ EOF
 }
 
 main() {
+  cd "$ROOT_DIR"
+
+  if (( $# > 1 )); then
+    echo "Usage: $0 [--validate-count-only]" >&2
+    exit 2
+  fi
+
+  case "${1:-}" in
+    --validate-count-only)
+      validate_declared_test_inventory
+      echo "Unit-test inventory verified: $(declared_unit_test_count)/${DEFAULT_EXPECTED_TEST_COUNT} declared test methods."
+      return 0
+      ;;
+    "")
+      ;;
+    *)
+      echo "Usage: $0 [--validate-count-only]" >&2
+      exit 2
+      ;;
+  esac
+
   local xcodebuild_args=(
     -project "$PROJECT_PATH"
     -scheme Chronicle
@@ -160,8 +186,6 @@ main() {
       "-disableAutomaticPackageResolution"
     )
   fi
-
-  cd "$ROOT_DIR"
 
   validate_expected_test_count
   prepare_result_bundle_path "$RESULT_BUNDLE_INPUT"

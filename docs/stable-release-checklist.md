@@ -22,8 +22,12 @@ This checklist is for preparing a stable Chronicle release with low upgrade risk
 - Restrict the self-hosted release runner through a dedicated runner group to this repository and reviewed workflows. Treat access to that machine and runner group as release authority, because a modified workflow can otherwise execute before artifact publication checks.
 - Run the lightweight local preflight before heavier test or packaging work:
   - `./script/run_release_preflight.sh`
-  - This checks release metadata, community/privacy files, the runtime network surface, script syntax, workflow YAML, localized string syntax, localized key uniqueness, English/Simplified Chinese key parity, shared schemes, UI smoke manifest references, and whitespace.
-  - Run `./script/test_release_guards.sh` for the offline fixture suite covering nested Mach-O enforcement, TeamIdentifier pinning, canonical candidate/provenance binding, signed clean-account evidence, token isolation, and mutation-bypass cases. CI and the formal release workflow run it as well.
+  - This checks release metadata, community/privacy files, source-bound CLT wiring and any current receipt, the runtime network surface, script syntax, workflow YAML, localized string syntax, localized key uniqueness, English/Simplified Chinese key parity, shared schemes, UI smoke manifest references, and whitespace.
+  - Run `./script/test_release_guards.sh` for the offline fixture suite covering CLT receipt/time-out fail-closed behavior, nested Mach-O enforcement, TeamIdentifier pinning, canonical candidate/provenance binding, signed clean-account evidence, token isolation, and mutation-bypass cases. CI and the formal release workflow run it as well.
+- After a fresh Debug build produces the pinned SQLCipher framework, run `./script/run_clt_runtime_smoke.sh`.
+  - It must parse the original production Swift inventory, compile a fresh full Release-conditions module and `SQLiteBinding.m` for macOS 14 with isolated module caches and warnings as errors, then pass the fixed runtime-case manifest in an isolated home/temp directory.
+  - Preserve its sibling log and receipt. The receipt must bind unchanged source fingerprints, the prepared-source manifest, current toolchain hashes, SQLCipher pin/runtime evidence, exact cases, and log digest.
+  - This is supplementary evidence only. Its receipt intentionally records zero unit-test methods type-checked or executed; authoritative XCTest, Release Analyze, bilingual UI, and artifact inspection remain separate gates.
 - Run the hosted-runner-compatible unsigned release rehearsal before using distribution credentials:
   - `./script/run_release_dry_run.sh`
   - It runs preflight, unit tests, and the shared universal Release Analyze wrapper before building a clean unsigned universal DMG and invoking the shared artifact inspector in `rehearsal` mode. Version/build, the reviewed project license and SQLCipher notice in the app and at the DMG root, exact `arm64` + `x86_64` slices on every real Mach-O in the app (including SQLCipher.framework), exact macOS 14.0 deployment metadata on the main executable and Info.plist, compatible parseable minOS values no newer than 14.0 on nested Mach-O slices, image integrity, and checksum remain mandatory; Developer ID, TeamIdentifier, stapling, and Gatekeeper acceptance are allowed to be absent. Nothing is uploaded.
@@ -33,7 +37,7 @@ This checklist is for preparing a stable Chronicle release with low upgrade risk
   - `./script/run_unit_tests.sh`
 - Ensure UI smoke passes on a dedicated macOS UI runner:
   - `./script/run_ui_smoke.sh all` for the bilingual public beta path.
-- `./script/run_ui_smoke.sh full` before promoting an RC. It runs the public path plus every non-Debug release UI test independently in English and Simplified Chinese, including all five main destinations, menu-bar controller, setup/classification surfaces, privacy/support settings, onboarding, legacy-route redirects, and the system-folder sheet.
+- `./script/run_ui_smoke.sh full` before promoting an RC. It runs the public path plus every non-Debug release UI test independently in English and Simplified Chinese, including all five main destinations, menu-bar controller, setup/classification surfaces, privacy/support settings, onboarding, the pre-Defaults startup-recovery journey, legacy-route redirects, and the system-folder sheet.
   - Set `UI_SMOKE_TIMEOUT_SECONDS=<seconds>` if the dedicated runner is expected to take longer than the default 30-minute per-run watchdog.
   - Set `UI_SMOKE_CLONED_SOURCE_PACKAGES_DIR=/absolute/path/to/SourcePackages` to pin a verified cache and disable automatic package resolution.
 - For a remote release dry run, dispatch the CI workflow from `main` with `run_ui_smoke=true` and `ui_smoke_scope=full`. The persistent self-hosted runner job is unavailable from other refs.
@@ -46,6 +50,9 @@ This checklist is for preparing a stable Chronicle release with low upgrade risk
 - [x] Run the previous-public-version Release-source safety drill: exact-`v1.0.5`-tag Release-source safety-build schema to current Debug SQLCipher/schema migration and work-block projection (`./script/run_previous_release_upgrade_drill.sh`, passed 2026-07-23).
 - [x] Restore the untouched pre-upgrade plaintext backup and verify it by relaunching that exact-tag source safety build (`./script/run_previous_release_upgrade_drill.sh`, passed 2026-07-23).
 - Confirm app handles migration failure with clear user-facing error.
+- [ ] In both English and Simplified Chinese, force the production-like pre-Defaults archive failure and verify Retry, Export Startup Diagnostics, Restore from Portable Archive, and Quit are present while no Welcome, Dashboard, popover, or other Defaults-backed surface exists.
+- [ ] Verify an invalid ordinary `.chroniclearchive` fails inspection without exposing its contents or path, Retry remains behind the startup gate, and Quit terminates the process.
+- [ ] Verify portable recovery is unavailable whenever fresh wipe intent or lifecycle-lock ownership cannot be established; a successful recovery must terminate before normal startup resumes.
 
 The safety drill deliberately builds the exact previous-tag source in Release configuration with App Sandbox disabled plus unique bundle/product identities, then uses a unique `CFFIXED_USER_HOME`, `CHRONICLE_UI_TEST_APP_SUPPORT_DIR`, and the Debug-only isolated archive key. It validates the previous-release production schema, in-place plaintext-to-SQLCipher conversion, data preservation, current schema migrations, projection, and old-build rollback readability without touching a live Chronicle archive or Keychain. It is an exact-tag Release-source safety build, not the published v1.0.5 executable, and does not cover the production sandbox-to-unsandboxed location/preferences move; cross-directory lock, cleanup-retry, and fail-closed behavior remain covered independently by `SQLCipherDatabaseTests`.
 
@@ -81,6 +88,8 @@ The Release-source drill is complementary evidence and cannot close this clean-a
 - Confirm no remote telemetry or analytics transport exists.
 - Confirm optional local counters remain opt-in, disabled by default, and leave Chronicle only through an explicit user export.
 - Verify diagnostics and feedback bundle generation still works locally.
+- [ ] Verify startup diagnostics contain exactly the documented schema/metadata/context fields and no private path, username, archive-content, observed-app, or window-title sentinel.
+- [ ] Verify startup diagnostics create a new owner-only (`0600`) regular file, never overwrite an existing entry, and refuse symbolic-link destinations without changing their targets.
 
 ## 5. Release Artifacts
 

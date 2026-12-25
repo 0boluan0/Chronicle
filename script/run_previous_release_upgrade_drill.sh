@@ -289,8 +289,8 @@ write_passed_attestation() {
         },
         "database_schema" => {
           "previous_migration_count" => 5,
-          "candidate_migration_count" => 11,
-          "candidate_only_table_count" => 8,
+          "candidate_migration_count" => 13,
+          "candidate_only_table_count" => 10,
           "preserved_sentinel_domains" => 7
         },
         "checks" => {

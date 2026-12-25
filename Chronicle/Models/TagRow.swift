@@ -13,7 +13,7 @@ struct TagRow: Identifiable {
     let color: String?
 }
 
-enum RuleMatchMode: String, CaseIterable, Identifiable {
+enum RuleMatchMode: String, CaseIterable, Identifiable, Sendable {
     case contains
     case equals
 

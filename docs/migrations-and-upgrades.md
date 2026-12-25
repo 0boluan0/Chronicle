@@ -43,7 +43,7 @@ The drill performs this bounded sequence using an exact-tag Release-source safet
 
 1. Extracts the exact local `v1.0.5` tag, builds that source in Release configuration with App Sandbox disabled and unique bundle/product identities, and launches the safety build under a unique temporary `CFFIXED_USER_HOME` to create the previous release's production schema.
 2. Writes non-sensitive representative sentinels across Activities, Markers, MarkerSpans, Tags, Rules, AppMappings, and RawEvents; checkpoints them and freezes an owner-only plaintext rollback backup.
-3. Builds and actually launches the current Debug candidate with `CHRONICLE_UI_TEST_APP_SUPPORT_DIR` pointing at a copy of that archive. An independent C inspector links the SQLCipher framework inside the built candidate app and requires a non-plaintext header, SQLCipher `cipher_version`, `integrity_check=ok`, all eleven schema migrations, all eight candidate-only tables, all seven preserved sentinels, and a projected Work Block linked to the legacy Activity.
+3. Builds and actually launches the current Debug candidate with `CHRONICLE_UI_TEST_APP_SUPPORT_DIR` pointing at a copy of that archive. An independent C inspector links the SQLCipher framework inside the built candidate app and requires a non-plaintext header, SQLCipher `cipher_version`, `integrity_check=ok`, all thirteen schema migrations, all ten candidate-only tables, the reviewed-note capture column/table and its three content-identity triggers, all seven preserved sentinels, and a projected Work Block linked to the legacy Activity.
 4. Confirms the untouched rollback backup did not change, restores it into the temporary previous-release home, relaunches the exact-`v1.0.5`-tag Release-source safety build, and verifies that build can read the restored sentinels with its five-migration schema intact.
 5. Stops only the exact drill app PIDs with `SIGTERM`, removes the unique temporary home/build/data root, and retains a text log under ignored `build/release-evidence/`.
 
@@ -73,15 +73,25 @@ The drill never uses the production Chronicle bundle/container paths or Keychain
 - The encrypted Chronicle archive remains the source of truth. Reviewed work blocks are frozen into immutable snapshots; revisions require an explicit re-review path rather than a silent rebuild.
 - Deleting reviewed raw evidence subtracts only the selected half-open time range. Surviving Activity segments and their work-block links remain valid, frozen snapshot JSON is never rewritten, and additive split-lineage metadata preserves provenance for adjacent snapshots.
 
+### Reviewed-note migration and portable archives
+
+Migration `2026_13_review_snapshot_notes` adds nullable `ReviewSnapshots.notes_capture_version` and the immutable `ReviewSnapshotNotes` table. Existing snapshots keep a `NULL` capture version: Chronicle does not invent a historical note set from mutable live notes. Newly completed reviews use capture version `1`, including when the frozen note set is empty.
+
+The migration intentionally executes before `2026_12_archive_content_identity`, despite the numeric identifiers. Content-identity setup enumerates every persisted user table, so `ReviewSnapshotNotes` must exist before migration 12 creates its insert/update/delete triggers. An archive that already recorded migration 12 is repaired by migration 13 and by the final startup identity invariant.
+
+Portable archives from an older build may omit migration 13 and both schema additions; they remain inspectable and receive the additive migration after materialization. If an archive declares migration 13, inspection requires both the table and column and rejects a partial declaration before live history is touched. Portable `noteCount` remains the Notes-library count (`Markers` plus `MarkerSpans`); immutable `ReviewSnapshotNotes` copies are deliberately excluded so completing or revising a review cannot double-count a user note.
+
 ## Rollback strategy
 
 Chronicle does not auto-downgrade schema or encryption in place. If rollback is required:
+
+Separate from an app-version downgrade, a portable-archive restore that replaces a currently usable Chronicle database has a one-launch validation window. The exact previous healthy database set remains receipt-bound until the candidate completes schema migrations, index/default repair, and encrypted installation-identity validation. If that first full validation fails, Chronicle automatically restores the previously usable history, records a terminal rollback state so later launches do not retry the failed replacement, and retains the failed candidate under its hidden receipt-owned name for diagnostics. This guarantee does not apply when restore began because the local archive was unreadable or otherwise unavailable; that prior set is retained for support, not asserted as an automatically usable fallback.
 
 1. Quit Chronicle.
 2. On the same user account and Mac, restore an encrypted backup copy of `activity.sqlite` (+ `-wal`/`-shm` when present) while retaining the matching Keychain key.
 3. Launch the older app build.
 
-An older build without SQLCipher cannot read the current encrypted archive; it requires a separate pre-encryption plaintext backup made before upgrade. An Application Support copy does not include the Keychain key and cannot be moved to another Mac as a portable restore. Chronicle does not yet provide encrypted-archive export/import. If no compatible backup exists, rollback may lose newly written data.
+An older build without SQLCipher cannot read the current encrypted archive; it requires a separate pre-encryption plaintext backup made before upgrade. An Application Support copy does not include the Keychain key and cannot be moved to another Mac as a portable restore. Current compatible builds can create and restore passphrase-keyed `.chroniclearchive` files through Preferences → Privacy, but portable archives do not downgrade schemas for an older build. If no compatible pre-upgrade backup exists, rollback may lose newly written data.
 
 ## Release checklist (schema changes)
 

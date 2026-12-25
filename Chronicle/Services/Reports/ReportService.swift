@@ -6,9 +6,310 @@
 //
 
 import AppKit
+import Combine
+import CryptoKit
+import Darwin
 import Foundation
 
-final class ReportService {
+nonisolated enum CSVExportArtifactKind: String, Codable, Sendable {
+    case activity
+    case timesheet
+}
+
+/// Describes what Chronicle actually did to the selected CSV destination. The
+/// value is persisted separately from localized presentation copy so a relaunch
+/// can explain the previous export in the user's current language.
+nonisolated enum CSVExportDisposition: String, Codable, Sendable {
+    case createdNewFile = "created_new_file"
+    case updatedOwnedFile = "updated_owned_file"
+    case savedNumberedCopy = "saved_numbered_copy"
+}
+
+nonisolated struct CSVExportOwnershipReceipt: Codable, Equatable, Sendable {
+    static let currentSchemaVersion = 2
+
+    let schemaVersion: Int
+    let id: UUID
+    let destinationIdentifier: String
+    let artifactKind: CSVExportArtifactKind
+    let fileName: String
+    let fileIdentity: CoordinatedFileWriter.FileIdentity
+    let contentSHA256: String
+    let updatedAt: TimeInterval
+}
+
+/// Remembers only exact CSV bytes Chronicle successfully installed. A matching
+/// app-local receipt permits a later stable-name replacement; missing, corrupt,
+/// stale, or externally modified files are always treated as user-owned.
+nonisolated final class CSVExportOwnershipStore: @unchecked Sendable {
+    private static let defaultsKey = "reports.csvExportOwnershipReceipts"
+    private static let maximumReceiptCount = 512
+    private static let processLock = NSLock()
+
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults) {
+        self.defaults = defaults
+    }
+
+    func matchingFileNames(
+        destinationIdentifier: String,
+        artifactKind: CSVExportArtifactKind,
+        baseFileName: String
+    ) -> [String] {
+        Self.processLock.lock()
+        defer { Self.processLock.unlock() }
+        let names = loadReceiptsLocked()
+            .filter {
+                $0.destinationIdentifier == destinationIdentifier
+                    && $0.artifactKind == artifactKind
+                    && Self.candidateIndex(fileName: $0.fileName, baseFileName: baseFileName) != nil
+            }
+            .sorted { lhs, rhs in
+                let leftIndex = Self.candidateIndex(fileName: lhs.fileName, baseFileName: baseFileName) ?? .max
+                let rightIndex = Self.candidateIndex(fileName: rhs.fileName, baseFileName: baseFileName) ?? .max
+                if leftIndex != rightIndex { return leftIndex < rightIndex }
+                return lhs.updatedAt > rhs.updatedAt
+            }
+            .map(\.fileName)
+        var seen: Set<String> = []
+        return names.filter { seen.insert($0).inserted }
+    }
+
+    func receipt(
+        destinationIdentifier: String,
+        artifactKind: CSVExportArtifactKind,
+        fileName: String
+    ) -> CSVExportOwnershipReceipt? {
+        Self.processLock.lock()
+        defer { Self.processLock.unlock() }
+        return receiptLocked(
+            destinationIdentifier: destinationIdentifier,
+            artifactKind: artifactKind,
+            fileName: fileName
+        )
+    }
+
+    /// Authorizes only the exact receipt token captured before the baseline was
+    /// read. If another writer records a newer token at any point, this stale
+    /// operation fails closed instead of adopting that writer's authority.
+    func authorizes(
+        _ observedReceipt: CSVExportOwnershipReceipt,
+        baseline: CoordinatedFileWriter.Baseline
+    ) -> Bool {
+        guard let data = baseline.originalData,
+              let fileIdentity = baseline.identity else {
+            return false
+        }
+        Self.processLock.lock()
+        defer { Self.processLock.unlock() }
+        let expectedHash = Self.contentSHA256(data)
+        guard let receipt = receiptLocked(
+            destinationIdentifier: observedReceipt.destinationIdentifier,
+            artifactKind: observedReceipt.artifactKind,
+            fileName: observedReceipt.fileName
+        ), receipt == observedReceipt,
+           observedReceipt.fileIdentity == fileIdentity,
+           observedReceipt.contentSHA256 == expectedHash else {
+            return false
+        }
+        return true
+    }
+
+    func matches(
+        destinationIdentifier: String,
+        artifactKind: CSVExportArtifactKind,
+        fileName: String,
+        baseline: CoordinatedFileWriter.Baseline
+    ) -> Bool {
+        guard let data = baseline.originalData,
+              let fileIdentity = baseline.identity else {
+            return false
+        }
+        Self.processLock.lock()
+        defer { Self.processLock.unlock() }
+        let expectedHash = Self.contentSHA256(data)
+        guard let receipt = receiptLocked(
+            destinationIdentifier: destinationIdentifier,
+            artifactKind: artifactKind,
+            fileName: fileName
+        ), receipt.fileIdentity == fileIdentity,
+           receipt.contentSHA256 == expectedHash else {
+            return false
+        }
+        return true
+    }
+
+    func record(
+        artifactKind: CSVExportArtifactKind,
+        fileName: String,
+        data: Data,
+        proof: CoordinatedFileWriter.CommitProof,
+        now: Date = Date()
+    ) {
+        guard Self.isSafeFileName(fileName),
+              proof.url.lastPathComponent == fileName else { return }
+        let destinationIdentifier = proof.destinationIdentifier
+        Self.processLock.lock()
+        defer { Self.processLock.unlock() }
+        var receipts = loadReceiptsLocked().filter {
+            !($0.destinationIdentifier == destinationIdentifier
+                && $0.artifactKind == artifactKind
+                && $0.fileName == fileName)
+        }
+        receipts.append(
+            CSVExportOwnershipReceipt(
+                schemaVersion: CSVExportOwnershipReceipt.currentSchemaVersion,
+                id: UUID(),
+                destinationIdentifier: destinationIdentifier,
+                artifactKind: artifactKind,
+                fileName: fileName,
+                fileIdentity: proof.fileIdentity,
+                contentSHA256: Self.contentSHA256(data),
+                updatedAt: now.timeIntervalSince1970
+            )
+        )
+        receipts.sort { $0.updatedAt < $1.updatedAt }
+        if receipts.count > Self.maximumReceiptCount {
+            receipts.removeFirst(receipts.count - Self.maximumReceiptCount)
+        }
+        saveReceiptsLocked(receipts)
+    }
+
+    /// Removes only the exact receipt a caller observed. A stale writer can
+    /// therefore never erase a newer receipt committed by another operation.
+    @discardableResult
+    func invalidateIfCurrent(_ observedReceipt: CSVExportOwnershipReceipt) -> Bool {
+        Self.processLock.lock()
+        defer { Self.processLock.unlock() }
+        guard receiptLocked(
+            destinationIdentifier: observedReceipt.destinationIdentifier,
+            artifactKind: observedReceipt.artifactKind,
+            fileName: observedReceipt.fileName
+        ) == observedReceipt else {
+            return false
+        }
+        let current = loadReceiptsLocked()
+        let retained = current.filter { $0 != observedReceipt }
+        guard retained.count != current.count else { return false }
+        saveReceiptsLocked(retained)
+        return true
+    }
+
+    static func destinationIdentifier(for folderURL: URL) throws -> String {
+        var metadata = stat()
+        let result = folderURL.withUnsafeFileSystemRepresentation { path -> Int32 in
+            guard let path else {
+                errno = EINVAL
+                return -1
+            }
+            return Darwin.lstat(path, &metadata)
+        }
+        guard result == 0 else {
+            throw ReportError.writeFailed(
+                "Could not inspect the selected CSV folder: \(String(cString: Darwin.strerror(errno)))"
+            )
+        }
+        guard (metadata.st_mode & S_IFMT) == S_IFDIR else {
+            throw ReportError.writeFailed("The selected CSV destination is not a regular directory.")
+        }
+        return "\(UInt64(metadata.st_dev)):\(UInt64(metadata.st_ino)):\(UInt64(metadata.st_gen))"
+    }
+
+    static func contentSHA256(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func loadReceiptsLocked() -> [CSVExportOwnershipReceipt] {
+        guard let data = defaults.data(forKey: Self.defaultsKey),
+              let receipts = try? JSONDecoder().decode([CSVExportOwnershipReceipt].self, from: data) else {
+            return []
+        }
+        return receipts.filter(Self.isValid)
+    }
+
+    private func saveReceiptsLocked(_ receipts: [CSVExportOwnershipReceipt]) {
+        guard let data = try? JSONEncoder().encode(receipts) else { return }
+        defaults.set(data, forKey: Self.defaultsKey)
+    }
+
+    private func receiptLocked(
+        destinationIdentifier: String,
+        artifactKind: CSVExportArtifactKind,
+        fileName: String
+    ) -> CSVExportOwnershipReceipt? {
+        loadReceiptsLocked()
+            .filter {
+                $0.destinationIdentifier == destinationIdentifier
+                    && $0.artifactKind == artifactKind
+                    && $0.fileName == fileName
+            }
+            .max { $0.updatedAt < $1.updatedAt }
+    }
+
+    private static func isValid(_ receipt: CSVExportOwnershipReceipt) -> Bool {
+        receipt.schemaVersion == CSVExportOwnershipReceipt.currentSchemaVersion
+            && !receipt.destinationIdentifier.isEmpty
+            && isSafeFileName(receipt.fileName)
+            && receipt.contentSHA256.count == 64
+            && receipt.contentSHA256.allSatisfy { "0123456789abcdef".contains($0) }
+            && receipt.updatedAt.isFinite
+    }
+
+    private static func isSafeFileName(_ fileName: String) -> Bool {
+        !fileName.isEmpty
+            && !fileName.contains("/")
+            && !fileName.contains("\0")
+            && URL(fileURLWithPath: fileName).lastPathComponent == fileName
+    }
+
+    private static func candidateIndex(fileName: String, baseFileName: String) -> Int? {
+        guard isSafeFileName(fileName), isSafeFileName(baseFileName) else { return nil }
+        if fileName == baseFileName { return 0 }
+
+        let baseURL = URL(fileURLWithPath: baseFileName)
+        let stem = baseURL.deletingPathExtension().lastPathComponent
+        let suffix = baseURL.pathExtension.isEmpty ? "" : ".\(baseURL.pathExtension)"
+        let prefix = "\(stem) ("
+        guard fileName.hasPrefix(prefix), fileName.hasSuffix(")\(suffix)") else { return nil }
+        let numberStart = fileName.index(fileName.startIndex, offsetBy: prefix.count)
+        let numberEnd = fileName.index(fileName.endIndex, offsetBy: -(suffix.count + 1))
+        guard numberStart < numberEnd,
+              let value = Int(fileName[numberStart..<numberEnd]),
+              value > 0 else { return nil }
+        return value
+    }
+}
+
+enum ReportExportOperation: Hashable {
+    case daily
+    case weekly
+    case csv
+    case timesheet
+}
+
+private struct ReportExportTicket {
+    let identifier: UUID
+    let operation: ReportExportOperation
+    let lease: ArchiveCriticalOperationCoordinator.Lease
+}
+
+private struct CSVWriteOutcome {
+    let fileURL: URL
+    let disposition: CSVExportDisposition
+    let preservedConflictingFiles: Bool
+}
+
+private struct ReportRenderingContext {
+    let languageIdentifier: String
+    let template: String
+
+    func text(_ key: String) -> String {
+        AppLanguageManager.localizedString(key, languageIdentifier: languageIdentifier)
+    }
+}
+
+final class ReportService: ObservableObject {
     static let shared = ReportService(
         database: .shared,
         aggregation: .shared,
@@ -19,16 +320,27 @@ final class ReportService {
                 mode: AppState.shared.windowTitlePrivacyMode,
                 allowedBundleIds: Set(AppState.shared.windowTitleAllowedBundleIDs)
             )
-        }
+        },
+        reportLanguageIdentifier: { AppLanguageManager.shared.currentLanguage },
+        archiveCriticalOperationCoordinator: .shared
     )
 
-    private let queue = DispatchQueue(label: "com.chronicle.report", qos: .utility)
+    private let queue: DispatchQueue
     private let database: DatabaseService
     private let aggregation: AggregationService
     private let settings: ReportSettings
     private let countOverlaysInTotals: () -> Bool
     private let windowTitlePolicy: () -> (mode: WindowTitlePrivacyMode, allowedBundleIds: Set<String>)
+    private let reportLanguageIdentifier: () -> String
     private let fileWriter: CoordinatedFileWriter
+    private let csvOwnershipStore: CSVExportOwnershipStore
+    private let openWorkspaceURL: (URL) -> Bool
+    private let folderAccessCoordinator: ReportFolderAccessCoordinator
+    private let archiveCriticalOperationCoordinator: ArchiveCriticalOperationCoordinator
+    private let exportOperationLock = NSLock()
+    private var admittedExportOperations: [ReportExportOperation: UUID] = [:]
+
+    @Published private(set) var activeExportOperations: Set<ReportExportOperation> = []
 
     private init(
         database: DatabaseService,
@@ -36,14 +348,26 @@ final class ReportService {
         settings: ReportSettings,
         countOverlaysInTotals: @escaping () -> Bool,
         windowTitlePolicy: @escaping () -> (mode: WindowTitlePrivacyMode, allowedBundleIds: Set<String>),
-        fileWriter: CoordinatedFileWriter = CoordinatedFileWriter()
+        reportLanguageIdentifier: @escaping () -> String,
+        fileWriter: CoordinatedFileWriter = CoordinatedFileWriter(),
+        csvOwnershipStore: CSVExportOwnershipStore? = nil,
+        openWorkspaceURL: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) },
+        folderAccessCoordinator: ReportFolderAccessCoordinator = .live,
+        archiveCriticalOperationCoordinator: ArchiveCriticalOperationCoordinator = .shared,
+        queue: DispatchQueue = DispatchQueue(label: "com.chronicle.report", qos: .utility)
     ) {
         self.database = database
         self.aggregation = aggregation
         self.settings = settings
         self.countOverlaysInTotals = countOverlaysInTotals
         self.windowTitlePolicy = windowTitlePolicy
+        self.reportLanguageIdentifier = reportLanguageIdentifier
         self.fileWriter = fileWriter
+        self.csvOwnershipStore = csvOwnershipStore ?? settings.csvExportOwnershipStore
+        self.openWorkspaceURL = openWorkspaceURL
+        self.folderAccessCoordinator = folderAccessCoordinator
+        self.archiveCriticalOperationCoordinator = archiveCriticalOperationCoordinator
+        self.queue = queue
     }
 
 #if DEBUG
@@ -53,7 +377,13 @@ final class ReportService {
         countOverlaysInTotals: Bool = false,
         windowTitlePrivacyMode: WindowTitlePrivacyMode = .raw,
         allowedBundleIds: Set<String> = [],
-        fileWriter: CoordinatedFileWriter = CoordinatedFileWriter()
+        languageIdentifier: String = ReportTemplatePreset.defaultLanguageIdentifier,
+        fileWriter: CoordinatedFileWriter = CoordinatedFileWriter(),
+        csvOwnershipStore: CSVExportOwnershipStore? = nil,
+        openWorkspaceURL: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) },
+        folderAccessCoordinator: ReportFolderAccessCoordinator = .live,
+        archiveCriticalOperationCoordinator: ArchiveCriticalOperationCoordinator = .init(),
+        queue: DispatchQueue = DispatchQueue(label: "com.chronicle.report.test", qos: .utility)
     ) -> ReportService {
         ReportService(
             database: database,
@@ -61,39 +391,69 @@ final class ReportService {
             settings: settings,
             countOverlaysInTotals: { countOverlaysInTotals },
             windowTitlePolicy: { (windowTitlePrivacyMode, allowedBundleIds) },
-            fileWriter: fileWriter
+            reportLanguageIdentifier: { languageIdentifier },
+            fileWriter: fileWriter,
+            csvOwnershipStore: csvOwnershipStore,
+            openWorkspaceURL: openWorkspaceURL,
+            folderAccessCoordinator: folderAccessCoordinator,
+            archiveCriticalOperationCoordinator: archiveCriticalOperationCoordinator,
+            queue: queue
         )
     }
 #endif
 
+    @discardableResult
     func generateDailyReport(
         date: Date,
         notes: String? = nil,
         completion: @escaping (Result<ReportExportResult, Error>) -> Void
-    ) {
+    ) -> Bool {
+        guard let ticket = beginExportOperation(.daily) else { return false }
+        let renderingContext = makeRenderingContext(for: .daily)
+        let destination = settings.destinationSnapshot(for: .daily)
+        let overwriteExistingExport = settings.overwriteDailyExports
         queue.async {
             self.generateReport(
                 kind: .daily,
                 date: date,
                 notes: notes,
-                completion: completion
+                renderingContext: renderingContext,
+                destination: destination,
+                overwrite: overwriteExistingExport,
+                exportTicket: ticket,
+                completion: { result in
+                    self.finishExportOperation(ticket, result: result, completion: completion)
+                }
             )
         }
+        return true
     }
 
+    @discardableResult
     func generateWeeklyReport(
         for date: Date,
         notes: String? = nil,
         completion: @escaping (Result<ReportExportResult, Error>) -> Void
-    ) {
+    ) -> Bool {
+        guard let ticket = beginExportOperation(.weekly) else { return false }
+        let renderingContext = makeRenderingContext(for: .weekly)
+        let destination = settings.destinationSnapshot(for: .weekly)
+        let overwriteExistingExport = settings.overwriteWeeklyExports
         queue.async {
             self.generateReport(
                 kind: .weekly,
                 date: date,
                 notes: notes,
-                completion: completion
+                renderingContext: renderingContext,
+                destination: destination,
+                overwrite: overwriteExistingExport,
+                exportTicket: ticket,
+                completion: { result in
+                    self.finishExportOperation(ticket, result: result, completion: completion)
+                }
             )
         }
+        return true
     }
 
     func previewDailyReport(
@@ -101,8 +461,15 @@ final class ReportService {
         notes: String? = nil,
         completion: @escaping (Result<String, Error>) -> Void
     ) {
+        let renderingContext = makeRenderingContext(for: .daily)
         queue.async {
-            self.buildReportContent(kind: .daily, date: date, notes: notes, completion: completion)
+            self.buildReportContent(
+                kind: .daily,
+                date: date,
+                notes: notes,
+                renderingContext: renderingContext,
+                completion: completion
+            )
         }
     }
 
@@ -111,66 +478,96 @@ final class ReportService {
         notes: String? = nil,
         completion: @escaping (Result<String, Error>) -> Void
     ) {
+        let renderingContext = makeRenderingContext(for: .weekly)
         queue.async {
-            self.buildReportContent(kind: .weekly, date: date, notes: notes, completion: completion)
+            self.buildReportContent(
+                kind: .weekly,
+                date: date,
+                notes: notes,
+                renderingContext: renderingContext,
+                completion: completion
+            )
         }
     }
 
     func autoExportIfNeeded(currentDate: Date) {
         if settings.enableAutoDailyExport {
-            let dayKey = Self.dayKey(for: currentDate)
+            let exportDate = Self.completedAutoExportDate(
+                for: .daily,
+                currentDate: currentDate
+            )
+            let dayKey = Self.dayKey(for: exportDate)
             if Self.shouldAttemptAutoExport(
                 currentKey: dayKey,
                 lastAttemptKey: settings.lastAutoAttemptKey(for: .daily),
-                lastExportedKey: settings.lastExportedDay
+                lastExportedKey: settings.lastExportedDay,
+                lastAttemptAt: settings.lastAutoAttemptAt(for: .daily),
+                lastAttemptFailed: settings.lastDailyExportIsError,
+                now: currentDate
             ) {
-                settings.recordAutoAttempt(kind: .daily, key: dayKey)
-                generateDailyReport(date: currentDate) { result in
+                let started = generateDailyReport(date: exportDate) { result in
                     switch result {
                     case .success(let info):
-                        let message = String(format: L("reports.auto_daily.saved"), info.fileName)
-                        self.settings.recordExportResult(kind: .daily, message: message, isError: false)
+                        self.settings.recordExportSuccess(kind: .daily, fileName: info.fileName)
                         AppLogger.log("Auto daily export created: \(info.fileName)", category: "report")
                     case .failure(let error):
-                        let message = String(format: L("reports.auto_daily.failed"), error.localizedDescription)
-                        self.settings.recordExportResult(kind: .daily, message: message, isError: true)
-                        AppLogger.log("Auto daily export failed: \(error.localizedDescription)", category: "report")
+                        _ = Self.autoExportFailureMessage(kind: .daily, error: error)
+                        self.settings.recordExportFailure(kind: .daily)
                     }
+                }
+                if started {
+                    settings.recordAutoAttempt(kind: .daily, key: dayKey, date: currentDate)
                 }
             }
         }
 
         if settings.enableAutoWeeklyExport {
-            let weekKey = Self.weekKey(for: currentDate)
+            let exportDate = Self.completedAutoExportDate(
+                for: .weekly,
+                currentDate: currentDate
+            )
+            let weekKey = Self.weekKey(for: exportDate)
             if Self.shouldAttemptAutoExport(
                 currentKey: weekKey,
                 lastAttemptKey: settings.lastAutoAttemptKey(for: .weekly),
-                lastExportedKey: settings.lastExportedWeek
+                lastExportedKey: settings.lastExportedWeek,
+                lastAttemptAt: settings.lastAutoAttemptAt(for: .weekly),
+                lastAttemptFailed: settings.lastWeeklyExportIsError,
+                now: currentDate
             ) {
-                settings.recordAutoAttempt(kind: .weekly, key: weekKey)
-                generateWeeklyReport(for: currentDate) { result in
+                let started = generateWeeklyReport(for: exportDate) { result in
                     switch result {
                     case .success(let info):
-                        let message = String(format: L("reports.auto_weekly.saved"), info.fileName)
-                        self.settings.recordExportResult(kind: .weekly, message: message, isError: false)
+                        self.settings.recordExportSuccess(kind: .weekly, fileName: info.fileName)
                         AppLogger.log("Auto weekly export created: \(info.fileName)", category: "report")
                     case .failure(let error):
-                        let message = String(format: L("reports.auto_weekly.failed"), error.localizedDescription)
-                        self.settings.recordExportResult(kind: .weekly, message: message, isError: true)
-                        AppLogger.log("Auto weekly export failed: \(error.localizedDescription)", category: "report")
+                        _ = Self.autoExportFailureMessage(kind: .weekly, error: error)
+                        self.settings.recordExportFailure(kind: .weekly)
                     }
+                }
+                if started {
+                    settings.recordAutoAttempt(kind: .weekly, key: weekKey, date: currentDate)
                 }
             }
         }
     }
 
+    @discardableResult
     func exportCSV(
         range: CSVExportRange,
         columns: [CSVExportColumn] = CSVExportColumn.defaultColumns,
         completion: @escaping (Result<ReportExportResult, Error>) -> Void
-    ) {
+    ) -> Bool {
+        guard let ticket = beginExportOperation(.csv) else { return false }
+        let destination = settings.destinationSnapshot(for: .csv)
+        let replaceOwnedExport = settings.replaceOwnedCsvExports
+        let exportCalendar = Calendar.current
+        let bounds = range.bounds(calendar: exportCalendar)
+        let fileName = range.fileName(timeZone: exportCalendar.timeZone)
+        let operationCompletion: (Result<ReportExportResult, Error>) -> Void = { result in
+            self.finishExportOperation(ticket, result: result, completion: completion)
+        }
         queue.async {
-            let bounds = range.bounds
             let group = DispatchGroup()
             var activities: [ActivityRow] = []
             var tags: [TagRow] = []
@@ -200,7 +597,7 @@ final class ReportService {
 
             group.notify(queue: self.queue) {
                 if let fetchError {
-                    completion(.failure(fetchError))
+                    operationCompletion(.failure(fetchError))
                     return
                 }
                 let content = self.buildCSV(
@@ -211,27 +608,47 @@ final class ReportService {
                     columns: columns
                 )
                 do {
-                    let fileName = range.fileName
-                    let finalURL = try self.writeCSV(
+                    let outcome = try self.writeCSV(
                         content: content,
-                        folderKind: .csv,
+                        destination: destination,
                         fileName: fileName,
-                        overwrite: self.settings.overwriteCsvExports
+                        replaceOwnedExport: replaceOwnedExport,
+                        artifactKind: .activity,
+                        exportTicket: ticket
                     )
-                    completion(.success(ReportExportResult(fileURL: finalURL, fileName: finalURL.lastPathComponent)))
+                    operationCompletion(
+                        .success(
+                            ReportExportResult(
+                                fileURL: outcome.fileURL,
+                                fileName: outcome.fileURL.lastPathComponent,
+                                disposition: outcome.disposition,
+                                preservedConflictingFiles: outcome.preservedConflictingFiles
+                            )
+                        )
+                    )
                 } catch {
-                    completion(.failure(error))
+                    operationCompletion(.failure(error))
                 }
             }
         }
+        return true
     }
 
+    @discardableResult
     func exportTimesheet(
         range: CSVExportRange,
         completion: @escaping (Result<ReportExportResult, Error>) -> Void
-    ) {
+    ) -> Bool {
+        guard let ticket = beginExportOperation(.timesheet) else { return false }
+        let destination = settings.destinationSnapshot(for: .csv)
+        let replaceOwnedExport = settings.replaceOwnedCsvExports
+        let exportCalendar = Calendar.current
+        let bounds = range.bounds(calendar: exportCalendar)
+        let fileName = "timesheet-\(range.fileName(timeZone: exportCalendar.timeZone))"
+        let operationCompletion: (Result<ReportExportResult, Error>) -> Void = { result in
+            self.finishExportOperation(ticket, result: result, completion: completion)
+        }
         queue.async {
-            let bounds = range.bounds
             let group = DispatchGroup()
             var activities: [ActivityRow] = []
             var tags: [TagRow] = []
@@ -261,7 +678,7 @@ final class ReportService {
 
             group.notify(queue: self.queue) {
                 if let fetchError {
-                    completion(.failure(fetchError))
+                    operationCompletion(.failure(fetchError))
                     return
                 }
                 let content = self.buildTimesheetCSV(
@@ -271,18 +688,80 @@ final class ReportService {
                     rangeEnd: bounds.end
                 )
                 do {
-                    let fileName = "timesheet-\(range.fileName)"
-                    let finalURL = try self.writeCSV(
+                    let outcome = try self.writeCSV(
                         content: content,
-                        folderKind: .csv,
+                        destination: destination,
                         fileName: fileName,
-                        overwrite: self.settings.overwriteCsvExports
+                        replaceOwnedExport: replaceOwnedExport,
+                        artifactKind: .timesheet,
+                        exportTicket: ticket
                     )
-                    completion(.success(ReportExportResult(fileURL: finalURL, fileName: finalURL.lastPathComponent)))
+                    operationCompletion(
+                        .success(
+                            ReportExportResult(
+                                fileURL: outcome.fileURL,
+                                fileName: outcome.fileURL.lastPathComponent,
+                                disposition: outcome.disposition,
+                                preservedConflictingFiles: outcome.preservedConflictingFiles
+                            )
+                        )
+                    )
                 } catch {
-                    completion(.failure(error))
+                    operationCompletion(.failure(error))
                 }
             }
+        }
+        return true
+    }
+
+    private func beginExportOperation(_ operation: ReportExportOperation) -> ReportExportTicket? {
+        exportOperationLock.lock()
+        guard admittedExportOperations[operation] == nil,
+              let lease = archiveCriticalOperationCoordinator.begin(.reportExport) else {
+            exportOperationLock.unlock()
+            return nil
+        }
+        let ticket = ReportExportTicket(
+            identifier: UUID(),
+            operation: operation,
+            lease: lease
+        )
+        admittedExportOperations[operation] = ticket.identifier
+        exportOperationLock.unlock()
+        publishExportOperation(operation, isActive: true)
+        return ticket
+    }
+
+    private func finishExportOperation(
+        _ ticket: ReportExportTicket,
+        result: Result<ReportExportResult, Error>,
+        completion: @escaping (Result<ReportExportResult, Error>) -> Void
+    ) {
+        exportOperationLock.lock()
+        let ownsActiveSlot = admittedExportOperations[ticket.operation] == ticket.identifier
+        if ownsActiveSlot {
+            admittedExportOperations.removeValue(forKey: ticket.operation)
+        }
+        exportOperationLock.unlock()
+        if ownsActiveSlot {
+            publishExportOperation(ticket.operation, isActive: false)
+        }
+        completion(result)
+        ticket.lease.finish()
+    }
+
+    private func publishExportOperation(_ operation: ReportExportOperation, isActive: Bool) {
+        let update = {
+            if isActive {
+                self.activeExportOperations.insert(operation)
+            } else {
+                self.activeExportOperations.remove(operation)
+            }
+        }
+        if Thread.isMainThread {
+            update()
+        } else {
+            DispatchQueue.main.async(execute: update)
         }
     }
 
@@ -298,23 +777,44 @@ final class ReportService {
         openFolder(kind: .csv)
     }
 
+    private func makeRenderingContext(for kind: ReportKind) -> ReportRenderingContext {
+        let languageIdentifier = reportLanguageIdentifier()
+        return ReportRenderingContext(
+            languageIdentifier: languageIdentifier,
+            template: settings.templateSnapshot(
+                for: kind,
+                languageIdentifier: languageIdentifier
+            )
+        )
+    }
+
     private func generateReport(
         kind: ReportKind,
         date: Date,
         notes: String?,
+        renderingContext: ReportRenderingContext,
+        destination: ReportFolderSelectionSnapshot,
+        overwrite: Bool,
+        exportTicket: ReportExportTicket,
         completion: @escaping (Result<ReportExportResult, Error>) -> Void
     ) {
-        buildReportContent(kind: kind, date: date, notes: notes) { result in
+        buildReportContent(
+            kind: kind,
+            date: date,
+            notes: notes,
+            renderingContext: renderingContext
+        ) { result in
             switch result {
             case .success(let content):
                 do {
                     let fileName = self.fileName(for: kind, date: date)
                     let finalURL = try self.writeMarkdown(
                         content: content,
-                        folderKind: kind.folderKind,
+                        destination: destination,
                         fileName: fileName,
                         managedBlockID: self.managedBlockID(for: kind, date: date),
-                        overwrite: self.overwriteSetting(for: kind)
+                        overwrite: overwrite,
+                        exportTicket: exportTicket
                     )
                     self.updateLastExport(for: kind, date: date)
                     completion(.success(ReportExportResult(fileURL: finalURL, fileName: finalURL.lastPathComponent)))
@@ -331,6 +831,7 @@ final class ReportService {
         kind: ReportKind,
         date: Date,
         notes: String?,
+        renderingContext: ReportRenderingContext,
         completion: @escaping (Result<String, Error>) -> Void
     ) {
         let bounds = rangeBounds(for: kind, date: date)
@@ -474,7 +975,8 @@ final class ReportService {
                 activities: activities,
                 markers: markers,
                 markerSpans: markerSpans,
-                tags: tags
+                tags: tags,
+                renderingContext: renderingContext
             )
 
             completion(.success(content))
@@ -492,15 +994,6 @@ final class ReportService {
             database.fetchMarkersForDay(dayStart: start, dayEnd: end, completion: completion)
         case .weekly:
             database.fetchMarkersOverlappingRange(start: start, end: end, completion: completion)
-        }
-    }
-
-    private func overwriteSetting(for kind: ReportKind) -> Bool {
-        switch kind {
-        case .daily:
-            return settings.overwriteDailyExports
-        case .weekly:
-            return settings.overwriteWeeklyExports
         }
     }
 
@@ -531,54 +1024,72 @@ final class ReportService {
         activities: [ActivityRow],
         markers: [MarkerRow],
         markerSpans: [MarkerSpanRow],
-        tags: [TagRow]
+        tags: [TagRow],
+        renderingContext: ReportRenderingContext
     ) -> String {
-        let template = templateText(for: kind)
         let topAppsTable = markdownTable(
-            headers: ["App", "Duration", "% Active"],
+            headers: [
+                renderingContext.text("reports.content.table.app"),
+                renderingContext.text("reports.content.table.duration"),
+                renderingContext.text("reports.content.table.active_percent")
+            ],
             rows: stats.topApps.map { app in
                 [
                     app.name,
-                    formatDuration(app.seconds),
+                    formatDuration(app.seconds, renderingContext: renderingContext),
                     percentString(app.seconds, stats.activeSeconds)
                 ]
-            }
+            },
+            renderingContext: renderingContext
         )
         let topTagsTable = markdownTable(
-            headers: ["Tag", "Duration", "% Active"],
+            headers: [
+                renderingContext.text("reports.content.table.tag"),
+                renderingContext.text("reports.content.table.duration"),
+                renderingContext.text("reports.content.table.active_percent")
+            ],
             rows: stats.topTags.map { tag in
                 [
                     tag.name,
-                    formatDuration(tag.seconds),
+                    formatDuration(tag.seconds, renderingContext: renderingContext),
                     percentString(tag.seconds, stats.activeSeconds)
                 ]
-            }
+            },
+            renderingContext: renderingContext
         )
-        let markerList = markdownMarkerList(markers, kind: kind)
-        let markerSpanList = markdownMarkerSpanList(markerSpans, kind: kind)
+        let markerList = markdownMarkerList(markers, kind: kind, renderingContext: renderingContext)
+        let markerSpanList = markdownMarkerSpanList(
+            markerSpans,
+            kind: kind,
+            renderingContext: renderingContext
+        )
         let bounds = rangeBounds(for: kind, date: date)
         let timelineBullets = markdownTimelineBullets(
             activities,
             rangeStart: bounds.start,
-            rangeEnd: bounds.end
+            rangeEnd: bounds.end,
+            renderingContext: renderingContext
         )
         let longActivityBlocks = markdownLongActivityBlocks(
             activities,
             tags: tags,
             rangeStart: bounds.start,
-            rangeEnd: bounds.end
+            rangeEnd: bounds.end,
+            renderingContext: renderingContext
         )
         let highSwitchFrequencyPeriods = markdownHighSwitchFrequencyPeriods(
             activities,
             kind: kind,
             rangeStart: bounds.start,
-            rangeEnd: bounds.end
+            rangeEnd: bounds.end,
+            renderingContext: renderingContext
         )
         let topTagsSessionTable = markdownTopTagSessionTable(
             activities,
             tags: tags,
             rangeStart: bounds.start,
-            rangeEnd: bounds.end
+            rangeEnd: bounds.end,
+            renderingContext: renderingContext
         )
         let weekId = Self.weekKey(for: date)
 
@@ -586,10 +1097,10 @@ final class ReportService {
         let values: [String: String] = [
             "date": Self.dayKey(for: date),
             "week_id": weekId,
-            "week_range": Self.weekRangeText(for: date),
-            "total_time": formatDuration(stats.totalSeconds),
-            "active_time": formatDuration(stats.activeSeconds),
-            "idle_time": formatDuration(stats.idleSeconds),
+            "week_range": reportWeekRangeText(for: date, renderingContext: renderingContext),
+            "total_time": formatDuration(stats.totalSeconds, renderingContext: renderingContext),
+            "active_time": formatDuration(stats.activeSeconds, renderingContext: renderingContext),
+            "idle_time": formatDuration(stats.idleSeconds, renderingContext: renderingContext),
             "sessions_count": "\(stats.sessionsCount)",
             "top_apps_table": topAppsTable,
             "top_tags_table": topTagsTable,
@@ -603,29 +1114,22 @@ final class ReportService {
             "peak_switch_slots": highSwitchFrequencyPeriods,
             "top_tags_session_table": topTagsSessionTable,
             "notes": trimmedNotes,
-            "notes_placeholder": L("reports.notes_placeholder")
+            "notes_placeholder": renderingContext.text("reports.notes_placeholder")
         ]
 
-        return TemplateRenderer.render(template: template, values: values)
-    }
-
-    private func templateText(for kind: ReportKind) -> String {
-        switch kind {
-        case .daily:
-            return settings.dailyTemplateText.isEmpty ? ReportSettings.defaultDailyTemplate : settings.dailyTemplateText
-        case .weekly:
-            return settings.weeklyTemplateText.isEmpty ? ReportSettings.defaultWeeklyTemplate : settings.weeklyTemplateText
-        }
+        return TemplateRenderer.render(template: renderingContext.template, values: values)
     }
 
     private func writeMarkdown(
         content: String,
-        folderKind: ReportFolderKind,
+        destination: ReportFolderSelectionSnapshot,
         fileName: String,
         managedBlockID: String,
-        overwrite: Bool
+        overwrite: Bool,
+        exportTicket: ReportExportTicket
     ) throws -> URL {
-        return try withSecurityScopedFolder(kind: folderKind) { folderURL in
+        defer { withExtendedLifetime(exportTicket) {} }
+        return try withSecurityScopedFolder(destination: destination) { folderURL in
             let targetURL = folderURL.appendingPathComponent(fileName)
             let finalURL = overwrite ? targetURL : uniqueURL(for: targetURL)
             let writer = ManagedMarkdownBlockWriter(blockID: managedBlockID)
@@ -656,7 +1160,7 @@ final class ReportService {
             } catch let error as CoordinatedFileWriter.Error {
                 throw error
             } catch {
-                throw ReportError.writeFailed(error.localizedDescription)
+                throw ReportError.writeFailed(UserFacingErrorMessage.technicalDescription(for: error))
             }
             return finalURL
         }
@@ -673,28 +1177,144 @@ final class ReportService {
 
     private func writeCSV(
         content: String,
-        folderKind: ReportFolderKind,
+        destination: ReportFolderSelectionSnapshot,
         fileName: String,
-        overwrite: Bool
-    ) throws -> URL {
-        return try withSecurityScopedFolder(kind: folderKind) { folderURL in
+        replaceOwnedExport: Bool,
+        artifactKind: CSVExportArtifactKind,
+        exportTicket: ReportExportTicket
+    ) throws -> CSVWriteOutcome {
+        defer { withExtendedLifetime(exportTicket) {} }
+        return try withSecurityScopedFolder(destination: destination) { folderURL in
+            let data = Data(content.utf8)
+            let destinationIdentifier = try CSVExportOwnershipStore.destinationIdentifier(for: folderURL)
             let targetURL = folderURL.appendingPathComponent(fileName)
-            let finalURL = overwrite ? targetURL : uniqueURL(for: targetURL)
-            do {
-                let baseline: CoordinatedFileWriter.Baseline
-                if overwrite {
-                    baseline = try fileWriter.baseline(at: finalURL)
-                } else {
-                    baseline = try fileWriter.newFileBaseline(at: finalURL)
+
+            var preservedConflictingFiles = false
+            if replaceOwnedExport {
+                var ownedCandidateNames = [fileName]
+                ownedCandidateNames.append(
+                    contentsOf: csvOwnershipStore.matchingFileNames(
+                        destinationIdentifier: destinationIdentifier,
+                        artifactKind: artifactKind,
+                        baseFileName: fileName
+                    ).filter { $0 != fileName }
+                )
+
+                for candidateName in ownedCandidateNames {
+                    let candidateURL = folderURL.appendingPathComponent(candidateName)
+                    let observedReceipt = csvOwnershipStore.receipt(
+                        destinationIdentifier: destinationIdentifier,
+                        artifactKind: artifactKind,
+                        fileName: candidateName
+                    )
+                    let baseline: CoordinatedFileWriter.Baseline
+                    do {
+                        baseline = try fileWriter.baseline(at: candidateURL)
+                    } catch let error as CoordinatedFileWriter.Error {
+                        guard Self.isOccupiedCSVName(error) else { throw error }
+                        if let observedReceipt {
+                            csvOwnershipStore.invalidateIfCurrent(observedReceipt)
+                        }
+                        preservedConflictingFiles = true
+                        continue
+                    }
+
+                    guard baseline.existed else {
+                        if let observedReceipt {
+                            csvOwnershipStore.invalidateIfCurrent(observedReceipt)
+                        }
+                        continue
+                    }
+                    guard let observedReceipt,
+                          csvOwnershipStore.authorizes(
+                              observedReceipt,
+                              baseline: baseline
+                          ) else {
+                        if let observedReceipt {
+                            csvOwnershipStore.invalidateIfCurrent(observedReceipt)
+                        }
+                        preservedConflictingFiles = true
+                        continue
+                    }
+
+                    do {
+                        let proof = try fileWriter.write(data, ifUnchanged: baseline)
+                        csvOwnershipStore.record(
+                            artifactKind: artifactKind,
+                            fileName: candidateName,
+                            data: data,
+                            proof: proof
+                        )
+                        return CSVWriteOutcome(
+                            fileURL: candidateURL,
+                            disposition: .updatedOwnedFile,
+                            preservedConflictingFiles: preservedConflictingFiles
+                        )
+                    } catch let error as CoordinatedFileWriter.Error {
+                        guard Self.isOccupiedCSVName(error) else { throw error }
+                        csvOwnershipStore.invalidateIfCurrent(observedReceipt)
+                        preservedConflictingFiles = true
+                    }
                 }
-                try fileWriter.write(Data(content.utf8), ifUnchanged: baseline)
-            } catch let error as CoordinatedFileWriter.Error {
-                throw error
-            } catch {
-                throw ReportError.writeFailed(error.localizedDescription)
             }
-            return finalURL
+
+            for index in 0..<10_000 {
+                let candidateURL = Self.csvCandidateURL(for: targetURL, index: index)
+                let baseline: CoordinatedFileWriter.Baseline
+                do {
+                    baseline = try fileWriter.newFileBaseline(at: candidateURL)
+                } catch let error as CoordinatedFileWriter.Error {
+                    guard Self.isOccupiedCSVName(error) else { throw error }
+                    preservedConflictingFiles = true
+                    continue
+                }
+
+                do {
+                    let proof = try fileWriter.write(data, ifUnchanged: baseline)
+                    csvOwnershipStore.record(
+                        artifactKind: artifactKind,
+                        fileName: candidateURL.lastPathComponent,
+                        data: data,
+                        proof: proof
+                    )
+                    return CSVWriteOutcome(
+                        fileURL: candidateURL,
+                        disposition: index == 0 ? .createdNewFile : .savedNumberedCopy,
+                        preservedConflictingFiles: preservedConflictingFiles
+                    )
+                } catch let error as CoordinatedFileWriter.Error {
+                    guard Self.isOccupiedCSVName(error) else { throw error }
+                    preservedConflictingFiles = true
+                } catch {
+                    throw ReportError.writeFailed(UserFacingErrorMessage.technicalDescription(for: error))
+                }
+            }
+
+            throw ReportError.writeFailed(
+                "Chronicle could not reserve a safe numbered CSV filename in the selected folder."
+            )
         }
+    }
+
+    private static func isOccupiedCSVName(_ error: CoordinatedFileWriter.Error) -> Bool {
+        switch error {
+        case .concurrentModification, .unsupportedFileType:
+            return true
+        case .coordinatedURLChanged,
+             .coordinationFailed,
+             .readFailed,
+             .writeFailed,
+             .cleanupFailed:
+            return false
+        }
+    }
+
+    private static func csvCandidateURL(for baseURL: URL, index: Int) -> URL {
+        guard index > 0 else { return baseURL }
+        let baseName = baseURL.deletingPathExtension().lastPathComponent
+        let suffix = baseURL.pathExtension.isEmpty ? "" : ".\(baseURL.pathExtension)"
+        return baseURL.deletingLastPathComponent()
+            .appendingPathComponent("\(baseName) (\(index))\(suffix)")
     }
 
     private func uniqueURL(for url: URL) -> URL {
@@ -702,11 +1322,11 @@ final class ReportService {
             return url
         }
         let baseName = url.deletingPathExtension().lastPathComponent
-        let ext = url.pathExtension.isEmpty ? "" : ".\(url.pathExtension)"
+        let suffix = url.pathExtension.isEmpty ? "" : ".\(url.pathExtension)"
         var index = 1
         while true {
             let candidate = url.deletingLastPathComponent()
-                .appendingPathComponent("\(baseName) (\(index))\(ext)")
+                .appendingPathComponent("\(baseName) (\(index))\(suffix)")
             if !FileManager.default.fileExists(atPath: candidate.path) {
                 return candidate
             }
@@ -714,160 +1334,162 @@ final class ReportService {
         }
     }
 
-    private func withSecurityScopedFolder<T>(kind: ReportFolderKind, _ block: (URL) throws -> T) throws -> T {
-        let resolution = try resolveFolderAccess(kind: kind)
-        let url = resolution.url
-        if !AppRuntime.isAppSandboxed {
+    private func withSecurityScopedFolder<T>(
+        destination: ReportFolderSelectionSnapshot,
+        _ block: (URL) throws -> T
+    ) throws -> T {
+        let kind = destination.kind
+        if AppRuntime.isUITestMode, let uiTestFolder = AppRuntime.resolvedUITestFolderURL() {
+            try? FileManager.default.createDirectory(at: uiTestFolder, withIntermediateDirectories: true)
             do {
-                let result = try block(url)
+                let value = try block(uiTestFolder)
                 settings.setDiagnostics(
                     ReportExportDiagnostics(
-                        resolvedURL: url.path,
-                        bookmarkStale: resolution.stale,
+                        resolvedURL: uiTestFolder.path,
+                        bookmarkStale: false,
                         startAccessing: nil,
-                        errorDescription: nil
+                        userFacingErrorMessage: nil
                     ),
-                    for: kind
+                    for: kind,
+                    ifCurrent: destination.bookmarkData
                 )
-                return result
+                return value
             } catch {
                 settings.setDiagnostics(
                     ReportExportDiagnostics(
-                        resolvedURL: url.path,
-                        bookmarkStale: resolution.stale,
+                        resolvedURL: uiTestFolder.path,
+                        bookmarkStale: false,
                         startAccessing: nil,
-                        errorDescription: error.localizedDescription
+                        userFacingErrorMessage: safeDiagnosticMessage(
+                            for: error,
+                            context: "Use UI-test report destination failed"
+                        )
                     ),
-                    for: kind
+                    for: kind,
+                    ifCurrent: destination.bookmarkData
                 )
                 throw error
             }
         }
 
-        let started = url.startAccessingSecurityScopedResource()
-        if !started {
+        guard let bookmarkData = destination.bookmarkData else {
+            let error = ReportError.missingFolderSelection
             settings.setDiagnostics(
                 ReportExportDiagnostics(
-                    resolvedURL: url.path,
-                    bookmarkStale: resolution.stale,
-                    startAccessing: false,
-                    errorDescription: ReportError.permissionDenied.localizedDescription
+                    resolvedURL: nil,
+                    bookmarkStale: nil,
+                    startAccessing: nil,
+                    userFacingErrorMessage: safeDiagnosticMessage(
+                        for: error,
+                        context: "Resolve report destination without a selected folder"
+                    )
                 ),
-                for: kind
-            )
-            throw ReportError.permissionDenied
-        }
-        defer { url.stopAccessingSecurityScopedResource() }
-
-        do {
-            let result = try block(url)
-            settings.setDiagnostics(
-                ReportExportDiagnostics(
-                    resolvedURL: url.path,
-                    bookmarkStale: resolution.stale,
-                    startAccessing: true,
-                    errorDescription: nil
-                ),
-                for: kind
-            )
-            return result
-        } catch {
-            settings.setDiagnostics(
-                ReportExportDiagnostics(
-                    resolvedURL: url.path,
-                    bookmarkStale: resolution.stale,
-                    startAccessing: true,
-                    errorDescription: error.localizedDescription
-                ),
-                for: kind
+                for: kind,
+                ifCurrent: destination.bookmarkData
             )
             throw error
+        }
+
+        var preparedMetadata: ReportFolderAccessMetadata?
+        var diagnosticsExpectedBookmarkData = bookmarkData
+        do {
+            let access = try folderAccessCoordinator.withAccess(
+                bookmarkData: bookmarkData,
+                sandboxed: AppRuntime.isAppSandboxed
+            ) { url, metadata in
+                preparedMetadata = metadata
+                if let refreshed = metadata.refreshedBookmarkData {
+                    if settings.replaceBookmarkData(
+                        refreshed,
+                        for: kind,
+                        ifCurrent: bookmarkData
+                    ) {
+                        diagnosticsExpectedBookmarkData = refreshed
+                    }
+                }
+                return try block(url)
+            }
+            settings.setDiagnostics(
+                ReportExportDiagnostics(
+                    resolvedURL: access.metadata.url.path,
+                    bookmarkStale: access.metadata.bookmarkWasStale,
+                    startAccessing: access.metadata.securityScopeState == .acquired ? true : nil,
+                    userFacingErrorMessage: nil
+                ),
+                for: kind,
+                ifCurrent: diagnosticsExpectedBookmarkData
+            )
+            return access.value
+        } catch {
+            let surfacedError: Error
+            let resolvedURL: String?
+            let bookmarkWasStale: Bool?
+            let startAccessing: Bool?
+
+            if let accessError = error as? ReportFolderAccessError {
+                surfacedError = reportError(for: accessError)
+                resolvedURL = accessError.resolvedURL?.path
+                bookmarkWasStale = accessError.bookmarkWasStale
+                switch accessError {
+                case .securityScopeDenied:
+                    startAccessing = false
+                case .refreshFailed:
+                    startAccessing = AppRuntime.isAppSandboxed ? true : nil
+                case .resolutionFailed:
+                    startAccessing = nil
+                }
+            } else {
+                surfacedError = error
+                resolvedURL = preparedMetadata?.url.path
+                bookmarkWasStale = preparedMetadata?.bookmarkWasStale
+                startAccessing = preparedMetadata?.securityScopeState == .acquired ? true : nil
+            }
+
+            settings.setDiagnostics(
+                ReportExportDiagnostics(
+                    resolvedURL: resolvedURL,
+                    bookmarkStale: bookmarkWasStale,
+                    startAccessing: startAccessing,
+                    userFacingErrorMessage: safeDiagnosticMessage(
+                        for: surfacedError,
+                        context: "Use report destination failed"
+                    )
+                ),
+                for: kind,
+                ifCurrent: diagnosticsExpectedBookmarkData
+            )
+            throw surfacedError
         }
     }
 
     private func openFolder(kind: ReportFolderKind) -> Result<Void, Error> {
         do {
-            _ = try withSecurityScopedFolder(kind: kind) { url in
-                NSWorkspace.shared.open(url)
+            let destination = settings.destinationSnapshot(for: kind)
+            let opened = try withSecurityScopedFolder(destination: destination) { url in
+                openWorkspaceURL(url)
             }
+            guard opened else { throw ReportError.openFailed }
             return .success(())
         } catch {
             return .failure(error)
         }
     }
 
-    private func resolveFolderAccess(kind: ReportFolderKind) throws -> (url: URL, stale: Bool) {
-        if AppRuntime.isUITestMode, let uiTestFolder = AppRuntime.resolvedUITestFolderURL() {
-            try? FileManager.default.createDirectory(at: uiTestFolder, withIntermediateDirectories: true)
-            return (url: uiTestFolder, stale: false)
+    private func reportError(for error: ReportFolderAccessError) -> ReportError {
+        switch error {
+        case .securityScopeDenied:
+            return .permissionDenied
+        case .resolutionFailed, .refreshFailed:
+            return .bookmarkResolveFailed(error.technicalMessage)
         }
-
-        guard let data = settings.bookmarkData(for: kind) else {
-            settings.setDiagnostics(
-                ReportExportDiagnostics(
-                    resolvedURL: nil,
-                    bookmarkStale: nil,
-                    startAccessing: nil,
-                    errorDescription: ReportError.missingFolderSelection.localizedDescription
-                ),
-                for: kind
-            )
-            throw ReportError.missingFolderSelection
-        }
-
-        var stale = false
-        let url: URL
-        do {
-            url = try URL(
-                resolvingBookmarkData: data,
-                options: bookmarkResolutionOptions,
-                relativeTo: nil,
-                bookmarkDataIsStale: &stale
-            )
-        } catch {
-            settings.setDiagnostics(
-                ReportExportDiagnostics(
-                    resolvedURL: nil,
-                    bookmarkStale: nil,
-                    startAccessing: nil,
-                    errorDescription: error.localizedDescription
-                ),
-                for: kind
-            )
-            throw ReportError.bookmarkResolveFailed(error.localizedDescription)
-        }
-
-        if stale {
-            do {
-                let refreshed = try url.bookmarkData(
-                    options: bookmarkCreationOptions,
-                    includingResourceValuesForKeys: nil,
-                    relativeTo: nil
-                )
-                settings.setBookmarkData(refreshed, for: kind)
-            } catch {
-                settings.setDiagnostics(
-                    ReportExportDiagnostics(
-                        resolvedURL: url.path,
-                        bookmarkStale: true,
-                        startAccessing: nil,
-                        errorDescription: error.localizedDescription
-                    ),
-                    for: kind
-                )
-                throw ReportError.bookmarkResolveFailed(error.localizedDescription)
-            }
-        }
-
-        return (url: url, stale: stale)
     }
 
-    private var bookmarkCreationOptions: URL.BookmarkCreationOptions {
-        AppRuntime.isAppSandboxed ? [.withSecurityScope] : []
-    }
-
-    private var bookmarkResolutionOptions: URL.BookmarkResolutionOptions {
-        AppRuntime.isAppSandboxed ? [.withSecurityScope, .withoutUI] : [.withoutUI]
+    private func safeDiagnosticMessage(for error: Error, context: String) -> String {
+        UserFacingErrorMessage.loggedMessage(
+            for: error,
+            context: context,
+            category: "report"
+        )
     }
 
     private func rangeBounds(for kind: ReportKind, date: Date) -> (start: Int64, end: Int64) {
@@ -887,9 +1509,13 @@ final class ReportService {
         }
     }
 
-    private func markdownTable(headers: [String], rows: [[String]]) -> String {
+    private func markdownTable(
+        headers: [String],
+        rows: [[String]],
+        renderingContext: ReportRenderingContext
+    ) -> String {
         guard !rows.isEmpty else {
-            return "_No data_"
+            return "_\(renderingContext.text("reports.content.no_data"))_"
         }
         let headerRow = "| " + headers.map(Self.escapeUntrustedMarkdownInline).joined(separator: " | ") + " |"
         let divider = "| " + headers.map { _ in "---" }.joined(separator: " | ") + " |"
@@ -899,8 +1525,14 @@ final class ReportService {
         return [headerRow, divider, body].joined(separator: "\n")
     }
 
-    private func markdownMarkerList(_ markers: [MarkerRow], kind: ReportKind) -> String {
-        guard !markers.isEmpty else { return "- None" }
+    private func markdownMarkerList(
+        _ markers: [MarkerRow],
+        kind: ReportKind,
+        renderingContext: ReportRenderingContext
+    ) -> String {
+        guard !markers.isEmpty else {
+            return "- \(renderingContext.text("reports.content.none"))"
+        }
         let sorted = markers.sorted { $0.timestamp < $1.timestamp }
         switch kind {
         case .daily:
@@ -917,8 +1549,14 @@ final class ReportService {
         }
     }
 
-    private func markdownMarkerSpanList(_ spans: [MarkerSpanRow], kind: ReportKind) -> String {
-        guard !spans.isEmpty else { return "- None" }
+    private func markdownMarkerSpanList(
+        _ spans: [MarkerSpanRow],
+        kind: ReportKind,
+        renderingContext: ReportRenderingContext
+    ) -> String {
+        guard !spans.isEmpty else {
+            return "- \(renderingContext.text("reports.content.none"))"
+        }
         let sorted = spans.sorted { $0.startTime < $1.startTime }
         let now = Int64(Date().timeIntervalSince1970)
         switch kind {
@@ -928,7 +1566,7 @@ final class ReportService {
                 let range = span.endTime == nil
                     ? "\(TimeFormatters.timeText(for: span.startTime, includeSeconds: false))–…"
                     : TimeFormatters.timeRange(start: span.startTime, end: end)
-                let duration = TimeFormatters.durationText(start: span.startTime, end: end)
+                let duration = formatDuration(end - span.startTime, renderingContext: renderingContext)
                 return "- \(range) (\(duration)) \(Self.escapeUntrustedMarkdownInline(span.text))"
             }.joined(separator: "\n")
         case .weekly:
@@ -938,7 +1576,7 @@ final class ReportService {
                 let range = span.endTime == nil
                     ? "\(TimeFormatters.timeText(for: span.startTime, includeSeconds: false))–…"
                     : TimeFormatters.timeRange(start: span.startTime, end: end)
-                let duration = TimeFormatters.durationText(start: span.startTime, end: end)
+                let duration = formatDuration(end - span.startTime, renderingContext: renderingContext)
                 return "- \(dateText) \(range) (\(duration)) \(Self.escapeUntrustedMarkdownInline(span.text))"
             }.joined(separator: "\n")
         }
@@ -947,21 +1585,26 @@ final class ReportService {
     private func markdownTimelineBullets(
         _ activities: [ActivityRow],
         rangeStart: Int64,
-        rangeEnd: Int64
+        rangeEnd: Int64,
+        renderingContext: ReportRenderingContext
     ) -> String {
         let policy = currentWindowTitlePolicy()
         let sorted = activities.sorted { $0.startTime < $1.startTime }
-        guard !sorted.isEmpty else { return "- None" }
+        guard !sorted.isEmpty else {
+            return "- \(renderingContext.text("reports.content.none"))"
+        }
         return sorted.compactMap { activity in
             let start = max(activity.startTime, rangeStart)
             let end = min(activity.endTime, rangeEnd)
             guard end > start else { return nil }
             let range = TimeFormatters.timeRange(start: start, end: end)
-            let duration = TimeFormatters.durationText(start: start, end: end)
+            let duration = formatDuration(end - start, renderingContext: renderingContext)
             let title = sanitizeWindowTitleForExport(activity, policy: policy)
                 .map(Self.escapeUntrustedMarkdownInline) ?? ""
             let suffix = title.isEmpty ? "" : " — \(title)"
-            let idleLabel = activity.isIdle ? " (Idle)" : ""
+            let idleLabel = activity.isIdle
+                ? " (\(renderingContext.text("reports.content.idle")))"
+                : ""
             return "- \(range) \(Self.escapeUntrustedMarkdownInline(activity.appName))\(idleLabel) (\(duration))\(suffix)"
         }.joined(separator: "\n")
     }
@@ -970,34 +1613,52 @@ final class ReportService {
         _ activities: [ActivityRow],
         tags: [TagRow],
         rangeStart: Int64,
-        rangeEnd: Int64
+        rangeEnd: Int64,
+        renderingContext: ReportRenderingContext
     ) -> String {
         let blocks = WorkBlockInsightBuilder.build(
             activities: activities,
             tags: tags,
             rangeStart: rangeStart,
             rangeEnd: rangeEnd,
-            untaggedTitle: L("reports.closeout.brief.blocks_untagged")
+            untaggedTitle: renderingContext.text("reports.closeout.brief.blocks_untagged")
         )
-        guard !blocks.isEmpty else { return "- None" }
+        guard !blocks.isEmpty else {
+            return "- \(renderingContext.text("reports.content.none"))"
+        }
         return blocks.map { block in
             let range = TimeFormatters.timeRange(start: block.startTime, end: block.endTime)
-            let duration = TimeFormatters.durationText(start: block.startTime, end: block.endTime)
-            let apps = reportWorkBlockApps(block)
-            return "- \(range) (\(duration)) \(Self.escapeUntrustedMarkdownInline(block.title)) · \(reportWorkBlockSessionCount(block.sessionCount))\(apps)"
+            let duration = formatDuration(
+                block.endTime - block.startTime,
+                renderingContext: renderingContext
+            )
+            let apps = reportWorkBlockApps(block, renderingContext: renderingContext)
+            return "- \(range) (\(duration)) \(Self.escapeUntrustedMarkdownInline(block.title)) · \(reportWorkBlockSessionCount(block.sessionCount, renderingContext: renderingContext))\(apps)"
         }.joined(separator: "\n")
     }
 
-    private func reportWorkBlockSessionCount(_ count: Int) -> String {
-        count == 1 ? "1 session" : "\(count) sessions"
+    private func reportWorkBlockSessionCount(
+        _ count: Int,
+        renderingContext: ReportRenderingContext
+    ) -> String {
+        let key = count == 1
+            ? "reports.content.session.one"
+            : "reports.content.session.other"
+        return String(format: renderingContext.text(key), count)
     }
 
-    private func reportWorkBlockApps(_ block: WorkBlockInsight) -> String {
+    private func reportWorkBlockApps(
+        _ block: WorkBlockInsight,
+        renderingContext: ReportRenderingContext
+    ) -> String {
         let apps = block.appNames
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         guard !apps.isEmpty else { return "" }
-        return " · Apps: \(apps.prefix(3).map(Self.escapeUntrustedMarkdownInline).joined(separator: ", "))"
+        let appList = apps.prefix(3)
+            .map(Self.escapeUntrustedMarkdownInline)
+            .joined(separator: ", ")
+        return " · \(String(format: renderingContext.text("reports.content.apps"), appList))"
     }
 
     /// Automatic capture fields are plain text, even inside a Markdown report. User-authored
@@ -1032,14 +1693,17 @@ final class ReportService {
         _ activities: [ActivityRow],
         kind: ReportKind,
         rangeStart: Int64,
-        rangeEnd: Int64
+        rangeEnd: Int64,
+        renderingContext: ReportRenderingContext
     ) -> String {
         let slots = computeSwitchHotSlots(
             activities: activities,
             rangeStart: rangeStart,
             rangeEnd: rangeEnd
         )
-        guard !slots.isEmpty else { return "- None" }
+        guard !slots.isEmpty else {
+            return "- \(renderingContext.text("reports.content.none"))"
+        }
         return slots.map { slot in
             let start = Date(timeIntervalSince1970: TimeInterval(slot.start))
             let end = Date(timeIntervalSince1970: TimeInterval(slot.end))
@@ -1049,7 +1713,10 @@ final class ReportService {
             } else {
                 rangeText = "\(Self.dayKey(for: start)) \(Self.hourMinuteFormatter.string(from: start))-\(Self.hourMinuteFormatter.string(from: end))"
             }
-            return "- \(rangeText): \(slot.count) switches"
+            let key = slot.count == 1
+                ? "reports.content.switch.one"
+                : "reports.content.switch.other"
+            return "- \(rangeText): \(String(format: renderingContext.text(key), slot.count))"
         }.joined(separator: "\n")
     }
 
@@ -1057,19 +1724,30 @@ final class ReportService {
         _ activities: [ActivityRow],
         tags: [TagRow],
         rangeStart: Int64,
-        rangeEnd: Int64
+        rangeEnd: Int64,
+        renderingContext: ReportRenderingContext
     ) -> String {
         let rows = computeTagSessionRows(
             activities: activities,
             tags: tags,
             rangeStart: rangeStart,
-            rangeEnd: rangeEnd
+            rangeEnd: rangeEnd,
+            untaggedName: renderingContext.text("reports.closeout.brief.blocks_untagged")
         )
         return markdownTable(
-            headers: ["Tag", "Sessions", "Duration"],
+            headers: [
+                renderingContext.text("reports.content.table.tag"),
+                renderingContext.text("reports.content.table.sessions"),
+                renderingContext.text("reports.content.table.duration")
+            ],
             rows: rows.map { row in
-                [row.tagName, "\(row.sessionCount)", formatDuration(row.durationSeconds)]
-            }
+                [
+                    row.tagName,
+                    "\(row.sessionCount)",
+                    formatDuration(row.durationSeconds, renderingContext: renderingContext)
+                ]
+            },
+            renderingContext: renderingContext
         )
     }
 
@@ -1124,7 +1802,8 @@ final class ReportService {
         activities: [ActivityRow],
         tags: [TagRow],
         rangeStart: Int64,
-        rangeEnd: Int64
+        rangeEnd: Int64,
+        untaggedName: String
     ) -> [TagSessionRow] {
         let tagLookup = Dictionary(uniqueKeysWithValues: tags.map { ($0.id, $0.name) })
         var rowsByName: [String: TagSessionRow] = [:]
@@ -1139,7 +1818,7 @@ final class ReportService {
             guard end > start else { continue }
             let duration = end - start
             let resolvedTagId = activity.effectiveTagId ?? activity.tagId
-            let tagName = resolvedTagId.flatMap { tagLookup[$0] } ?? "Untagged"
+            let tagName = resolvedTagId.flatMap { tagLookup[$0] } ?? untaggedName
             let current = rowsByName[tagName] ?? TagSessionRow(
                 tagName: tagName,
                 sessionCount: 0,
@@ -1160,16 +1839,32 @@ final class ReportService {
         }
     }
 
-    private func formatDuration(_ seconds: Int64) -> String {
-        if seconds < 60 { return "\(seconds)s" }
+    private func formatDuration(
+        _ seconds: Int64,
+        renderingContext: ReportRenderingContext
+    ) -> String {
+        if seconds < 60 {
+            return String(
+                format: renderingContext.text("reports.content.duration.seconds"),
+                max(0, seconds)
+            )
+        }
         if seconds < 3600 {
             let minutes = seconds / 60
             let remaining = seconds % 60
-            return "\(minutes)m \(remaining)s"
+            return String(
+                format: renderingContext.text("reports.content.duration.minutes_seconds"),
+                minutes,
+                remaining
+            )
         }
         let hours = seconds / 3600
         let minutes = (seconds % 3600) / 60
-        return String(format: "%dh %02dm", hours, minutes)
+        return String(
+            format: renderingContext.text("reports.content.duration.hours_minutes"),
+            hours,
+            minutes
+        )
     }
 
     private func percentString(_ part: Int64, _ total: Int64) -> String {
@@ -1209,18 +1904,101 @@ final class ReportService {
         return "\(formatter.string(from: start)) ~ \(formatter.string(from: end))"
     }
 
+    private func reportWeekRangeText(
+        for date: Date,
+        timeZone: TimeZone = .autoupdatingCurrent,
+        renderingContext: ReportRenderingContext
+    ) -> String {
+        var calendar = Calendar(identifier: .iso8601)
+        calendar.timeZone = timeZone
+        let interval = calendar.dateInterval(of: .weekOfYear, for: date)
+        let start = interval?.start ?? date
+        let end = (interval?.end ?? date).addingTimeInterval(-1)
+        let formatter = Self.dayFormatter(timeZone: timeZone)
+        return String(
+            format: renderingContext.text("reports.content.week_range"),
+            formatter.string(from: start),
+            formatter.string(from: end)
+        )
+    }
+
+    static let autoExportRetryInterval: TimeInterval = 15 * 60
+
+    /// Automatic exports run at startup, activation, and calendar-day changes. Always point
+    /// those triggers at a period whose recording window has already closed; exporting the
+    /// current day/week would persist an early snapshot and suppress the completed report.
+    static func completedAutoExportDate(
+        for kind: ReportKind,
+        currentDate: Date,
+        timeZone: TimeZone = .autoupdatingCurrent
+    ) -> Date {
+        switch kind {
+        case .daily:
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = timeZone
+            let todayStart = calendar.startOfDay(for: currentDate)
+            return calendar.date(byAdding: .day, value: -1, to: todayStart)
+                ?? currentDate.addingTimeInterval(-86_400)
+        case .weekly:
+            var calendar = Calendar(identifier: .iso8601)
+            calendar.timeZone = timeZone
+            let currentWeekStart = calendar.dateInterval(of: .weekOfYear, for: currentDate)?.start
+                ?? calendar.startOfDay(for: currentDate)
+            return calendar.date(byAdding: .weekOfYear, value: -1, to: currentWeekStart)
+                ?? currentDate.addingTimeInterval(-7 * 86_400)
+        }
+    }
+
     static func shouldAttemptAutoExport(
         currentKey: String,
         lastAttemptKey: String?,
-        lastExportedKey: String?
+        lastExportedKey: String?,
+        lastAttemptAt: Double = 0,
+        lastAttemptFailed: Bool = false,
+        now: Date = Date(),
+        retryInterval: TimeInterval = autoExportRetryInterval
     ) -> Bool {
-        if lastAttemptKey == currentKey {
-            return false
-        }
         if lastExportedKey == currentKey {
             return false
         }
-        return true
+        guard lastAttemptKey == currentKey else {
+            return true
+        }
+        guard lastAttemptFailed else {
+            return false
+        }
+        // Older builds did not persist an attempt timestamp. Let a recorded
+        // failure recover once instead of suppressing auto export for the rest
+        // of the day or week.
+        guard lastAttemptAt > 0 else {
+            return true
+        }
+        return now.timeIntervalSince1970 - lastAttemptAt >= max(0, retryInterval)
+    }
+
+    static func autoExportFailureMessage(
+        kind: ReportKind,
+        error: Error,
+        bundle: Bundle = AppLanguageManager.shared.bundle
+    ) -> String {
+        let key: String
+        let context: String
+        switch kind {
+        case .daily:
+            key = "reports.auto_daily.failed"
+            context = "Auto daily export failed"
+        case .weekly:
+            key = "reports.auto_weekly.failed"
+            context = "Auto weekly export failed"
+        }
+        let safeMessage = UserFacingErrorMessage.loggedMessage(
+            for: error,
+            context: context,
+            category: "report",
+            bundle: bundle
+        )
+        let format = bundle.localizedString(forKey: key, value: nil, table: nil)
+        return String(format: format, safeMessage)
     }
 
     private static func dayFormatter(timeZone: TimeZone) -> DateFormatter {
@@ -1406,7 +2184,7 @@ final class ReportService {
     }
 }
 
-enum ReportKind {
+enum ReportKind: Equatable {
     case daily
     case weekly
 }
@@ -1525,11 +2303,26 @@ enum CSVExportRange {
 struct ReportExportResult {
     let fileURL: URL
     let fileName: String
+    let disposition: CSVExportDisposition?
+    let preservedConflictingFiles: Bool
+
+    init(
+        fileURL: URL,
+        fileName: String,
+        disposition: CSVExportDisposition? = nil,
+        preservedConflictingFiles: Bool = false
+    ) {
+        self.fileURL = fileURL
+        self.fileName = fileName
+        self.disposition = disposition
+        self.preservedConflictingFiles = preservedConflictingFiles
+    }
 }
 
 enum ReportError: LocalizedError {
     case missingFolderSelection
     case permissionDenied
+    case openFailed
     case writeFailed(String)
     case bookmarkResolveFailed(String)
 

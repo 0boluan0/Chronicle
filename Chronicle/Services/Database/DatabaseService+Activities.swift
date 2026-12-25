@@ -226,6 +226,46 @@ extension DatabaseService {
         }
     }
 
+    /// Checkpoints are observations of an open session, so an older or
+    /// reordered read must never shorten progress that is already durable.
+    func extendActivityEndTimeForCheckpointInternal(
+        id: Int64,
+        endTime: Int64
+    ) throws -> (start: Int64, end: Int64, didAdvance: Bool) {
+        guard let previousBounds = try fetchActivityBoundsInternal(id: id) else {
+            throw ActivityRolloverError.activityNotFound
+        }
+        let sql = """
+        UPDATE Activities
+        SET end_time = MAX(end_time, ?)
+        WHERE id = ?;
+        """
+
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            let message = sqliteErrorMessage(db)
+            logSQLiteError(operation: "prepare", sql: sql, message: message)
+            throw DatabaseError.prepareFailed(message, sql: sql)
+        }
+        defer { sqlite3_finalize(statement) }
+
+        try bind(sql: sql, result: sqlite3_bind_int64(statement, 1, endTime), detail: "end_time")
+        try bind(sql: sql, result: sqlite3_bind_int64(statement, 2, id), detail: "id")
+        guard sqlite3_step(statement) == SQLITE_DONE else {
+            let message = sqliteErrorMessage(db)
+            logSQLiteError(operation: "step", sql: sql, message: message)
+            throw DatabaseError.stepFailed(message, sql: sql)
+        }
+        guard let bounds = try fetchActivityBoundsInternal(id: id) else {
+            throw ActivityRolloverError.activityNotFound
+        }
+        return (
+            start: bounds.start,
+            end: bounds.end,
+            didAdvance: bounds.end > previousBounds.end
+        )
+    }
+
     func insertRawEventInternal(_ event: RawEvent) throws -> Int64 {
         let sql = """
         INSERT INTO RawEvents (ts, type, bundle_id, app_name, window_title, payload)
@@ -295,8 +335,7 @@ extension DatabaseService {
             if stepResult == SQLITE_ROW {
                 let id = sqlite3_column_int64(statement, 0)
                 let ts = sqlite3_column_int64(statement, 1)
-                let typeText = sqlite3_column_text(statement, 2)
-                let typeString = typeText != nil ? String(cString: typeText!) : ""
+                let typeString = sqlite3_column_text(statement, 2).map { String(cString: $0) } ?? ""
                 let bundleId = sqlite3_column_text(statement, 3).flatMap { String(cString: $0) }
                 let appName = sqlite3_column_text(statement, 4).flatMap { String(cString: $0) }
                 let windowTitle = sqlite3_column_text(statement, 5).flatMap { String(cString: $0) }

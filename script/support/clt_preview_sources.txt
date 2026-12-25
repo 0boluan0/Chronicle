@@ -1,0 +1,12 @@
+Chronicle/Components/QuickMarkerEntryView.swift
+Chronicle/ContentView.swift
+Chronicle/Views/AppMappingsView.swift
+Chronicle/Views/DashboardDebugView.swift
+Chronicle/Views/DashboardView.swift
+Chronicle/Views/HealthCheckDetailsView.swift
+Chronicle/Views/OnboardingView.swift
+Chronicle/Views/PreferencesView.swift
+Chronicle/Views/QuickMarkerPanelView.swift
+Chronicle/Views/Reports/ReportPresentationViews.swift
+Chronicle/Views/TaggingSetupWizardView.swift
+Chronicle/Views/TagsRulesView.swift

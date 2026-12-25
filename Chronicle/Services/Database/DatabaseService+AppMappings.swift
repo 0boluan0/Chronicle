@@ -288,6 +288,82 @@ extension DatabaseService {
         }
     }
 
+    /// Applies the two fields edited together by the first-pass tagging wizard
+    /// in one SQLite statement. A validation or write failure therefore leaves
+    /// both the category and future-session mode unchanged.
+    func updateAppMappingClassificationInternal(
+        id: Int64,
+        tagId: Int64?,
+        mode: AppTaggingMode
+    ) throws {
+        if let tagId, !(try appMappingTagExistsInternal(id: tagId)) {
+            throw DatabaseError.unknown("Selected app-mapping tag does not exist.")
+        }
+
+        let sql: String
+        if hasAppMappingsTaggingModeColumn {
+            sql = "UPDATE AppMappings SET tag_id = ?, tagging_mode = ?, updated_at = ? WHERE id = ?;"
+        } else {
+            sql = "UPDATE AppMappings SET tag_id = ?, updated_at = ? WHERE id = ?;"
+        }
+
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            let message = sqliteErrorMessage(db)
+            logSQLiteError(operation: "prepare", sql: sql, message: message)
+            throw DatabaseError.prepareFailed(message, sql: sql)
+        }
+        defer { sqlite3_finalize(statement) }
+
+        var bindIndex: Int32 = 1
+        if let tagId {
+            try bind(sql: sql, result: sqlite3_bind_int64(statement, bindIndex, tagId), detail: "tag_id")
+        } else {
+            try bind(sql: sql, result: sqlite3_bind_null(statement, bindIndex), detail: "tag_id")
+        }
+        bindIndex += 1
+
+        if hasAppMappingsTaggingModeColumn {
+            try bindText(statement, index: bindIndex, value: mode.rawValue, sql: sql, detail: "tagging_mode")
+            bindIndex += 1
+        }
+
+        let nowEpoch = Int64(Date().timeIntervalSince1970)
+        try bind(sql: sql, result: sqlite3_bind_int64(statement, bindIndex, nowEpoch), detail: "updated_at")
+        bindIndex += 1
+        try bind(sql: sql, result: sqlite3_bind_int64(statement, bindIndex, id), detail: "id")
+
+        let stepResult = sqlite3_step(statement)
+        guard stepResult == SQLITE_DONE else {
+            let message = sqliteErrorMessage(db)
+            logSQLiteError(operation: "step", sql: sql, message: message)
+            throw DatabaseError.stepFailed(message, sql: sql)
+        }
+        guard sqlite3_changes(db) == 1 else {
+            throw DatabaseError.unknown("App mapping no longer exists.")
+        }
+    }
+
+    private func appMappingTagExistsInternal(id: Int64) throws -> Bool {
+        let sql = "SELECT 1 FROM Tags WHERE id = ? LIMIT 1;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            let message = sqliteErrorMessage(db)
+            logSQLiteError(operation: "prepare", sql: sql, message: message)
+            throw DatabaseError.prepareFailed(message, sql: sql)
+        }
+        defer { sqlite3_finalize(statement) }
+
+        try bind(sql: sql, result: sqlite3_bind_int64(statement, 1, id), detail: "id")
+        let stepResult = sqlite3_step(statement)
+        if stepResult == SQLITE_ROW { return true }
+        if stepResult == SQLITE_DONE { return false }
+
+        let message = sqliteErrorMessage(db)
+        logSQLiteError(operation: "step", sql: sql, message: message)
+        throw DatabaseError.stepFailed(message, sql: sql)
+    }
+
     func applyTagToActivitiesInternal(
         bundleId: String,
         appName: String,

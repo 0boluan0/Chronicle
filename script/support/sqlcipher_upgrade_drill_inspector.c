@@ -106,7 +106,7 @@ int main(int argc, char **argv) {
         database,
         "current schema migration row count",
         scalar_int64(database, "SELECT COUNT(*) FROM SchemaMigrations;"),
-        11
+        13
     );
     require_equal(
         database,
@@ -118,9 +118,10 @@ int main(int argc, char **argv) {
             "'2026_04_rules_match_bundle_id','2026_05_app_mappings_tagging_mode',"
             "'2026_06_review_domain','2026_07_review_revision_leaf','2026_08_export_history',"
             "'2026_09_review_snapshot_tag_name','2026_10_activity_split_aliases',"
-            "'2026_11_work_block_structural_edits');"
+            "'2026_11_work_block_structural_edits','2026_12_archive_content_identity',"
+            "'2026_13_review_snapshot_notes');"
         ),
-        11
+        13
     );
     require_equal(
         database,
@@ -132,7 +133,41 @@ int main(int argc, char **argv) {
             "'Activities','Markers','MarkerSpans','Tags','Rules','AppMappings',"
             "'RawEvents','SchemaMigrations');"
         ),
-        8
+        10
+    );
+    require_equal(
+        database,
+        "review-note capture version column",
+        scalar_int64(
+            database,
+            "SELECT COUNT(*) FROM pragma_table_info('ReviewSnapshots') "
+            "WHERE name='notes_capture_version';"
+        ),
+        1
+    );
+    require_equal(
+        database,
+        "review-note identity triggers",
+        scalar_int64(
+            database,
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' "
+            "AND tbl_name='ReviewSnapshotNotes' "
+            "AND name LIKE 'ChronicleArchiveRevision_ReviewSnapshotNotes_%';"
+        ),
+        3
+    );
+    require_equal(
+        database,
+        "review-note migration precedes content identity migration",
+        scalar_int64(
+            database,
+            "SELECT COUNT(*) FROM SchemaMigrations AS migration13 "
+            "JOIN SchemaMigrations AS migration12 "
+            "ON migration13.name='2026_13_review_snapshot_notes' "
+            "AND migration12.name='2026_12_archive_content_identity' "
+            "AND migration13.rowid < migration12.rowid;"
+        ),
+        1
     );
     require_equal(
         database,
@@ -142,9 +177,10 @@ int main(int argc, char **argv) {
             "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ("
             "'ReviewSnapshots','WorkBlocks','WorkBlockOverrides','WorkBlockEvidence',"
             "'ReviewSnapshotBlocks','ExportRecords','ActivitySplitAliases',"
-            "'WorkBlockStructuralEdits');"
+            "'WorkBlockStructuralEdits','ChronicleArchiveContentIdentity',"
+            "'ReviewSnapshotNotes');"
         ),
-        8
+        10
     );
 
     require_equal(database, "activity sentinel", scalar_int64(database,
@@ -172,8 +208,10 @@ int main(int argc, char **argv) {
 
     printf("cipher_version=%s\n", cipher_version);
     printf("integrity_check=%s\n", integrity_result);
-    printf("schema_migrations=11\n");
-    printf("candidate_tables=8\n");
+    printf("schema_migrations=13\n");
+    printf("candidate_tables=10\n");
+    printf("review_snapshot_notes_schema=complete\n");
+    printf("review_snapshot_notes_identity_triggers=3\n");
     printf("preserved_sentinels=7\n");
     printf("projected_work_blocks>=1\n");
 

@@ -4,7 +4,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PIPELINE_DIR="${PIPELINE_DIR:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
-REPO_ROOT="${REPO_ROOT:-$(cd "${PIPELINE_DIR}/.." && pwd)}"
+REPO_ROOT="${REPO_ROOT:-$(cd "${PIPELINE_DIR}/../.." && pwd)}"
 RUNTIME_DIR="${PIPELINE_DIR}/runtime"
 LOCKS_DIR="${RUNTIME_DIR}/locks"
 EVENTS_DIR="${RUNTIME_DIR}/events"

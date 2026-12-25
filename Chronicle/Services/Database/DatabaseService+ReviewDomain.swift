@@ -29,6 +29,10 @@ extension DatabaseService {
                         rangeStart: rangeStart,
                         rangeEnd: rangeEnd
                     )
+                    let manualExclusionRanges = try fetchPendingManualDraftExclusionRangesInternal(
+                        rangeStart: rangeStart,
+                        rangeEnd: rangeEnd
+                    )
                     try reconcileProtectedDraftEvidenceInternal(
                         protectedBlocks: protectedBlocks,
                         drafts: drafts,
@@ -37,7 +41,7 @@ extension DatabaseService {
                     )
                     let protectedRanges = protectedBlocks.map {
                         (start: $0.protectedStart, end: $0.protectedEnd)
-                    }
+                    } + manualExclusionRanges
                     let eligibleDrafts = drafts.flatMap { draft in
                         subtractProtectedRangesInternal(
                             from: draft,
@@ -57,6 +61,7 @@ extension DatabaseService {
                         try insertWorkBlockEvidenceInternal(draft.evidence, workBlockId: workBlockId)
                     }
 
+                    try validatePendingWorkBlockIntervalsInternal()
                     let rows = try fetchDraftWorkBlocksInternal(rangeStart: rangeStart, rangeEnd: rangeEnd)
                     try execute(sql: "COMMIT;")
                     completion(.success(rows))
@@ -106,37 +111,129 @@ extension DatabaseService {
     func setWorkBlockOverride(
         workBlockId: Int64,
         override: WorkBlockOverrideInput,
+        preserveCurrentStart: Bool = false,
+        preserveCurrentEnd: Bool = false,
         completion: @escaping (Result<WorkBlockOverrideRow?, Error>) -> Void
     ) {
         queue.async { [self] in
             do {
                 try openDatabaseIfNeeded()
-                let normalized = try normalizedOverride(override)
-                let reviewState = try fetchWorkBlockReviewStateInternal(id: workBlockId)
-                guard reviewState.exists else {
-                    throw ReviewDomainError.workBlockNotFound
-                }
-                guard reviewState.snapshotId == nil else {
-                    throw ReviewDomainError.reviewedWorkBlockIsFrozen
-                }
+                let normalizedRequest = try normalizedOverride(override)
+                try execute(sql: "BEGIN IMMEDIATE TRANSACTION;")
+                do {
+                    let reviewState = try fetchWorkBlockReviewStateInternal(id: workBlockId)
+                    guard reviewState.exists else {
+                        throw ReviewDomainError.workBlockNotFound
+                    }
+                    guard reviewState.snapshotId == nil else {
+                        throw ReviewDomainError.reviewedWorkBlockIsFrozen
+                    }
+                    guard let currentBlock = try fetchEffectiveWorkBlockInternal(id: workBlockId) else {
+                        throw ReviewDomainError.workBlockNotFound
+                    }
+                    let normalized = try overridePreservingCurrentBoundariesInternal(
+                        normalizedRequest,
+                        currentBlock: currentBlock,
+                        preserveCurrentStart: preserveCurrentStart,
+                        preserveCurrentEnd: preserveCurrentEnd
+                    )
+                    let targetStart = normalized.userStartTime ?? currentBlock.row.startTime
+                    if let checkpoint = try latestReviewCheckpointInternal(),
+                       targetStart < checkpoint {
+                        throw ReviewDomainError.reviewedRangeIsFrozen(checkpoint: checkpoint)
+                    }
+                    let overlapStateBefore = try pendingWorkBlockOverlapStateInternal(
+                        workBlockID: workBlockId
+                    )
 
-                if normalized.userTitle == nil,
-                   normalized.userStartTime == nil,
-                   normalized.tagMode == .inherit {
-                    try deleteWorkBlockOverrideInternal(workBlockId: workBlockId)
-                    completion(.success(nil))
+                    let storedOverride: WorkBlockOverrideRow?
+                    if normalized.userTitle == nil,
+                       normalized.userStartTime == nil,
+                       normalized.tagMode == .inherit {
+                        try deleteWorkBlockOverrideInternal(workBlockId: workBlockId)
+                        storedOverride = nil
+                    } else {
+                        let updatedAt = Int64(Date().timeIntervalSince1970)
+                        try upsertWorkBlockOverrideInternal(
+                            workBlockId: workBlockId,
+                            override: normalized,
+                            updatedAt: updatedAt
+                        )
+                        storedOverride = try fetchWorkBlockOverrideInternal(workBlockId: workBlockId)
+                    }
+
+                    let hasPendingOverlap = try pendingWorkBlockIntervalsOverlapInternal()
+                    let overlapStateAfter = try pendingWorkBlockOverlapStateInternal(
+                        workBlockID: workBlockId
+                    )
+                    guard !hasPendingOverlap
+                            || overlapStateAfter.isStrictImprovement(over: overlapStateBefore) else {
+                        throw ReviewDomainError.pendingWorkBlocksOverlap
+                    }
+                    try execute(sql: "COMMIT;")
+                    completion(.success(storedOverride))
+                } catch {
+                    try? execute(sql: "ROLLBACK;")
+                    throw error
+                }
+            } catch {
+                AppLogger.log("Set work block override failed: \(error.localizedDescription)", category: "db")
+                completion(.failure(error))
+            }
+        }
+    }
+
+    func setWorkBlockTagOverrides(
+        workBlockIDs: [Int64],
+        tagMode: WorkBlockTagOverrideMode,
+        userTagId: Int64?,
+        completion: @escaping (Result<Int, Error>) -> Void
+    ) {
+        queue.async { [self] in
+            do {
+                try openDatabaseIfNeeded()
+                let uniqueIDs = Array(Set(workBlockIDs)).sorted()
+                guard !uniqueIDs.isEmpty else {
+                    completion(.success(0))
                     return
                 }
 
-                let updatedAt = Int64(Date().timeIntervalSince1970)
-                try upsertWorkBlockOverrideInternal(
-                    workBlockId: workBlockId,
-                    override: normalized,
-                    updatedAt: updatedAt
+                let normalizedIntent = try normalizedOverride(
+                    WorkBlockOverrideInput(tagMode: tagMode, userTagId: userTagId)
                 )
-                completion(.success(try fetchWorkBlockOverrideInternal(workBlockId: workBlockId)))
+                try execute(sql: "BEGIN IMMEDIATE TRANSACTION;")
+                do {
+                    let updatedAt = Int64(Date().timeIntervalSince1970)
+                    for workBlockID in uniqueIDs {
+                        let reviewState = try fetchWorkBlockReviewStateInternal(id: workBlockID)
+                        guard reviewState.exists else {
+                            throw ReviewDomainError.workBlockNotFound
+                        }
+                        guard reviewState.snapshotId == nil else {
+                            throw ReviewDomainError.reviewedWorkBlockIsFrozen
+                        }
+
+                        let existing = try fetchWorkBlockOverrideInternal(workBlockId: workBlockID)
+                        try replaceWorkBlockOverrideInternal(
+                            workBlockID: workBlockID,
+                            override: WorkBlockOverrideInput(
+                                userTitle: existing?.userTitle,
+                                userStartTime: existing?.userStartTime,
+                                userEndTime: existing?.userEndTime,
+                                tagMode: normalizedIntent.tagMode,
+                                userTagId: normalizedIntent.userTagId
+                            ),
+                            updatedAt: updatedAt
+                        )
+                    }
+                    try execute(sql: "COMMIT;")
+                    completion(.success(uniqueIDs.count))
+                } catch {
+                    try? execute(sql: "ROLLBACK;")
+                    throw error
+                }
             } catch {
-                AppLogger.log("Set work block override failed: \(error.localizedDescription)", category: "db")
+                AppLogger.log("Set work block tag overrides failed: \(error.localizedDescription)", category: "db")
                 completion(.failure(error))
             }
         }
@@ -160,6 +257,7 @@ extension DatabaseService {
     func splitWorkBlock(
         workBlockID: Int64,
         at splitPoint: Int64,
+        expectedBoundary: WorkBlockBoundaryExpectation? = nil,
         completion: @escaping (Result<[WorkBlockRow], Error>) -> Void
     ) {
         queue.async { [self] in
@@ -172,6 +270,13 @@ extension DatabaseService {
                     }
                     guard !candidate.row.isReviewed else {
                         throw ReviewDomainError.reviewedWorkBlockIsFrozen
+                    }
+                    if let expectedBoundary {
+                        guard expectedBoundary.workBlockId == workBlockID,
+                              expectedBoundary.startTime == candidate.effectiveStart,
+                              expectedBoundary.endTime == candidate.effectiveEnd else {
+                            throw ReviewDomainError.workBlockChanged
+                        }
                     }
                     guard splitPoint > candidate.effectiveStart,
                           splitPoint < candidate.effectiveEnd else {
@@ -238,6 +343,7 @@ extension DatabaseService {
                           let right = try fetchWorkBlockRowInternal(id: rightID) else {
                         throw DatabaseError.unknown("Split work blocks could not be read back")
                     }
+                    try validatePendingWorkBlockIntervalsInternal()
                     try execute(sql: "COMMIT;")
                     completion(.success([left, right]))
                 } catch {
@@ -254,6 +360,7 @@ extension DatabaseService {
     func mergeWorkBlocks(
         workBlockIDs: [Int64],
         input: WorkBlockMergeInput = WorkBlockMergeInput(),
+        expectedBoundaries: [WorkBlockBoundaryExpectation]? = nil,
         completion: @escaping (Result<WorkBlockRow, Error>) -> Void
     ) {
         queue.async { [self] in
@@ -293,8 +400,32 @@ extension DatabaseService {
                         return $0.effectiveStart < $1.effectiveStart
                     }
 
+                    if let expectedBoundaries {
+                        let expectedIDs = expectedBoundaries.map(\.workBlockId)
+                        guard expectedBoundaries.count == workBlockIDs.count,
+                              Set(expectedIDs).count == expectedIDs.count,
+                              Set(expectedIDs) == Set(workBlockIDs) else {
+                            throw ReviewDomainError.workBlockChanged
+                        }
+                        let expectedByID = Dictionary(
+                            uniqueKeysWithValues: expectedBoundaries.map { ($0.workBlockId, $0) }
+                        )
+                        guard candidates.allSatisfy({ candidate in
+                            guard let expected = expectedByID[candidate.row.id] else { return false }
+                            return expected.startTime == candidate.effectiveStart
+                                && expected.endTime == candidate.effectiveEnd
+                        }) else {
+                            throw ReviewDomainError.workBlockChanged
+                        }
+                    }
+
                     guard let first = candidates.first, let last = candidates.last else {
                         throw ReviewDomainError.mergeRequiresAtLeastTwoBlocks
+                    }
+                    guard zip(candidates, candidates.dropFirst()).allSatisfy({ current, next in
+                        current.effectiveEnd == next.effectiveStart
+                    }) else {
+                        throw ReviewDomainError.workBlocksNotMergeable
                     }
                     let mergedStart = candidates.map(\.effectiveStart).min() ?? first.effectiveStart
                     let mergedEnd = candidates.map(\.effectiveEnd).max() ?? last.effectiveEnd
@@ -357,6 +488,7 @@ extension DatabaseService {
                     guard let merged = try fetchWorkBlockRowInternal(id: anchorID) else {
                         throw DatabaseError.unknown("Merged work block could not be read back")
                     }
+                    try validatePendingWorkBlockIntervalsInternal()
                     try execute(sql: "COMMIT;")
                     completion(.success(merged))
                 } catch {
@@ -405,20 +537,30 @@ extension DatabaseService {
                         rangeStart: checkpoint ?? 0,
                         rangeEnd: rangeEnd
                     )
+                    let currentNotes = try fetchReviewInboxNotesInternal(
+                        rangeStart: checkpoint ?? 0,
+                        rangeEnd: rangeEnd
+                    )
                     let currentActivityDigest = try reviewActivityDigestInternal(
                         rangeStart: checkpoint ?? 0,
                         rangeEnd: rangeEnd
                     )
+                    let currentRangeStart = checkpoint ?? [
+                        currentBlocks.first?.startTime,
+                        currentNotes.first?.startTime
+                    ].compactMap { $0 }.min() ?? rangeEnd
                     let currentInbox = ReviewInbox(
                         checkpoint: checkpoint,
-                        rangeStart: checkpoint ?? currentBlocks.first?.startTime ?? rangeEnd,
+                        rangeStart: currentRangeStart,
                         rangeEnd: rangeEnd,
                         activityDigest: currentActivityDigest,
-                        blocks: currentBlocks
+                        blocks: currentBlocks,
+                        notes: currentNotes
                     )
                     guard currentInbox == reviewedInbox else {
                         throw ReviewDomainError.reviewInboxChanged
                     }
+                    try validatePendingWorkBlockIntervalsInternal()
 
                     let candidates = try fetchEffectiveReviewCandidatesInternal(
                         rangeStart: rangeStart,
@@ -431,6 +573,14 @@ extension DatabaseService {
                         overallNote: normalizedOptionalText(overallNote),
                         checkpointAfter: rangeEnd
                     )
+
+                    for (noteOrdinal, note) in currentNotes.enumerated() {
+                        try insertReviewSnapshotNoteInternal(
+                            snapshotId: snapshotId,
+                            ordinal: noteOrdinal,
+                            note: note
+                        )
+                    }
 
                     var ordinal = 0
                     for candidate in candidates {
@@ -504,6 +654,7 @@ extension DatabaseService {
                     guard let detail = try fetchReviewSnapshotDetailInternal(id: snapshotId) else {
                         throw DatabaseError.unknown("Inserted review snapshot could not be read back")
                     }
+                    try validatePendingWorkBlockIntervalsInternal()
                     try execute(sql: "COMMIT;")
                     completion(.success(detail))
                 } catch {
@@ -541,16 +692,25 @@ extension DatabaseService {
                     rangeStart: checkpoint ?? 0,
                     rangeEnd: rangeEnd
                 )
+                let notes = try fetchReviewInboxNotesInternal(
+                    rangeStart: checkpoint ?? 0,
+                    rangeEnd: rangeEnd
+                )
                 let activityDigest = try reviewActivityDigestInternal(
                     rangeStart: checkpoint ?? 0,
                     rangeEnd: rangeEnd
                 )
+                let currentRangeStart = checkpoint ?? [
+                    blocks.first?.startTime,
+                    notes.first?.startTime
+                ].compactMap { $0 }.min() ?? rangeEnd
                 let inbox = ReviewInbox(
                     checkpoint: checkpoint,
-                    rangeStart: checkpoint ?? blocks.first?.startTime ?? rangeEnd,
+                    rangeStart: currentRangeStart,
                     rangeEnd: rangeEnd,
                     activityDigest: activityDigest,
-                    blocks: blocks
+                    blocks: blocks,
+                    notes: notes
                 )
                 completeReview(
                     reviewedInbox: inbox,
@@ -674,6 +834,10 @@ extension DatabaseService {
                             block: block
                         )
                     }
+                    try copyReviewSnapshotNotesInternal(
+                        fromSnapshotID: baseDetail.snapshot.id,
+                        toSnapshotID: revisionID
+                    )
 
                     guard let detail = try fetchReviewSnapshotDetailInternal(id: revisionID) else {
                         throw DatabaseError.unknown("Inserted review revision could not be read back")
@@ -780,11 +944,146 @@ extension DatabaseService {
     ) throws -> Int {
         try deleteActivityEvidenceInternal(rangeStart: rangeStart, rangeEnd: rangeEnd).deleted
     }
+
+    /// Enforces the half-open interval invariant for every mutable work block.
+    /// Exact adjacency is valid (`left.end == right.start`); any positive
+    /// intersection would otherwise double-count time in review and reports.
+    /// Callers run this while holding their write transaction so a failed
+    /// mutation is rolled back atomically.
+    func validatePendingWorkBlockIntervalsInternal() throws {
+        guard try !pendingWorkBlockIntervalsOverlapInternal() else {
+            throw ReviewDomainError.pendingWorkBlocksOverlap
+        }
+    }
+
+    func pendingWorkBlockIntervalsOverlapInternal() throws -> Bool {
+        let sql = """
+        SELECT COALESCE(o.user_start_time, w.start_time) AS effective_start,
+               COALESCE(o.user_end_time, w.end_time) AS effective_end
+        FROM WorkBlocks w
+        LEFT JOIN WorkBlockOverrides o ON o.work_block_id = w.id
+        WHERE w.reviewed_snapshot_id IS NULL
+          AND (
+              (SELECT MAX(checkpoint_after) FROM ReviewSnapshots) IS NULL
+              OR COALESCE(o.user_end_time, w.end_time)
+                 > (SELECT MAX(checkpoint_after) FROM ReviewSnapshots)
+          )
+        ORDER BY effective_start ASC, effective_end ASC, w.id ASC;
+        """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw DatabaseError.prepareFailed(sqliteErrorMessage(db), sql: sql)
+        }
+        defer { sqlite3_finalize(statement) }
+
+        var greatestEnd: Int64?
+        while true {
+            let result = sqlite3_step(statement)
+            if result == SQLITE_DONE { return false }
+            guard result == SQLITE_ROW else {
+                throw DatabaseError.stepFailed(sqliteErrorMessage(db), sql: sql)
+            }
+            let effectiveStart = sqlite3_column_int64(statement, 0)
+            let effectiveEnd = sqlite3_column_int64(statement, 1)
+            if let currentGreatestEnd = greatestEnd {
+                if effectiveStart < currentGreatestEnd { return true }
+                greatestEnd = max(currentGreatestEnd, effectiveEnd)
+            } else {
+                greatestEnd = effectiveEnd
+            }
+        }
+    }
 }
 
 // MARK: - Validation
 
 private extension DatabaseService {
+    struct PendingWorkBlockOverlapState {
+        let secondsByOtherBlockID: [Int64: Int64]
+
+        var isEmpty: Bool { secondsByOtherBlockID.isEmpty }
+
+        /// Legacy archives may already contain overlapping pending blocks.
+        /// A single boundary edit may commit only when it introduces no new
+        /// conflicting pair, worsens none, and strictly reduces at least one.
+        /// This preserves the invariant for healthy archives while allowing a
+        /// user to repair several independent legacy conflicts one at a time.
+        func isStrictImprovement(over previous: Self) -> Bool {
+            guard !previous.isEmpty else { return false }
+            var didImprove = secondsByOtherBlockID.count < previous.secondsByOtherBlockID.count
+            for (otherBlockID, seconds) in secondsByOtherBlockID {
+                guard let previousSeconds = previous.secondsByOtherBlockID[otherBlockID],
+                      seconds <= previousSeconds else {
+                    return false
+                }
+                if seconds < previousSeconds {
+                    didImprove = true
+                }
+            }
+            return didImprove
+        }
+    }
+
+    func pendingWorkBlockOverlapStateInternal(
+        workBlockID: Int64
+    ) throws -> PendingWorkBlockOverlapState {
+        let sql = """
+        WITH target AS (
+            SELECT w.id,
+                   COALESCE(o.user_start_time, w.start_time) AS effective_start,
+                   COALESCE(o.user_end_time, w.end_time) AS effective_end
+            FROM WorkBlocks w
+            LEFT JOIN WorkBlockOverrides o ON o.work_block_id = w.id
+            WHERE w.id = ?
+              AND w.reviewed_snapshot_id IS NULL
+        )
+        SELECT other.id,
+               MIN(
+                   target.effective_end,
+                   COALESCE(other_override.user_end_time, other.end_time)
+               ) - MAX(
+                   target.effective_start,
+                   COALESCE(other_override.user_start_time, other.start_time)
+               ) AS overlap_seconds
+        FROM target
+        JOIN WorkBlocks other
+          ON other.id != target.id
+         AND other.reviewed_snapshot_id IS NULL
+        LEFT JOIN WorkBlockOverrides other_override
+               ON other_override.work_block_id = other.id
+        WHERE target.effective_start
+                  < COALESCE(other_override.user_end_time, other.end_time)
+          AND COALESCE(other_override.user_start_time, other.start_time)
+                  < target.effective_end
+        ORDER BY other.id ASC;
+        """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw DatabaseError.prepareFailed(sqliteErrorMessage(db), sql: sql)
+        }
+        defer { sqlite3_finalize(statement) }
+        try bind(
+            sql: sql,
+            result: sqlite3_bind_int64(statement, 1, workBlockID),
+            detail: "work_block_id"
+        )
+
+        var secondsByOtherBlockID: [Int64: Int64] = [:]
+        while true {
+            let result = sqlite3_step(statement)
+            if result == SQLITE_DONE {
+                return PendingWorkBlockOverlapState(
+                    secondsByOtherBlockID: secondsByOtherBlockID
+                )
+            }
+            guard result == SQLITE_ROW else {
+                throw DatabaseError.stepFailed(sqliteErrorMessage(db), sql: sql)
+            }
+
+            secondsByOtherBlockID[sqlite3_column_int64(statement, 0)] =
+                sqlite3_column_int64(statement, 1)
+        }
+    }
     struct EffectiveReviewCandidate {
         let row: WorkBlockRow
         let effectiveStart: Int64
@@ -839,6 +1138,46 @@ private extension DatabaseService {
             userTitle: title,
             userStartTime: input.userStartTime,
             userEndTime: input.userEndTime,
+            tagMode: input.tagMode,
+            userTagId: input.userTagId
+        )
+    }
+
+    /// Resolves endpoints the user left untouched from the current database
+    /// state while the write transaction is held. This prevents a stale review
+    /// preview from shortening a live inferred block that projection extended
+    /// immediately before a boundary or metadata save.
+    func overridePreservingCurrentBoundariesInternal(
+        _ input: WorkBlockOverrideInput,
+        currentBlock: EffectiveReviewCandidate,
+        preserveCurrentStart: Bool,
+        preserveCurrentEnd: Bool
+    ) throws -> WorkBlockOverrideInput {
+        guard preserveCurrentStart || preserveCurrentEnd else { return input }
+
+        let resolvedStart: Int64
+        if preserveCurrentStart {
+            resolvedStart = currentBlock.effectiveStart
+        } else {
+            resolvedStart = input.userStartTime ?? currentBlock.row.startTime
+        }
+
+        let resolvedEnd: Int64
+        if preserveCurrentEnd {
+            resolvedEnd = currentBlock.effectiveEnd
+        } else {
+            resolvedEnd = input.userEndTime ?? currentBlock.row.endTime
+        }
+        guard resolvedEnd > resolvedStart else {
+            throw ReviewDomainError.invalidOverride
+        }
+
+        let hasBoundaryOverride = resolvedStart != currentBlock.row.startTime
+            || resolvedEnd != currentBlock.row.endTime
+        return WorkBlockOverrideInput(
+            userTitle: input.userTitle,
+            userStartTime: hasBoundaryOverride ? resolvedStart : nil,
+            userEndTime: hasBoundaryOverride ? resolvedEnd : nil,
             tagMode: input.tagMode,
             userTagId: input.userTagId
         )
@@ -1254,6 +1593,49 @@ private extension DatabaseService {
                 ))
             } else if result == SQLITE_DONE {
                 return rows
+            } else {
+                throw DatabaseError.stepFailed(sqliteErrorMessage(db), sql: sql)
+            }
+        }
+    }
+
+    /// Manual work is user-authored time, so projection must leave its
+    /// effective half-open interval untouched. These ranges are intentionally
+    /// separate from `ProtectedDraftEvidenceTarget`: they only exclude new
+    /// inferred drafts and must never receive projected activity evidence.
+    func fetchPendingManualDraftExclusionRangesInternal(
+        rangeStart: Int64,
+        rangeEnd: Int64
+    ) throws -> [(start: Int64, end: Int64)] {
+        let sql = """
+        SELECT COALESCE(o.user_start_time, w.start_time),
+               COALESCE(o.user_end_time, w.end_time)
+        FROM WorkBlocks w
+        LEFT JOIN WorkBlockOverrides o ON o.work_block_id = w.id
+        WHERE w.reviewed_snapshot_id IS NULL
+          AND w.source = 'manual'
+          AND COALESCE(o.user_start_time, w.start_time) < ?
+          AND COALESCE(o.user_end_time, w.end_time) > ?
+        ORDER BY 1 ASC, w.id ASC;
+        """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw DatabaseError.prepareFailed(sqliteErrorMessage(db), sql: sql)
+        }
+        defer { sqlite3_finalize(statement) }
+        try bind(sql: sql, result: sqlite3_bind_int64(statement, 1, rangeEnd), detail: "range_end")
+        try bind(sql: sql, result: sqlite3_bind_int64(statement, 2, rangeStart), detail: "range_start")
+
+        var ranges: [(start: Int64, end: Int64)] = []
+        while true {
+            let result = sqlite3_step(statement)
+            if result == SQLITE_ROW {
+                ranges.append((
+                    start: sqlite3_column_int64(statement, 0),
+                    end: sqlite3_column_int64(statement, 1)
+                ))
+            } else if result == SQLITE_DONE {
+                return ranges
             } else {
                 throw DatabaseError.stepFailed(sqliteErrorMessage(db), sql: sql)
             }
@@ -1923,7 +2305,7 @@ private extension DatabaseService {
 
 // MARK: - Review snapshots
 
-private extension DatabaseService {
+extension DatabaseService {
     struct ResolvedReviewRevisionBlock {
         let sourceWorkBlockId: Int64?
         let startTime: Int64
@@ -1940,6 +2322,7 @@ private extension DatabaseService {
         ReviewRevisionPreview(
             baseSnapshot: detail.snapshot,
             sourceBlocks: detail.blocks,
+            notes: detail.notes,
             proposedRevision: ReviewRevisionInput(
                 overallNote: detail.snapshot.overallNote,
                 blocks: detail.blocks.map { block in
@@ -2020,7 +2403,12 @@ private extension DatabaseService {
         base: ReviewSnapshotDetail
     ) throws -> [ResolvedReviewRevisionBlock] {
         guard !inputs.isEmpty else {
-            throw ReviewDomainError.reviewRevisionRequiresAtLeastOneBlock
+            guard base.blocks.isEmpty,
+                  base.snapshot.notesCaptureVersion == 1,
+                  !base.notes.isEmpty else {
+                throw ReviewDomainError.reviewRevisionRequiresAtLeastOneBlock
+            }
+            return []
         }
 
         let sourceByID = Dictionary(uniqueKeysWithValues: base.blocks.map { ($0.id, $0) })
@@ -2186,8 +2574,9 @@ private extension DatabaseService {
         let sql = """
         INSERT INTO ReviewSnapshots (
             range_start, range_end, completed_at, overall_note,
-            checkpoint_after, revision_of_id, evidence_deleted_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?);
+            checkpoint_after, revision_of_id, evidence_deleted_at,
+            notes_capture_version
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
         """
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
@@ -2206,6 +2595,13 @@ private extension DatabaseService {
             value: base.evidenceDeletedAt,
             sql: sql,
             detail: "evidence_deleted_at"
+        )
+        try bindNullableInt64(
+            statement,
+            index: 8,
+            value: base.notesCaptureVersion.map(Int64.init),
+            sql: sql,
+            detail: "notes_capture_version"
         )
         guard sqlite3_step(statement) == SQLITE_DONE else {
             throw DatabaseError.stepFailed(sqliteErrorMessage(db), sql: sql)
@@ -2270,7 +2666,7 @@ private extension DatabaseService {
         return nullableInt64(statement, index: 0)
     }
 
-    func fetchEffectiveReviewCandidatesInternal(
+    fileprivate func fetchEffectiveReviewCandidatesInternal(
         rangeStart: Int64,
         rangeEnd: Int64
     ) throws -> [EffectiveReviewCandidate] {
@@ -2338,8 +2734,9 @@ private extension DatabaseService {
         let sql = """
         INSERT INTO ReviewSnapshots (
             range_start, range_end, completed_at, overall_note,
-            checkpoint_after, revision_of_id, evidence_deleted_at
-        ) VALUES (?, ?, ?, ?, ?, NULL, NULL);
+            checkpoint_after, revision_of_id, evidence_deleted_at,
+            notes_capture_version
+        ) VALUES (?, ?, ?, ?, ?, NULL, NULL, 1);
         """
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
@@ -2357,7 +2754,64 @@ private extension DatabaseService {
         return sqlite3_last_insert_rowid(db)
     }
 
-    func insertReviewSnapshotBlockInternal(
+    func insertReviewSnapshotNoteInternal(
+        snapshotId: Int64,
+        ordinal: Int,
+        note: ReviewInboxNote
+    ) throws {
+        let sql = """
+        INSERT INTO ReviewSnapshotNotes (
+            snapshot_id, ordinal, kind, source_id,
+            source_start_time, source_end_time, start_time, end_time, text
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+        """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw DatabaseError.prepareFailed(sqliteErrorMessage(db), sql: sql)
+        }
+        defer { sqlite3_finalize(statement) }
+        try bind(sql: sql, result: sqlite3_bind_int64(statement, 1, snapshotId), detail: "snapshot_id")
+        try bind(sql: sql, result: sqlite3_bind_int(statement, 2, Int32(ordinal)), detail: "ordinal")
+        try bindText(statement, index: 3, value: note.kind.rawValue, sql: sql, detail: "kind")
+        try bind(sql: sql, result: sqlite3_bind_int64(statement, 4, note.sourceID), detail: "source_id")
+        try bind(sql: sql, result: sqlite3_bind_int64(statement, 5, note.sourceStartTime), detail: "source_start_time")
+        try bindNullableInt64(statement, index: 6, value: note.sourceEndTime, sql: sql, detail: "source_end_time")
+        try bind(sql: sql, result: sqlite3_bind_int64(statement, 7, note.startTime), detail: "start_time")
+        try bindNullableInt64(statement, index: 8, value: note.endTime, sql: sql, detail: "end_time")
+        try bindText(statement, index: 9, value: note.text, sql: sql, detail: "text")
+        guard sqlite3_step(statement) == SQLITE_DONE else {
+            throw DatabaseError.stepFailed(sqliteErrorMessage(db), sql: sql)
+        }
+    }
+
+    func copyReviewSnapshotNotesInternal(
+        fromSnapshotID: Int64,
+        toSnapshotID: Int64
+    ) throws {
+        let sql = """
+        INSERT INTO ReviewSnapshotNotes (
+            snapshot_id, ordinal, kind, source_id,
+            source_start_time, source_end_time, start_time, end_time, text
+        )
+        SELECT ?, ordinal, kind, source_id,
+               source_start_time, source_end_time, start_time, end_time, text
+        FROM ReviewSnapshotNotes
+        WHERE snapshot_id = ?
+        ORDER BY ordinal ASC, id ASC;
+        """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw DatabaseError.prepareFailed(sqliteErrorMessage(db), sql: sql)
+        }
+        defer { sqlite3_finalize(statement) }
+        try bind(sql: sql, result: sqlite3_bind_int64(statement, 1, toSnapshotID), detail: "to_snapshot_id")
+        try bind(sql: sql, result: sqlite3_bind_int64(statement, 2, fromSnapshotID), detail: "from_snapshot_id")
+        guard sqlite3_step(statement) == SQLITE_DONE else {
+            throw DatabaseError.stepFailed(sqliteErrorMessage(db), sql: sql)
+        }
+    }
+
+    fileprivate func insertReviewSnapshotBlockInternal(
         snapshotId: Int64,
         ordinal: Int,
         candidate: EffectiveReviewCandidate,
@@ -2423,7 +2877,8 @@ private extension DatabaseService {
     func fetchReviewSnapshotsInternal(limit: Int?) throws -> [ReviewSnapshotRow] {
         var sql = """
         SELECT s.id, s.range_start, s.range_end, s.completed_at, s.overall_note,
-               s.checkpoint_after, s.revision_of_id, s.evidence_deleted_at
+               s.checkpoint_after, s.revision_of_id, s.evidence_deleted_at,
+               s.notes_capture_version
         FROM ReviewSnapshots s
         WHERE NOT EXISTS (
             SELECT 1
@@ -2461,14 +2916,16 @@ private extension DatabaseService {
         guard let snapshot = try fetchReviewSnapshotRowInternal(id: id) else { return nil }
         return ReviewSnapshotDetail(
             snapshot: snapshot,
-            blocks: try fetchReviewSnapshotBlocksInternal(snapshotId: id)
+            blocks: try fetchReviewSnapshotBlocksInternal(snapshotId: id),
+            notes: try fetchReviewSnapshotNotesInternal(snapshotId: id)
         )
     }
 
     func fetchReviewSnapshotRowInternal(id: Int64) throws -> ReviewSnapshotRow? {
         let sql = """
         SELECT id, range_start, range_end, completed_at, overall_note,
-               checkpoint_after, revision_of_id, evidence_deleted_at
+               checkpoint_after, revision_of_id, evidence_deleted_at,
+               notes_capture_version
         FROM ReviewSnapshots
         WHERE id = ?
         LIMIT 1;
@@ -2496,7 +2953,8 @@ private extension DatabaseService {
             overallNote: nullableText(statement, index: 4),
             checkpointAfter: sqlite3_column_int64(statement, 5),
             revisionOfId: nullableInt64(statement, index: 6),
-            evidenceDeletedAt: nullableInt64(statement, index: 7)
+            evidenceDeletedAt: nullableInt64(statement, index: 7),
+            notesCaptureVersion: nullableInt64(statement, index: 8).map(Int.init)
         )
     }
 
@@ -2539,6 +2997,47 @@ private extension DatabaseService {
                 source: source,
                 algorithmVersion: sqlite3_column_text(statement, 10).map { String(cString: $0) } ?? "",
                 evidenceSummaryJSON: sqlite3_column_text(statement, 11).map { String(cString: $0) } ?? "[]"
+            ))
+        }
+    }
+
+    func fetchReviewSnapshotNotesInternal(snapshotId: Int64) throws -> [ReviewSnapshotNoteRow] {
+        let sql = """
+        SELECT id, snapshot_id, ordinal, kind, source_id,
+               source_start_time, source_end_time, start_time, end_time, text
+        FROM ReviewSnapshotNotes
+        WHERE snapshot_id = ?
+        ORDER BY ordinal ASC, id ASC;
+        """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw DatabaseError.prepareFailed(sqliteErrorMessage(db), sql: sql)
+        }
+        defer { sqlite3_finalize(statement) }
+        try bind(sql: sql, result: sqlite3_bind_int64(statement, 1, snapshotId), detail: "snapshot_id")
+
+        var rows: [ReviewSnapshotNoteRow] = []
+        while true {
+            let result = sqlite3_step(statement)
+            if result == SQLITE_DONE { return rows }
+            guard result == SQLITE_ROW else {
+                throw DatabaseError.stepFailed(sqliteErrorMessage(db), sql: sql)
+            }
+            let kindRaw = sqlite3_column_text(statement, 3).map { String(cString: $0) } ?? ""
+            guard let kind = ReviewNoteKind(rawValue: kindRaw) else {
+                throw DatabaseError.unknown("Invalid review snapshot note kind: \(kindRaw)")
+            }
+            rows.append(ReviewSnapshotNoteRow(
+                id: sqlite3_column_int64(statement, 0),
+                snapshotId: sqlite3_column_int64(statement, 1),
+                ordinal: Int(sqlite3_column_int(statement, 2)),
+                kind: kind,
+                sourceID: sqlite3_column_int64(statement, 4),
+                sourceStartTime: sqlite3_column_int64(statement, 5),
+                sourceEndTime: nullableInt64(statement, index: 6),
+                startTime: sqlite3_column_int64(statement, 7),
+                endTime: nullableInt64(statement, index: 8),
+                text: sqlite3_column_text(statement, 9).map { String(cString: $0) } ?? ""
             ))
         }
     }

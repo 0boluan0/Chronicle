@@ -95,6 +95,7 @@ struct DateNavigationHeader: View {
     private var titleText: some View {
         Text(title)
             .font(DesignSystem.Typography.title)
+            .accessibilityAddTraits(.isHeader)
             .lineLimit(2)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -260,7 +261,7 @@ struct DateNavigationHeader: View {
     }
 
     private var datePicker: some View {
-        DatePicker("", selection: $selectedDate, in: ...Date(), displayedComponents: .date)
+        DatePicker(L("date_navigation.pick_date"), selection: $selectedDate, in: ...Date(), displayedComponents: .date)
             .labelsHidden()
             .datePickerStyle(.compact)
             .controlSize(.small)
@@ -282,7 +283,7 @@ struct DateNavigationHeader: View {
         .buttonStyle(.bordered)
         .controlSize(.small)
         .tint(DesignSystem.Colors.accentSkyBlue)
-        .disabled(isTodaySelected)
+        .disabled(dateRangeMode == .day ? isTodaySelected : selectedRangeContainsToday)
         .help(L("date_navigation.today_help"))
         .accessibilityLabel(L("date_navigation.today_help"))
         .accessibilityIdentifier("\(accessibilityPrefix).today")
@@ -334,7 +335,7 @@ struct DateNavigationHeader: View {
     }
 
     private var rangeControlWidth: CGFloat {
-        availableRangeModes.count > 2 ? 210 : 150
+        min(300, max(150, CGFloat(availableRangeModes.count) * 70))
     }
 
     private var rangeModeText: String {
@@ -345,6 +346,8 @@ struct DateNavigationHeader: View {
             return L("range.week")
         case .month:
             return L("range.month")
+        case .year:
+            return L("range.year")
         }
     }
 
@@ -415,6 +418,14 @@ struct DateNavigationHeader: View {
                 return L("date_navigation.status.future_month")
             }
             return L("date_navigation.status.past_month")
+        case .year:
+            if selectedRangeContainsToday {
+                return L("date_navigation.status.this_year")
+            }
+            if selectedDateIsFuture {
+                return L("date_navigation.status.future_year")
+            }
+            return L("date_navigation.status.past_year")
         }
     }
 

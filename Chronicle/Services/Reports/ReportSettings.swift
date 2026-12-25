@@ -8,10 +8,47 @@
 import Combine
 import Foundation
 
+@MainActor
 final class ReportSettings: ObservableObject {
     static let shared = ReportSettings()
 
+    private struct StoredTemplateConfiguration: Codable, Equatable {
+        enum SourceKind: String, Codable {
+            case builtIn
+            case custom
+        }
+
+        static let currentSchemaVersion = 1
+
+        let schemaVersion: Int
+        let source: SourceKind
+        let presetID: String?
+        let customText: String?
+
+        static func builtIn(_ preset: ReportTemplatePreset) -> Self {
+            Self(
+                schemaVersion: currentSchemaVersion,
+                source: .builtIn,
+                presetID: preset.rawValue,
+                customText: nil
+            )
+        }
+
+        static func custom(_ text: String) -> Self {
+            Self(
+                schemaVersion: currentSchemaVersion,
+                source: .custom,
+                presetID: nil,
+                customText: text
+            )
+        }
+    }
+
     private let defaults: UserDefaults
+    nonisolated let csvExportOwnershipStore: CSVExportOwnershipStore
+    private let compatibilityLanguageIdentifier: String
+    private var dailyTemplateConfiguration: StoredTemplateConfiguration
+    private var weeklyTemplateConfiguration: StoredTemplateConfiguration
 
     @Published var dailyDiagnostics: ReportExportDiagnostics?
     @Published var weeklyDiagnostics: ReportExportDiagnostics?
@@ -26,11 +63,36 @@ final class ReportSettings: ObservableObject {
     @Published var csvFolderBookmark: Data? {
         didSet { saveData(csvFolderBookmark, key: Keys.csvFolderBookmark) }
     }
-    @Published var dailyTemplateText: String {
-        didSet { defaults.set(dailyTemplateText, forKey: Keys.dailyTemplateText) }
+    @Published private(set) var templateRevision: UInt64 = 0
+
+    var dailyTemplateText: String {
+        get {
+            templateText(
+                configuration: dailyTemplateConfiguration,
+                kind: .daily,
+                languageIdentifier: compatibilityLanguageIdentifier
+            )
+        }
+        set { setCustomDailyTemplate(newValue) }
     }
-    @Published var weeklyTemplateText: String {
-        didSet { defaults.set(weeklyTemplateText, forKey: Keys.weeklyTemplateText) }
+
+    var weeklyTemplateText: String {
+        get {
+            templateText(
+                configuration: weeklyTemplateConfiguration,
+                kind: .weekly,
+                languageIdentifier: compatibilityLanguageIdentifier
+            )
+        }
+        set { setCustomWeeklyTemplate(newValue) }
+    }
+
+    var dailyTemplateIsCustom: Bool {
+        dailyTemplateConfiguration.source == .custom
+    }
+
+    var weeklyTemplateIsCustom: Bool {
+        weeklyTemplateConfiguration.source == .custom
     }
     @Published var enableAutoDailyExport: Bool {
         didSet { defaults.set(enableAutoDailyExport, forKey: Keys.enableAutoDailyExport) }
@@ -44,8 +106,8 @@ final class ReportSettings: ObservableObject {
     @Published var overwriteWeeklyExports: Bool {
         didSet { defaults.set(overwriteWeeklyExports, forKey: Keys.overwriteWeeklyExports) }
     }
-    @Published var overwriteCsvExports: Bool {
-        didSet { defaults.set(overwriteCsvExports, forKey: Keys.overwriteCsvExports) }
+    @Published var replaceOwnedCsvExports: Bool {
+        didSet { defaults.set(replaceOwnedCsvExports, forKey: Keys.overwriteCsvExports) }
     }
     @Published var lastExportedDay: String? {
         didSet { saveString(lastExportedDay, key: Keys.lastExportedDay) }
@@ -59,6 +121,12 @@ final class ReportSettings: ObservableObject {
     @Published var lastAutoWeeklyAttemptWeek: String? {
         didSet { saveString(lastAutoWeeklyAttemptWeek, key: Keys.lastAutoWeeklyAttemptWeek) }
     }
+    @Published var lastAutoDailyAttemptAt: Double {
+        didSet { defaults.set(lastAutoDailyAttemptAt, forKey: Keys.lastAutoDailyAttemptAt) }
+    }
+    @Published var lastAutoWeeklyAttemptAt: Double {
+        didSet { defaults.set(lastAutoWeeklyAttemptAt, forKey: Keys.lastAutoWeeklyAttemptAt) }
+    }
     @Published var lastDailyExportAt: Double {
         didSet { defaults.set(lastDailyExportAt, forKey: Keys.lastDailyExportAt) }
     }
@@ -68,14 +136,49 @@ final class ReportSettings: ObservableObject {
     @Published var lastCsvExportAt: Double {
         didSet { defaults.set(lastCsvExportAt, forKey: Keys.lastCsvExportAt) }
     }
-    @Published var lastDailyExportMessage: String? {
-        didSet { saveString(lastDailyExportMessage, key: Keys.lastDailyExportMessage) }
+    @Published var lastTimesheetExportAt: Double {
+        didSet { defaults.set(lastTimesheetExportAt, forKey: Keys.lastTimesheetExportAt) }
     }
-    @Published var lastWeeklyExportMessage: String? {
-        didSet { saveString(lastWeeklyExportMessage, key: Keys.lastWeeklyExportMessage) }
+    @Published var lastDailyExportFileName: String? {
+        didSet { saveString(lastDailyExportFileName, key: Keys.lastDailyExportFileName) }
     }
-    @Published var lastCsvExportMessage: String? {
-        didSet { saveString(lastCsvExportMessage, key: Keys.lastCsvExportMessage) }
+    @Published var lastWeeklyExportFileName: String? {
+        didSet { saveString(lastWeeklyExportFileName, key: Keys.lastWeeklyExportFileName) }
+    }
+    @Published var lastCsvExportFileName: String? {
+        didSet { saveString(lastCsvExportFileName, key: Keys.lastCsvExportFileName) }
+    }
+    @Published var lastTimesheetExportFileName: String? {
+        didSet { saveString(lastTimesheetExportFileName, key: Keys.lastTimesheetExportFileName) }
+    }
+    @Published var lastCsvExportDisposition: CSVExportDisposition? {
+        didSet {
+            saveString(lastCsvExportDisposition?.rawValue, key: Keys.lastCsvExportDisposition)
+        }
+    }
+    @Published var lastTimesheetExportDisposition: CSVExportDisposition? {
+        didSet {
+            saveString(
+                lastTimesheetExportDisposition?.rawValue,
+                key: Keys.lastTimesheetExportDisposition
+            )
+        }
+    }
+    @Published var lastCsvExportPreservedConflictingFiles: Bool {
+        didSet {
+            defaults.set(
+                lastCsvExportPreservedConflictingFiles,
+                forKey: Keys.lastCsvExportPreservedConflictingFiles
+            )
+        }
+    }
+    @Published var lastTimesheetExportPreservedConflictingFiles: Bool {
+        didSet {
+            defaults.set(
+                lastTimesheetExportPreservedConflictingFiles,
+                forKey: Keys.lastTimesheetExportPreservedConflictingFiles
+            )
+        }
     }
     @Published var lastDailyExportIsError: Bool {
         didSet { defaults.set(lastDailyExportIsError, forKey: Keys.lastDailyExportIsError) }
@@ -86,9 +189,20 @@ final class ReportSettings: ObservableObject {
     @Published var lastCsvExportIsError: Bool {
         didSet { defaults.set(lastCsvExportIsError, forKey: Keys.lastCsvExportIsError) }
     }
+    @Published var lastTimesheetExportIsError: Bool {
+        didSet { defaults.set(lastTimesheetExportIsError, forKey: Keys.lastTimesheetExportIsError) }
+    }
 
     static let defaultDailyTemplate = ReportTemplatePreset.retrospective.dailyTemplate
     static let defaultWeeklyTemplate = ReportTemplatePreset.retrospective.weeklyTemplate
+
+    static func defaultDailyTemplate(languageIdentifier: String) -> String {
+        ReportTemplatePreset.retrospective.dailyTemplate(languageIdentifier: languageIdentifier)
+    }
+
+    static func defaultWeeklyTemplate(languageIdentifier: String) -> String {
+        ReportTemplatePreset.retrospective.weeklyTemplate(languageIdentifier: languageIdentifier)
+    }
 
     private enum Keys {
         static let dailyFolderBookmark = "reports.dailyFolderBookmark"
@@ -96,6 +210,8 @@ final class ReportSettings: ObservableObject {
         static let csvFolderBookmark = "reports.csvFolderBookmark"
         static let dailyTemplateText = "reports.dailyTemplateText"
         static let weeklyTemplateText = "reports.weeklyTemplateText"
+        static let dailyTemplateConfiguration = "reports.dailyTemplateConfiguration"
+        static let weeklyTemplateConfiguration = "reports.weeklyTemplateConfiguration"
         static let enableAutoDailyExport = "reports.enableAutoDailyExport"
         static let enableAutoWeeklyExport = "reports.enableAutoWeeklyExport"
         static let overwriteDailyExports = "reports.overwriteDailyExports"
@@ -105,78 +221,323 @@ final class ReportSettings: ObservableObject {
         static let lastExportedWeek = "reports.lastExportedWeek"
         static let lastAutoDailyAttemptDay = "reports.lastAutoDailyAttemptDay"
         static let lastAutoWeeklyAttemptWeek = "reports.lastAutoWeeklyAttemptWeek"
+        static let lastAutoDailyAttemptAt = "reports.lastAutoDailyAttemptAt"
+        static let lastAutoWeeklyAttemptAt = "reports.lastAutoWeeklyAttemptAt"
         static let lastDailyExportAt = "reports.lastDailyExportAt"
         static let lastWeeklyExportAt = "reports.lastWeeklyExportAt"
         static let lastCsvExportAt = "reports.lastCsvExportAt"
+        static let lastTimesheetExportAt = "reports.lastTimesheetExportAt"
+        static let lastDailyExportFileName = "reports.lastDailyExportFileName"
+        static let lastWeeklyExportFileName = "reports.lastWeeklyExportFileName"
+        static let lastCsvExportFileName = "reports.lastCsvExportFileName"
+        static let lastTimesheetExportFileName = "reports.lastTimesheetExportFileName"
+        static let lastCsvExportDisposition = "reports.lastCsvExportDisposition"
+        static let lastTimesheetExportDisposition = "reports.lastTimesheetExportDisposition"
+        static let lastCsvExportPreservedConflictingFiles =
+            "reports.lastCsvExportPreservedConflictingFiles"
+        static let lastTimesheetExportPreservedConflictingFiles =
+            "reports.lastTimesheetExportPreservedConflictingFiles"
+        // Compatibility-only keys. Older builds persisted already-localized
+        // presentation copy here; it must never be replayed in a new language.
         static let lastDailyExportMessage = "reports.lastDailyExportMessage"
         static let lastWeeklyExportMessage = "reports.lastWeeklyExportMessage"
         static let lastCsvExportMessage = "reports.lastCsvExportMessage"
+        static let lastTimesheetExportMessage = "reports.lastTimesheetExportMessage"
         static let lastDailyExportIsError = "reports.lastDailyExportIsError"
         static let lastWeeklyExportIsError = "reports.lastWeeklyExportIsError"
         static let lastCsvExportIsError = "reports.lastCsvExportIsError"
+        static let lastTimesheetExportIsError = "reports.lastTimesheetExportIsError"
     }
 
     private convenience init() {
-        self.init(defaults: AppRuntime.configuredDefaults())
+        self.init(
+            defaults: AppRuntime.configuredDefaults(),
+            languageIdentifier: AppLanguageManager.shared.currentLanguage
+        )
     }
 
-    private init(defaults: UserDefaults) {
+    private init(defaults: UserDefaults, languageIdentifier: String) {
         self.defaults = defaults
+        csvExportOwnershipStore = CSVExportOwnershipStore(defaults: defaults)
+        compatibilityLanguageIdentifier = languageIdentifier
+        dailyTemplateConfiguration = Self.loadTemplateConfiguration(
+            dataKey: Keys.dailyTemplateConfiguration,
+            legacyTextKey: Keys.dailyTemplateText,
+            defaults: defaults,
+            matchingPreset: ReportTemplatePreset.matchingDailyPreset(for:)
+        )
+        weeklyTemplateConfiguration = Self.loadTemplateConfiguration(
+            dataKey: Keys.weeklyTemplateConfiguration,
+            legacyTextKey: Keys.weeklyTemplateText,
+            defaults: defaults,
+            matchingPreset: ReportTemplatePreset.matchingWeeklyPreset(for:)
+        )
+        Self.persistTemplateConfiguration(
+            dailyTemplateConfiguration,
+            dataKey: Keys.dailyTemplateConfiguration,
+            legacyTextKey: Keys.dailyTemplateText,
+            defaults: defaults,
+            template: { $0.dailyTemplate(languageIdentifier: languageIdentifier) }
+        )
+        Self.persistTemplateConfiguration(
+            weeklyTemplateConfiguration,
+            dataKey: Keys.weeklyTemplateConfiguration,
+            legacyTextKey: Keys.weeklyTemplateText,
+            defaults: defaults,
+            template: { $0.weeklyTemplate(languageIdentifier: languageIdentifier) }
+        )
         dailyFolderBookmark = defaults.data(forKey: Keys.dailyFolderBookmark)
         weeklyFolderBookmark = defaults.data(forKey: Keys.weeklyFolderBookmark)
         csvFolderBookmark = defaults.data(forKey: Keys.csvFolderBookmark)
-        if let storedDaily = defaults.string(forKey: Keys.dailyTemplateText) {
-            let migratedDaily = ReportTemplatePreset.migratingLegacyDailyTemplate(storedDaily)
-            dailyTemplateText = migratedDaily
-            if migratedDaily != storedDaily {
-                defaults.set(migratedDaily, forKey: Keys.dailyTemplateText)
-            }
-        } else {
-            dailyTemplateText = Self.defaultDailyTemplate
-            defaults.set(Self.defaultDailyTemplate, forKey: Keys.dailyTemplateText)
-        }
-        if let storedWeekly = defaults.string(forKey: Keys.weeklyTemplateText) {
-            let migratedWeekly = ReportTemplatePreset.migratingLegacyWeeklyTemplate(storedWeekly)
-            weeklyTemplateText = migratedWeekly
-            if migratedWeekly != storedWeekly {
-                defaults.set(migratedWeekly, forKey: Keys.weeklyTemplateText)
-            }
-        } else {
-            weeklyTemplateText = Self.defaultWeeklyTemplate
-            defaults.set(Self.defaultWeeklyTemplate, forKey: Keys.weeklyTemplateText)
-        }
         enableAutoDailyExport = defaults.bool(forKey: Keys.enableAutoDailyExport)
         enableAutoWeeklyExport = defaults.bool(forKey: Keys.enableAutoWeeklyExport)
         overwriteDailyExports = defaults.bool(forKey: Keys.overwriteDailyExports)
         overwriteWeeklyExports = defaults.bool(forKey: Keys.overwriteWeeklyExports)
-        overwriteCsvExports = defaults.bool(forKey: Keys.overwriteCsvExports)
+        // Preserve the old preference key, but narrow its meaning. A legacy
+        // `true` now authorizes only exact, receipt-backed Chronicle exports;
+        // unknown and edited files are always kept.
+        replaceOwnedCsvExports = defaults.bool(forKey: Keys.overwriteCsvExports)
         lastExportedDay = defaults.string(forKey: Keys.lastExportedDay)
         lastExportedWeek = defaults.string(forKey: Keys.lastExportedWeek)
         lastAutoDailyAttemptDay = defaults.string(forKey: Keys.lastAutoDailyAttemptDay)
         lastAutoWeeklyAttemptWeek = defaults.string(forKey: Keys.lastAutoWeeklyAttemptWeek)
+        lastAutoDailyAttemptAt = defaults.double(forKey: Keys.lastAutoDailyAttemptAt)
+        lastAutoWeeklyAttemptAt = defaults.double(forKey: Keys.lastAutoWeeklyAttemptAt)
         lastDailyExportAt = defaults.double(forKey: Keys.lastDailyExportAt)
         lastWeeklyExportAt = defaults.double(forKey: Keys.lastWeeklyExportAt)
         lastCsvExportAt = defaults.double(forKey: Keys.lastCsvExportAt)
-        lastDailyExportMessage = defaults.string(forKey: Keys.lastDailyExportMessage)
-        lastWeeklyExportMessage = defaults.string(forKey: Keys.lastWeeklyExportMessage)
-        lastCsvExportMessage = defaults.string(forKey: Keys.lastCsvExportMessage)
+        lastTimesheetExportAt = defaults.double(forKey: Keys.lastTimesheetExportAt)
+        lastDailyExportFileName = defaults.string(forKey: Keys.lastDailyExportFileName)
+        lastWeeklyExportFileName = defaults.string(forKey: Keys.lastWeeklyExportFileName)
+        lastCsvExportFileName = defaults.string(forKey: Keys.lastCsvExportFileName)
+        lastTimesheetExportFileName = defaults.string(forKey: Keys.lastTimesheetExportFileName)
+        lastCsvExportDisposition = Self.loadExportDisposition(
+            key: Keys.lastCsvExportDisposition,
+            defaults: defaults
+        )
+        lastTimesheetExportDisposition = Self.loadExportDisposition(
+            key: Keys.lastTimesheetExportDisposition,
+            defaults: defaults
+        )
+        lastCsvExportPreservedConflictingFiles = defaults.bool(
+            forKey: Keys.lastCsvExportPreservedConflictingFiles
+        )
+        lastTimesheetExportPreservedConflictingFiles = defaults.bool(
+            forKey: Keys.lastTimesheetExportPreservedConflictingFiles
+        )
         lastDailyExportIsError = defaults.bool(forKey: Keys.lastDailyExportIsError)
         lastWeeklyExportIsError = defaults.bool(forKey: Keys.lastWeeklyExportIsError)
         lastCsvExportIsError = defaults.bool(forKey: Keys.lastCsvExportIsError)
+        lastTimesheetExportIsError = defaults.bool(forKey: Keys.lastTimesheetExportIsError)
+
+        // Older builds persisted already-localized success and failure copy.
+        // Retain timestamps, neutral artifact names, and recognized disposition
+        // state, but discard localized presentation payload unconditionally. The
+        // UI derives fresh copy from those neutral values in the active language.
+        defaults.removeObject(forKey: Keys.lastDailyExportMessage)
+        defaults.removeObject(forKey: Keys.lastWeeklyExportMessage)
+        defaults.removeObject(forKey: Keys.lastCsvExportMessage)
+        defaults.removeObject(forKey: Keys.lastTimesheetExportMessage)
+
+        if lastDailyExportIsError {
+            lastDailyExportFileName = nil
+        }
+        if lastWeeklyExportIsError {
+            lastWeeklyExportFileName = nil
+        }
+        if lastCsvExportIsError {
+            lastCsvExportFileName = nil
+            lastCsvExportDisposition = nil
+            lastCsvExportPreservedConflictingFiles = false
+        }
+        if lastTimesheetExportIsError {
+            lastTimesheetExportFileName = nil
+            lastTimesheetExportDisposition = nil
+            lastTimesheetExportPreservedConflictingFiles = false
+        }
     }
 
 #if DEBUG
-    static func makeTestInstance(defaults: UserDefaults) -> ReportSettings {
-        ReportSettings(defaults: defaults)
+    static func makeTestInstance(
+        defaults: UserDefaults,
+        languageIdentifier: String? = nil
+    ) -> ReportSettings {
+        ReportSettings(
+            defaults: defaults,
+            languageIdentifier: languageIdentifier
+                ?? ReportTemplatePreset.defaultLanguageIdentifier
+        )
     }
 #endif
 
-    func resetDailyTemplate() {
-        dailyTemplateText = Self.defaultDailyTemplate
+    func displayedDailyTemplate(languageIdentifier: String) -> String {
+        templateText(
+            configuration: dailyTemplateConfiguration,
+            kind: .daily,
+            languageIdentifier: languageIdentifier
+        )
     }
 
-    func resetWeeklyTemplate() {
-        weeklyTemplateText = Self.defaultWeeklyTemplate
+    func displayedWeeklyTemplate(languageIdentifier: String) -> String {
+        templateText(
+            configuration: weeklyTemplateConfiguration,
+            kind: .weekly,
+            languageIdentifier: languageIdentifier
+        )
+    }
+
+    func setCustomDailyTemplate(_ text: String) {
+        guard dailyTemplateConfiguration != .custom(text) else { return }
+        dailyTemplateConfiguration = .custom(text)
+        persistDailyTemplate(languageIdentifier: AppLanguageManager.shared.currentLanguage)
+        templateRevision &+= 1
+    }
+
+    func setCustomWeeklyTemplate(_ text: String) {
+        guard weeklyTemplateConfiguration != .custom(text) else { return }
+        weeklyTemplateConfiguration = .custom(text)
+        persistWeeklyTemplate(languageIdentifier: AppLanguageManager.shared.currentLanguage)
+        templateRevision &+= 1
+    }
+
+    func applyDailyPreset(_ preset: ReportTemplatePreset, languageIdentifier: String) {
+        let configuration = StoredTemplateConfiguration.builtIn(preset)
+        guard dailyTemplateConfiguration != configuration else { return }
+        dailyTemplateConfiguration = configuration
+        persistDailyTemplate(languageIdentifier: languageIdentifier)
+        templateRevision &+= 1
+    }
+
+    func applyWeeklyPreset(_ preset: ReportTemplatePreset, languageIdentifier: String) {
+        let configuration = StoredTemplateConfiguration.builtIn(preset)
+        guard weeklyTemplateConfiguration != configuration else { return }
+        weeklyTemplateConfiguration = configuration
+        persistWeeklyTemplate(languageIdentifier: languageIdentifier)
+        templateRevision &+= 1
+    }
+
+    func resetDailyTemplate(languageIdentifier: String) {
+        applyDailyPreset(.retrospective, languageIdentifier: languageIdentifier)
+    }
+
+    func resetWeeklyTemplate(languageIdentifier: String) {
+        applyWeeklyPreset(.retrospective, languageIdentifier: languageIdentifier)
+    }
+
+    func templateSnapshot(for kind: ReportKind, languageIdentifier: String) -> String {
+        switch kind {
+        case .daily:
+            return displayedDailyTemplate(languageIdentifier: languageIdentifier)
+        case .weekly:
+            return displayedWeeklyTemplate(languageIdentifier: languageIdentifier)
+        }
+    }
+
+    private func templateText(
+        configuration: StoredTemplateConfiguration,
+        kind: ReportKind,
+        languageIdentifier: String
+    ) -> String {
+        switch configuration.source {
+        case .builtIn:
+            guard let presetID = configuration.presetID,
+                  let preset = ReportTemplatePreset(rawValue: presetID) else {
+                return ""
+            }
+            switch kind {
+            case .daily:
+                return preset.dailyTemplate(languageIdentifier: languageIdentifier)
+            case .weekly:
+                return preset.weeklyTemplate(languageIdentifier: languageIdentifier)
+            }
+        case .custom:
+            return configuration.customText ?? ""
+        }
+    }
+
+    private func persistDailyTemplate(languageIdentifier: String) {
+        Self.persistTemplateConfiguration(
+            dailyTemplateConfiguration,
+            dataKey: Keys.dailyTemplateConfiguration,
+            legacyTextKey: Keys.dailyTemplateText,
+            defaults: defaults,
+            template: { $0.dailyTemplate(languageIdentifier: languageIdentifier) }
+        )
+    }
+
+    private func persistWeeklyTemplate(languageIdentifier: String) {
+        Self.persistTemplateConfiguration(
+            weeklyTemplateConfiguration,
+            dataKey: Keys.weeklyTemplateConfiguration,
+            legacyTextKey: Keys.weeklyTemplateText,
+            defaults: defaults,
+            template: { $0.weeklyTemplate(languageIdentifier: languageIdentifier) }
+        )
+    }
+
+    private static func loadTemplateConfiguration(
+        dataKey: String,
+        legacyTextKey: String,
+        defaults: UserDefaults,
+        matchingPreset: (String) -> ReportTemplatePreset?
+    ) -> StoredTemplateConfiguration {
+        let configurationKeyExists = defaults.object(forKey: dataKey) != nil
+        if let data = defaults.data(forKey: dataKey),
+           let decoded = try? JSONDecoder().decode(StoredTemplateConfiguration.self, from: data),
+           decoded.schemaVersion == StoredTemplateConfiguration.currentSchemaVersion {
+            switch decoded.source {
+            case .builtIn:
+                if let presetID = decoded.presetID,
+                   ReportTemplatePreset(rawValue: presetID) != nil {
+                    return decoded
+                }
+            case .custom:
+                if decoded.customText != nil {
+                    return decoded
+                }
+            }
+        }
+
+        // Once the provenance key exists, never infer source from its text mirror.
+        // If a future/invalid payload cannot be decoded, treating that mirror as
+        // custom is the only recovery path that cannot silently rewrite user text.
+        if configurationKeyExists {
+            return .custom(defaults.string(forKey: legacyTextKey) ?? "")
+        }
+
+        guard let legacyText = defaults.string(forKey: legacyTextKey) else {
+            return .builtIn(.retrospective)
+        }
+        if let preset = matchingPreset(legacyText) {
+            return .builtIn(preset)
+        }
+        return .custom(legacyText)
+    }
+
+    private static func persistTemplateConfiguration(
+        _ configuration: StoredTemplateConfiguration,
+        dataKey: String,
+        legacyTextKey: String,
+        defaults: UserDefaults,
+        template: (ReportTemplatePreset) -> String
+    ) {
+        if let data = try? JSONEncoder().encode(configuration) {
+            defaults.set(data, forKey: dataKey)
+        }
+
+        let compatibilityText: String
+        switch configuration.source {
+        case .builtIn:
+            if let presetID = configuration.presetID,
+               let preset = ReportTemplatePreset(rawValue: presetID) {
+                compatibilityText = template(preset)
+            } else {
+                compatibilityText = ""
+            }
+        case .custom:
+            compatibilityText = configuration.customText ?? ""
+        }
+        defaults.set(compatibilityText, forKey: legacyTextKey)
     }
 
     func dailyExportSucceeded(for date: Date, calendar: Calendar = .current) -> Bool {
@@ -320,6 +681,16 @@ final class ReportSettings: ObservableObject {
         }
     }
 
+    private static func loadExportDisposition(
+        key: String,
+        defaults: UserDefaults
+    ) -> CSVExportDisposition? {
+        guard let rawValue = defaults.string(forKey: key) else { return nil }
+        // Preserve unknown future values so opening the same profile in an older
+        // build cannot erase state a newer build still understands.
+        return CSVExportDisposition(rawValue: rawValue)
+    }
+
     func bookmarkData(for kind: ReportFolderKind) -> Data? {
         switch kind {
         case .daily:
@@ -329,6 +700,18 @@ final class ReportSettings: ObservableObject {
         case .csv:
             return csvFolderBookmark
         }
+    }
+
+    /// Captures the destination that belongs to a user action. Long-running
+    /// exports must keep using this selection even if a later action changes the
+    /// configured folder before the file is written.
+    func destinationSnapshot(for kind: ReportFolderKind) -> ReportFolderSelectionSnapshot {
+        let bookmarkData = bookmarkData(for: kind)
+        return ReportFolderSelectionSnapshot(
+            kind: kind,
+            bookmarkData: bookmarkData,
+            displayPath: bookmarkData == nil ? "" : displayPath(from: bookmarkData)
+        )
     }
 
     func setBookmarkData(_ data: Data?, for kind: ReportFolderKind) {
@@ -352,6 +735,34 @@ final class ReportSettings: ObservableObject {
         }
     }
 
+    /// Replaces a stale bookmark only when it is still the selection that was
+    /// originally resolved. A background export or health probe must never
+    /// overwrite a newer folder chosen while its check was in flight.
+    @discardableResult
+    func replaceBookmarkData(
+        _ replacement: Data,
+        for kind: ReportFolderKind,
+        ifCurrent expected: Data
+    ) -> Bool {
+        let replace = { () -> Bool in
+            guard self.bookmarkData(for: kind) == expected else { return false }
+            switch kind {
+            case .daily:
+                self.dailyFolderBookmark = replacement
+            case .weekly:
+                self.weeklyFolderBookmark = replacement
+            case .csv:
+                self.csvFolderBookmark = replacement
+            }
+            return true
+        }
+
+        if Thread.isMainThread {
+            return replace()
+        }
+        return DispatchQueue.main.sync(execute: replace)
+    }
+
     func setDiagnostics(_ diagnostics: ReportExportDiagnostics?, for kind: ReportFolderKind) {
         let update = {
             switch kind {
@@ -373,21 +784,87 @@ final class ReportSettings: ObservableObject {
         }
     }
 
-    func recordExportResult(kind: ReportFolderKind, message: String, isError: Bool, date: Date = Date()) {
+    /// Publishes destination diagnostics only while they still describe the
+    /// configured folder that initiated the check or export.
+    @discardableResult
+    func setDiagnostics(
+        _ diagnostics: ReportExportDiagnostics?,
+        for kind: ReportFolderKind,
+        ifCurrent expectedBookmarkData: Data?
+    ) -> Bool {
+        let update = { () -> Bool in
+            guard self.bookmarkData(for: kind) == expectedBookmarkData else { return false }
+            switch kind {
+            case .daily:
+                self.dailyDiagnostics = diagnostics
+            case .weekly:
+                self.weeklyDiagnostics = diagnostics
+            case .csv:
+                self.csvDiagnostics = diagnostics
+            }
+            return true
+        }
+
+        if Thread.isMainThread {
+            return update()
+        }
+        return DispatchQueue.main.sync(execute: update)
+    }
+
+    func recordExportSuccess(
+        kind: ReportFolderKind,
+        fileName: String,
+        disposition: CSVExportDisposition? = nil,
+        preservedConflictingFiles: Bool = false,
+        date: Date = Date()
+    ) {
+        updateExportResult(
+            kind: kind,
+            fileName: fileName,
+            disposition: disposition,
+            preservedConflictingFiles: preservedConflictingFiles,
+            isError: false,
+            date: date
+        )
+    }
+
+    func recordExportFailure(kind: ReportFolderKind, date: Date = Date()) {
+        updateExportResult(
+            kind: kind,
+            fileName: nil,
+            disposition: nil,
+            preservedConflictingFiles: false,
+            isError: true,
+            date: date
+        )
+    }
+
+    private func updateExportResult(
+        kind: ReportFolderKind,
+        fileName: String?,
+        disposition: CSVExportDisposition?,
+        preservedConflictingFiles: Bool,
+        isError: Bool,
+        date: Date
+    ) {
         let update = {
             let timestamp = date.timeIntervalSince1970
             switch kind {
             case .daily:
                 self.lastDailyExportAt = timestamp
-                self.lastDailyExportMessage = message
+                self.lastDailyExportFileName = fileName
                 self.lastDailyExportIsError = isError
             case .weekly:
                 self.lastWeeklyExportAt = timestamp
-                self.lastWeeklyExportMessage = message
+                self.lastWeeklyExportFileName = fileName
                 self.lastWeeklyExportIsError = isError
             case .csv:
                 self.lastCsvExportAt = timestamp
-                self.lastCsvExportMessage = message
+                self.lastCsvExportFileName = fileName
+                self.lastCsvExportDisposition = isError ? nil : disposition
+                self.lastCsvExportPreservedConflictingFiles = isError
+                    ? false
+                    : preservedConflictingFiles
                 self.lastCsvExportIsError = isError
             }
         }
@@ -401,13 +878,67 @@ final class ReportSettings: ObservableObject {
         }
     }
 
-    func recordAutoAttempt(kind: ReportFolderKind, key: String) {
+    func recordTimesheetExportSuccess(
+        fileName: String,
+        disposition: CSVExportDisposition? = nil,
+        preservedConflictingFiles: Bool = false,
+        date: Date = Date()
+    ) {
+        updateTimesheetExportResult(
+            fileName: fileName,
+            disposition: disposition,
+            preservedConflictingFiles: preservedConflictingFiles,
+            isError: false,
+            date: date
+        )
+    }
+
+    func recordTimesheetExportFailure(date: Date = Date()) {
+        updateTimesheetExportResult(
+            fileName: nil,
+            disposition: nil,
+            preservedConflictingFiles: false,
+            isError: true,
+            date: date
+        )
+    }
+
+    private func updateTimesheetExportResult(
+        fileName: String?,
+        disposition: CSVExportDisposition?,
+        preservedConflictingFiles: Bool,
+        isError: Bool,
+        date: Date
+    ) {
         let update = {
+            self.lastTimesheetExportAt = date.timeIntervalSince1970
+            self.lastTimesheetExportFileName = fileName
+            self.lastTimesheetExportDisposition = isError ? nil : disposition
+            self.lastTimesheetExportPreservedConflictingFiles = isError
+                ? false
+                : preservedConflictingFiles
+            self.lastTimesheetExportIsError = isError
+        }
+
+        if Thread.isMainThread {
+            update()
+        } else {
+            DispatchQueue.main.async {
+                update()
+            }
+        }
+    }
+
+    func recordAutoAttempt(kind: ReportFolderKind, key: String, date: Date = Date()) {
+        let update = {
+            let timestamp = date.timeIntervalSince1970
             switch kind {
             case .daily:
                 self.lastAutoDailyAttemptDay = key
+                self.lastAutoDailyAttemptAt = timestamp
             case .weekly:
                 self.lastAutoWeeklyAttemptWeek = key
+                self.lastAutoWeeklyAttemptAt = timestamp
             case .csv:
                 break
             }
@@ -433,6 +964,17 @@ final class ReportSettings: ObservableObject {
         }
     }
 
+    func lastAutoAttemptAt(for kind: ReportFolderKind) -> Double {
+        switch kind {
+        case .daily:
+            return lastAutoDailyAttemptAt
+        case .weekly:
+            return lastAutoWeeklyAttemptAt
+        case .csv:
+            return 0
+        }
+    }
+
     var configuredExportFolderKinds: [ReportFolderKind] {
         ReportFolderKind.allCases.filter { bookmarkData(for: $0) != nil }
     }
@@ -446,10 +988,16 @@ final class ReportSettings: ObservableObject {
     }
 }
 
-enum ReportFolderKind: CaseIterable, Equatable {
+nonisolated enum ReportFolderKind: CaseIterable, Hashable, Sendable {
     case daily
     case weekly
     case csv
+}
+
+nonisolated struct ReportFolderSelectionSnapshot: Equatable, Sendable {
+    let kind: ReportFolderKind
+    let bookmarkData: Data?
+    let displayPath: String
 }
 
 struct ReportExportDiagnostics: Identifiable {
@@ -457,5 +1005,7 @@ struct ReportExportDiagnostics: Identifiable {
     let resolvedURL: String?
     let bookmarkStale: Bool?
     let startAccessing: Bool?
-    let errorDescription: String?
+    /// Safe localized recovery copy only. Technical bookmark and file errors
+    /// belong in AppLogger and must never cross this observable UI boundary.
+    let userFacingErrorMessage: String?
 }

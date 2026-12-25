@@ -29,6 +29,23 @@ struct TagsPreferencesView: View {
     @State private var setupSummary = TagsSetupSummary()
     @State private var setupSummaryRefreshSequence = 0
     @State private var setupSummaryLoadFailed = false
+    @State private var tagsRulesProtection = PreferencesDepartureProtection.clean
+    @State private var wizardProtection = PreferencesDepartureProtection.clean
+    @State private var appMappingsProtection = PreferencesDepartureProtection.clean
+    @State private var subsectionEditSessionGeneration = 0
+    @State private var pendingSubsectionRaw: String?
+    @State private var showsBlockedDepartureAlert = false
+
+    let editSessionGeneration: Int
+    let onDepartureProtectionChange: (PreferencesDepartureProtection) -> Void
+
+    init(
+        editSessionGeneration: Int = 0,
+        onDepartureProtectionChange: @escaping (PreferencesDepartureProtection) -> Void = { _ in }
+    ) {
+        self.editSessionGeneration = editSessionGeneration
+        self.onDepartureProtectionChange = onDepartureProtectionChange
+    }
 
     private var selection: Subsection {
         Subsection(rawValue: selectedSubsectionRaw) ?? .tagsRules
@@ -59,7 +76,13 @@ struct TagsPreferencesView: View {
             statusSystemImage: setupStage.statusIcon,
             tone: setupStage.tone
         ) {
-            Picker("preferences.tags.subsection", selection: $selectedSubsectionRaw) {
+            Picker(
+                "preferences.tags.subsection",
+                selection: Binding(
+                    get: { selectedSubsectionRaw },
+                    set: { requestSubsection($0) }
+                )
+            ) {
                 ForEach(Subsection.allCases) { subsection in
                     Text(subsection.titleKey).tag(subsection.rawValue)
                 }
@@ -73,17 +96,42 @@ struct TagsPreferencesView: View {
             Group {
                 switch selection {
                 case .tagsRules:
-                    TagsRulesView(showHeader: false)
+                    TagsRulesView(
+                        showHeader: false,
+                        editSessionGeneration: editSessionGeneration + subsectionEditSessionGeneration,
+                        onDepartureProtectionChange: { protection in
+                            tagsRulesProtection = protection
+                        }
+                    )
+                    .id("tagsRules:\(editSessionGeneration):\(subsectionEditSessionGeneration)")
                 case .appMappings:
                     VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                        TaggingSetupWizardView()
-                        AppMappingsView(showHeader: false)
+                        TaggingSetupWizardView { protection in
+                            wizardProtection = protection
+                        }
+                        AppMappingsView(showHeader: false) { protection in
+                            appMappingsProtection = protection
+                        }
                     }
+                    .id("appMappings:\(editSessionGeneration):\(subsectionEditSessionGeneration)")
                 }
             }
         }
         .onAppear {
+            reportDepartureProtection()
             reloadSetupSummary()
+        }
+        .onDisappear {
+            onDepartureProtectionChange(.clean)
+        }
+        .onChange(of: effectiveDepartureProtection) { _, _ in
+            reportDepartureProtection()
+        }
+        .onChange(of: editSessionGeneration) { _, _ in
+            tagsRulesProtection = .clean
+            wizardProtection = .clean
+            appMappingsProtection = .clean
+            subsectionEditSessionGeneration &+= 1
         }
         .onReceive(NotificationCenter.default.publisher(for: ActivityTracker.didRecordSessionNotification)) { _ in
             reloadSetupSummary()
@@ -91,6 +139,84 @@ struct TagsPreferencesView: View {
         .onReceive(NotificationCenter.default.publisher(for: .chronicleTaggingSetupDidChange)) { _ in
             reloadSetupSummary()
         }
+        .confirmationDialog(
+            L("preferences.navigation.unsaved.title"),
+            isPresented: pendingSubsectionConfirmationBinding,
+            titleVisibility: .visible
+        ) {
+            Button(L("preferences.navigation.unsaved.discard"), role: .destructive) {
+                confirmPendingSubsection()
+            }
+            .accessibilityIdentifier("preferences.tags.navigation.discard")
+
+            Button(L("preferences.navigation.unsaved.keep"), role: .cancel) {
+                pendingSubsectionRaw = nil
+            }
+            .accessibilityIdentifier("preferences.tags.navigation.keepEditing")
+        } message: {
+            Text(L("preferences.navigation.unsaved.message"))
+        }
+        .alert(
+            L("preferences.navigation.busy.title"),
+            isPresented: $showsBlockedDepartureAlert
+        ) {
+            Button(L("preferences.navigation.unsaved.keep"), role: .cancel) {}
+        } message: {
+            Text(L("preferences.navigation.busy.message"))
+        }
+    }
+
+    private var effectiveDepartureProtection: PreferencesDepartureProtection {
+        switch selection {
+        case .tagsRules:
+            return tagsRulesProtection
+        case .appMappings:
+            return .combining([wizardProtection, appMappingsProtection])
+        }
+    }
+
+    private var pendingSubsectionConfirmationBinding: Binding<Bool> {
+        Binding(
+            get: { pendingSubsectionRaw != nil },
+            set: { isPresented in
+                if !isPresented {
+                    pendingSubsectionRaw = nil
+                }
+            }
+        )
+    }
+
+    private func requestSubsection(_ rawValue: String) {
+        guard pendingSubsectionRaw == nil,
+              !showsBlockedDepartureAlert else {
+            return
+        }
+        let decision = PreferencesDepartureGate.decision(
+            isLeaving: selectedSubsectionRaw != rawValue,
+            protection: effectiveDepartureProtection
+        )
+        switch decision {
+        case .proceed:
+            selectedSubsectionRaw = rawValue
+        case .confirmDiscard:
+            pendingSubsectionRaw = rawValue
+        case .stayInPresentedEditor, .waitUntilIdle:
+            showsBlockedDepartureAlert = true
+        }
+    }
+
+    private func confirmPendingSubsection() {
+        guard let rawValue = pendingSubsectionRaw else { return }
+        pendingSubsectionRaw = nil
+        tagsRulesProtection = .clean
+        wizardProtection = .clean
+        appMappingsProtection = .clean
+        subsectionEditSessionGeneration &+= 1
+        selectedSubsectionRaw = rawValue
+    }
+
+    private func reportDepartureProtection() {
+        onDepartureProtectionChange(effectiveDepartureProtection)
     }
 
     private func reloadSetupSummary() {

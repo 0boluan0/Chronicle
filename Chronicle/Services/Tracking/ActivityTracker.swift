@@ -22,16 +22,16 @@ enum ActivityTrackerPauseError: Error, LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .boundaryCheckpointFailed(let detail):
-            return "Tracking pause failed: the durable boundary checkpoint could not be saved (\(detail))."
-        case .boundaryPersistenceFailed(let detail):
-            return "Tracking pause failed: the durable boundary could not be saved (\(detail))."
-        case .sessionTransitionFailed(let detail):
-            return "Tracking pause failed: the live session could not be closed (\(detail))."
-        case .captureControlRecoveryFailed(let detail):
-            return "Tracking remains paused: durable capture state could not be loaded (\(detail))."
-        case .resumePersistenceFailed(let detail):
-            return "Tracking resume failed: the durable resume marker could not be saved (\(detail))."
+        case .boundaryCheckpointFailed:
+            return "Tracking pause failed: the durable boundary checkpoint could not be saved."
+        case .boundaryPersistenceFailed:
+            return "Tracking pause failed: the durable boundary could not be saved."
+        case .sessionTransitionFailed:
+            return "Tracking pause failed: the live session could not be closed."
+        case .captureControlRecoveryFailed:
+            return "Tracking remains paused: durable capture state could not be loaded."
+        case .resumePersistenceFailed:
+            return "Tracking resume failed: the durable resume marker could not be saved."
         case .boundaryNotDurable:
             return "Tracking remains paused until its durable boundary is saved."
         case .trackerStopped:
@@ -102,12 +102,24 @@ final class UserDefaultsPauseBoundaryCheckpointStore: PauseBoundaryCheckpointSto
     }
 }
 
+/// The privacy-filtered foreground observation accepted by Chronicle's capture pipeline.
+/// System callbacks and deterministic release fixtures both enter through this value so the
+/// observation-to-RawEvent mapping, pause gate, durable writer, and normalizer cannot diverge.
+nonisolated struct ForegroundApplicationObservation: Equatable, Sendable {
+    let timestamp: Int64
+    let bundleIdentifier: String?
+    let appName: String
+    let windowTitle: String?
+}
+
 final class ActivityTracker {
     static let shared = ActivityTracker(
         normalizer: .shared,
         pauseBoundaryCheckpointStore: UserDefaultsPauseBoundaryCheckpointStore(
             defaults: AppRuntime.configuredDefaults()
-        )
+        ),
+        startsRuntimeProducers: AppRuntime.permitsSystemActivityObservation,
+        configuresProductionRuntime: !AppRuntime.disablesRuntimeServices
     )
     static let didRecordSessionNotification = Notification.Name("ChronicleActivityTrackerDidRecordSession")
 
@@ -128,6 +140,7 @@ final class ActivityTracker {
     private let resumeProducerRestartObserver: () -> Void
     private let pauseBoundaryCheckpointStore: PauseBoundaryCheckpointStoring
     private let startsRuntimeProducers: Bool
+    private let configuresProductionRuntime: Bool
     private let windowTitleProvider: WindowTitleProviding = AXWindowTitleProvider()
     private var acceptsRawEvents: Bool
     private var pauseBarrierReady = true
@@ -138,6 +151,13 @@ final class ActivityTracker {
     private var lifecycleGeneration: UInt64 = 0
     private var lifecycleActive = false
     private var startupRecoveryInProgress = false
+    /// A user may explicitly request resume after startup recovery failed. Keep the UI paused
+    /// while the capture-control query and durable pause boundary are retried, then publish the
+    /// resumed state only after the resume marker has been saved.
+    private var resumeRequestedAfterStartupRecovery = false
+    /// Accessed only on the main queue. It lets recovery clear only the pause
+    /// failure it published, without erasing a newer archive error.
+    private var publishedPauseFailureMessage: String?
 
     private var observer: NSObjectProtocol?
     private var windowContextTimer: Timer?
@@ -176,7 +196,8 @@ final class ActivityTracker {
         resumeProducerRestartObserver: @escaping () -> Void = {},
         pauseBoundaryCheckpointStore: PauseBoundaryCheckpointStoring,
         initiallyPaused: Bool = AppState.shared.trackingPaused,
-        startsRuntimeProducers: Bool = true
+        startsRuntimeProducers: Bool = true,
+        configuresProductionRuntime: Bool? = nil
     ) {
         self.normalizer = normalizer
         self.rawEventInserter = rawEventInserter
@@ -185,6 +206,8 @@ final class ActivityTracker {
         self.resumeProducerRestartObserver = resumeProducerRestartObserver
         self.pauseBoundaryCheckpointStore = pauseBoundaryCheckpointStore
         self.startsRuntimeProducers = startsRuntimeProducers
+        self.configuresProductionRuntime = configuresProductionRuntime
+            ?? startsRuntimeProducers
         switch pauseBoundaryCheckpointStore.loadBoundaryTimestamp() {
         case .success(let timestamp):
             pendingPauseBoundaryTimestamp = timestamp.map {
@@ -219,7 +242,8 @@ final class ActivityTracker {
         resumeProducerRestartObserver: @escaping () -> Void = {},
         pauseBoundaryCheckpointStore: PauseBoundaryCheckpointStoring,
         initiallyPaused: Bool = false,
-        startsRuntimeProducers: Bool = true
+        startsRuntimeProducers: Bool = true,
+        configuresProductionRuntime: Bool? = nil
     ) -> ActivityTracker {
         ActivityTracker(
             normalizer: normalizer,
@@ -229,7 +253,8 @@ final class ActivityTracker {
             resumeProducerRestartObserver: resumeProducerRestartObserver,
             pauseBoundaryCheckpointStore: pauseBoundaryCheckpointStore,
             initiallyPaused: initiallyPaused,
-            startsRuntimeProducers: startsRuntimeProducers
+            startsRuntimeProducers: startsRuntimeProducers,
+            configuresProductionRuntime: configuresProductionRuntime
         )
     }
 
@@ -238,6 +263,17 @@ final class ActivityTracker {
         enqueueRawEvent(event) { [self] in
             normalizer.onRawEvent(event, immediate: immediate)
         }
+    }
+
+    /// Admits deterministic, privacy-filtered observations through the production foreground
+    /// ingest as one all-or-nothing batch. The acceptance lock prevents a startup retry from
+    /// enqueueing only a prefix and then duplicating it on the next attempt.
+    @discardableResult
+    func ingestForegroundObservationsForTesting(
+        _ observations: [ForegroundApplicationObservation],
+        immediate: Bool
+    ) -> Bool {
+        ingestForegroundObservations(observations, immediate: immediate)
     }
 
     func pauseTrackingForTesting(
@@ -271,6 +307,40 @@ final class ActivityTracker {
         lifecycleLock.lock()
         defer { lifecycleLock.unlock() }
         return lifecycleActive || startupRecoveryInProgress
+    }
+
+    /// Applies a user-requested pause state without allowing a failed startup recovery to become
+    /// a false green "recording" state. A resume request retries startup recovery in-process when
+    /// the tracker never became active; `trackingPaused` remains true until the durable resume
+    /// marker is written successfully.
+    func requestTrackingPausedState(_ paused: Bool) {
+        if paused {
+            lifecycleLock.lock()
+            resumeRequestedAfterStartupRecovery = false
+            lifecycleLock.unlock()
+            publishTrackingPausedState(true)
+            return
+        }
+
+        lifecycleLock.lock()
+        if lifecycleActive {
+            lifecycleLock.unlock()
+            publishTrackingPausedState(false)
+            return
+        }
+
+        rawEventAcceptanceLock.lock()
+        let canRetryStartup = !isStopped
+        rawEventAcceptanceLock.unlock()
+        if canRetryStartup {
+            resumeRequestedAfterStartupRecovery = true
+        }
+        let shouldRetryStartup = canRetryStartup && !startupRecoveryInProgress
+        lifecycleLock.unlock()
+
+        if shouldRetryStartup {
+            start()
+        }
     }
 
     func start() {
@@ -325,6 +395,7 @@ final class ActivityTracker {
             pauseBoundaryCheckpointLoadError = error
             rawEventAcceptanceLock.unlock()
             startupRecoveryInProgress = false
+            resumeRequestedAfterStartupRecovery = false
             lifecycleLock.unlock()
             appState.trackingPaused = true
             publishPauseFailure(.captureControlRecoveryFailed(error.localizedDescription))
@@ -347,6 +418,8 @@ final class ActivityTracker {
         rawEventAcceptanceLock.unlock()
         startupRecoveryInProgress = false
         lifecycleActive = true
+        let shouldResumeAfterRecovery = resumeRequestedAfterStartupRecovery
+        resumeRequestedAfterStartupRecovery = false
         lifecycleLock.unlock()
 
         if appState.trackingPaused != recoveredPaused {
@@ -356,14 +429,29 @@ final class ActivityTracker {
         if needsDurablePauseEstablishment {
             // Re-establish a valid durable checkpoint/marker even in headless tests. Runtime
             // producer registration is independent from recovery of the privacy boundary.
-            applyTrackingPausedState(true)
+            applyTrackingPausedState(true) { [weak self] result in
+                guard shouldResumeAfterRecovery, case .success = result else { return }
+                self?.resumeAfterStartupRecovery()
+            }
+        } else if shouldResumeAfterRecovery {
+            resumeAfterStartupRecovery()
+        }
+
+        if configuresProductionRuntime {
+            configureTrackingQuality()
+            configureTrackingPauseState()
+            normalizer.scheduleCompactionIfNeeded()
         }
 
         guard startsRuntimeProducers else {
-            AppLogger.log("Activity tracker test lifecycle recovered", category: "tracker")
+            AppLogger.log(
+                configuresProductionRuntime
+                    ? "Activity tracker production runtime recovered without system observers"
+                    : "Activity tracker test lifecycle recovered",
+                category: "tracker"
+            )
             return
         }
-
         observer = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
             object: nil,
@@ -375,10 +463,7 @@ final class ActivityTracker {
             self?.handleActivation(app, immediate: false)
         }
         configureIdleDetection()
-        configureTrackingQuality()
-        configureTrackingPauseState()
         startWindowContextPolling()
-        normalizer.scheduleCompactionIfNeeded()
 
         if !needsDurablePauseEstablishment,
            !recoveredPaused,
@@ -404,6 +489,7 @@ final class ActivityTracker {
         lifecycleGeneration &+= 1
         startupRecoveryInProgress = false
         lifecycleActive = false
+        resumeRequestedAfterStartupRecovery = false
         // Reject every producer before cancellation/drain so a callback racing stop cannot enter
         // behind the final eventQueue barrier and recreate a session after the flush.
         rawEventAcceptanceLock.lock()
@@ -476,27 +562,97 @@ final class ActivityTracker {
         rawEventAcceptanceLock.unlock()
     }
 
+    /// Persists the open session through a read cutoff without splitting it.
+    /// The raw-event queue forms the same serialization barrier used by review
+    /// completion, so projections started from the callback cannot miss an
+    /// activation that Chronicle had already accepted.
+    func checkpointCurrentSessionForRead(
+        at cutoff: Date,
+        completion: @escaping (Result<Int64?, Error>) -> Void
+    ) {
+        rawEventAcceptanceLock.lock()
+        guard !isStopped else {
+            rawEventAcceptanceLock.unlock()
+            completion(.failure(ActivityTrackerPauseError.trackerStopped))
+            return
+        }
+        eventQueue.async { [self] in
+            let transitionFinished = DispatchSemaphore(value: 0)
+            normalizer.checkpointCurrentSessionForRead(at: cutoff) { result in
+                transitionFinished.signal()
+                completion(result)
+            }
+            transitionFinished.wait()
+        }
+        rawEventAcceptanceLock.unlock()
+    }
+
     private func handleActivation(_ app: NSRunningApplication, immediate: Bool) {
+        // Preserve the privacy boundary before asking Accessibility for any title. The shared
+        // ingest repeats this check under admission so a concurrent pause cannot persist the
+        // already privacy-filtered observation either.
         guard !appState.trackingPaused else { return }
         let appName = app.localizedName ?? app.bundleIdentifier ?? "Unknown"
         let bundleId = app.bundleIdentifier
         let windowTitle = capturedWindowTitle(bundleId: bundleId)
-        lastObservedBundleId = bundleId
-        lastObservedWindowTitle = windowTitle
-        let now = Date()
-        updateAppState(activeAppName: appName, bundleId: bundleId)
-        let event = RawEvent(
-            id: nil,
-            timestamp: Int64(now.timeIntervalSince1970),
-            type: .appActivated,
-            bundleId: bundleId,
-            appName: appName,
-            windowTitle: windowTitle,
-            payload: nil
+        _ = ingestForegroundObservations(
+            [
+                ForegroundApplicationObservation(
+                    timestamp: Int64(Date().timeIntervalSince1970),
+                    bundleIdentifier: bundleId,
+                    appName: appName,
+                    windowTitle: windowTitle
+                )
+            ],
+            immediate: immediate
         )
-        enqueueRawEvent(event) {
-            self.normalizer.onRawEvent(event, immediate: immediate)
+    }
+
+    /// The single foreground ingest used by both NSWorkspace and the deterministic release
+    /// provider. Window-title policy is resolved by the provider before this boundary; every
+    /// accepted observation then shares the production pause gate, RawEvent mapping, writer, and
+    /// SessionNormalizer handoff.
+    @discardableResult
+    private func ingestForegroundObservations(
+        _ observations: [ForegroundApplicationObservation],
+        immediate: Bool
+    ) -> Bool {
+        guard !observations.isEmpty else { return true }
+        guard !appState.trackingPaused else { return false }
+
+        let events = observations.map { observation in
+            RawEvent(
+                id: nil,
+                timestamp: observation.timestamp,
+                type: .appActivated,
+                bundleId: observation.bundleIdentifier,
+                appName: observation.appName,
+                windowTitle: observation.windowTitle,
+                payload: nil
+            )
         }
+
+        rawEventAcceptanceLock.lock()
+        guard acceptsRawEvents else {
+            rawEventAcceptanceLock.unlock()
+            return false
+        }
+        for event in events {
+            enqueueAcceptedRawEvent(event) { [self] in
+                normalizer.onRawEvent(event, immediate: immediate)
+            }
+        }
+        rawEventAcceptanceLock.unlock()
+
+        if let latest = observations.last {
+            lastObservedBundleId = latest.bundleIdentifier
+            lastObservedWindowTitle = latest.windowTitle
+            updateAppState(
+                activeAppName: latest.appName,
+                bundleId: latest.bundleIdentifier
+            )
+        }
+        return true
     }
 
     private func startWindowContextPolling() {
@@ -680,13 +836,44 @@ final class ActivityTracker {
     }
 
     private func configureTrackingPauseState() {
+        trackingPausedCancellable?.cancel()
         trackingPausedCancellable = appState.$trackingPaused
             .removeDuplicates()
             .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] paused in
-                self?.applyTrackingPausedState(paused)
+                self?.applyRequestedTrackingPausedState(paused)
             }
+    }
+
+    private func applyRequestedTrackingPausedState(_ paused: Bool) {
+        if !paused {
+            rawEventAcceptanceLock.lock()
+            let alreadyResumed = !isStopped && pauseBarrierReady && acceptsRawEvents
+            rawEventAcceptanceLock.unlock()
+            if alreadyResumed {
+                return
+            }
+        }
+        applyTrackingPausedState(paused)
+    }
+
+    private func resumeAfterStartupRecovery() {
+        applyTrackingPausedState(false) { [weak self] result in
+            guard case .success = result else { return }
+            self?.publishTrackingPausedState(false)
+        }
+    }
+
+    private func publishTrackingPausedState(_ paused: Bool) {
+        let update = {
+            self.appState.trackingPaused = paused
+        }
+        if Thread.isMainThread {
+            update()
+        } else {
+            DispatchQueue.main.async(execute: update)
+        }
     }
 
     private func setIdleDetectionEnabled(_ enabled: Bool) {
@@ -811,6 +998,12 @@ final class ActivityTracker {
         let mediaPlaying = suppressIdleWhileMediaPlaying && isMediaPlaying()
         let frontmostAllowed = bundleId.map { idleSuppressedBundleIds.contains($0) } ?? false
         let resumeGrace = shouldSuppressDueToResumeGrace()
+        let runtimeStatus = IdleRuntimeStatus(
+            isIdle: false,
+            suppressionMediaPlaying: mediaPlaying,
+            suppressionFrontmostAllowed: frontmostAllowed,
+            suppressionResumeGrace: resumeGrace
+        )
 
         DispatchQueue.main.async {
             self.appState.idleRuntime.updateSuppression(
@@ -818,6 +1011,7 @@ final class ActivityTracker {
                 frontmostAllowed: frontmostAllowed,
                 resumeGrace: resumeGrace
             )
+            self.appState.recordIdleSuppressionReasons(runtimeStatus.activeSuppressionReasons)
         }
 
         return IdleDetector.SuppressionStatus(
@@ -868,6 +1062,13 @@ final class ActivityTracker {
             rawEventAcceptanceLock.unlock()
             return false
         }
+        enqueueAcceptedRawEvent(event, process: process)
+        rawEventAcceptanceLock.unlock()
+        return true
+    }
+
+    /// Called only while `rawEventAcceptanceLock` owns admission for this event.
+    private func enqueueAcceptedRawEvent(_ event: RawEvent, process: @escaping () -> Void) {
         eventQueue.async { [self] in
             let semaphore = DispatchSemaphore(value: 0)
             rawEventInserter(event) { result in
@@ -881,8 +1082,6 @@ final class ActivityTracker {
             }
             semaphore.wait()
         }
-        rawEventAcceptanceLock.unlock()
-        return true
     }
 
     private func applyTrackingPausedState(
@@ -1085,22 +1284,24 @@ final class ActivityTracker {
     }
 
     private func publishPauseFailure(_ error: ActivityTrackerPauseError) {
-        let message = error.localizedDescription
-        AppLogger.log(message, category: "tracker")
+        let safeMessage = UserFacingErrorMessage.loggedMessage(
+            for: error,
+            context: "Persist capture pause boundary failed",
+            category: "tracker"
+        )
         DispatchQueue.main.async {
-            self.appState.lastDbErrorMessage = message
+            self.publishedPauseFailureMessage = safeMessage
+            self.appState.lastDbErrorMessage = safeMessage
         }
     }
 
     private func clearPublishedPauseFailure() {
         DispatchQueue.main.async {
-            if self.appState.lastDbErrorMessage?.hasPrefix("Tracking pause failed:") == true
-                || self.appState.lastDbErrorMessage?.hasPrefix("Tracking resume failed:") == true
-                || self.appState.lastDbErrorMessage?.hasPrefix("Tracking remains paused:") == true
-                || self.appState.lastDbErrorMessage == ActivityTrackerPauseError
-                    .boundaryNotDurable.localizedDescription {
+            if let publishedMessage = self.publishedPauseFailureMessage,
+               self.appState.lastDbErrorMessage == publishedMessage {
                 self.appState.lastDbErrorMessage = nil
             }
+            self.publishedPauseFailureMessage = nil
         }
     }
 

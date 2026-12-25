@@ -8,6 +8,19 @@
 import AppKit
 import SwiftUI
 
+nonisolated struct TaggingWizardInteractionGate: Equatable, Sendable {
+    let isLoading: Bool
+    let isApplying: Bool
+
+    var allowsDraftMutation: Bool {
+        !isLoading && !isApplying
+    }
+
+    var allowsOperationStart: Bool {
+        !isLoading && !isApplying
+    }
+}
+
 struct TaggingSetupWizardView: View {
     enum WizardRange: String, CaseIterable, Identifiable {
         case day
@@ -27,7 +40,7 @@ struct TaggingSetupWizardView: View {
             }
         }
 
-        func mode(for selectedDate: Date) -> DateRangeMode {
+        var dateRangeMode: DateRangeMode {
             switch self {
             case .day:
                 return .day
@@ -39,19 +52,33 @@ struct TaggingSetupWizardView: View {
         }
     }
 
-    @EnvironmentObject private var appState: AppState
-
     @State private var tags: [TagRow] = []
     @State private var suggestions: [WizardSuggestion] = []
     @State private var wizardRange: WizardRange = .week
     @State private var statusMessage: String?
     @State private var statusIsError = false
+    @State private var loadErrorMessage: String?
     @State private var isLoading = false
     @State private var isApplying = false
     @State private var hasTrackedOpen = false
+    @State private var loadedRange: WizardRange?
+    @State private var pendingRangeChange: WizardRange?
+    @State private var showsDiscardChangesConfirmation = false
 
     private let maxSuggestions = 12
     private let unassignedTagId: Int64 = -1
+
+    let onDepartureProtectionChange: (PreferencesDepartureProtection) -> Void
+
+    init(
+        onDepartureProtectionChange: @escaping (PreferencesDepartureProtection) -> Void = { _ in }
+    ) {
+        self.onDepartureProtectionChange = onDepartureProtectionChange
+    }
+
+    private var interactionGate: TaggingWizardInteractionGate {
+        TaggingWizardInteractionGate(isLoading: isLoading, isApplying: isApplying)
+    }
 
     private func wizardActionLabel(_ title: String, systemImage: String) -> some View {
         ActionButtonLabel(title, systemImage: systemImage, fillsWidth: false)
@@ -84,20 +111,42 @@ struct TaggingSetupWizardView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .onAppear {
-            if !hasTrackedOpen {
-                hasTrackedOpen = true
-                TelemetryService.shared.increment("wizard_opened")
-            }
+            reportDepartureProtection()
+            guard !hasTrackedOpen else { return }
+            hasTrackedOpen = true
+            TelemetryService.shared.increment("wizard_opened")
             loadSuggestions()
         }
-        .onChange(of: appState.selectedDate) { _, _ in
-            loadSuggestions()
+        .onDisappear {
+            onDepartureProtectionChange(.clean)
+        }
+        .onChange(of: departureProtection) { _, _ in
+            reportDepartureProtection()
+        }
+        .alert("wizard.discard.title", isPresented: $showsDiscardChangesConfirmation) {
+            Button("actions.cancel", role: .cancel) {
+                pendingRangeChange = nil
+            }
+            Button("wizard.discard.confirm", role: .destructive) {
+                confirmDiscardAndReload()
+            }
+        } message: {
+            Text("wizard.discard.detail")
         }
     }
 
     @ViewBuilder
     private var wizardQueuePlaceholder: some View {
-        if isLoading {
+        if let loadErrorMessage {
+            RecoverableContentUnavailableView(
+                title: "wizard.load_error.title",
+                message: loadErrorMessage,
+                accessibilityIdentifier: "wizard.loadError",
+                retryAccessibilityIdentifier: "wizard.loadRetry",
+                onRetry: loadSuggestions
+            )
+            .frame(maxWidth: .infinity, minHeight: 180)
+        } else if isLoading {
             wizardQueueState(
                 titleKey: "wizard.loading",
                 detailKey: "wizard.loading_detail",
@@ -218,6 +267,14 @@ struct TaggingSetupWizardView: View {
                     .font(DesignSystem.Typography.caption)
                     .foregroundColor(DesignSystem.Colors.secondaryText)
             }
+        } else if let loadErrorMessage, !suggestions.isEmpty {
+            StatusBannerView(
+                status: StatusMessage(
+                    text: String(format: L("wizard.load_stale"), loadErrorMessage),
+                    isError: true
+                ),
+                accessibilityIdentifier: "wizard.staleStatus"
+            )
         } else if let wizardStatus {
             StatusBannerView(status: wizardStatus, accessibilityIdentifier: "wizard.status")
         }
@@ -307,24 +364,35 @@ struct TaggingSetupWizardView: View {
     }
 
     private var wizardRangePicker: some View {
-        Picker("wizard.range", selection: $wizardRange) {
-            ForEach(WizardRange.allCases) { range in
-                Text(range.titleKey).tag(range)
+        VStack(alignment: .leading, spacing: 4) {
+            Picker("wizard.range", selection: wizardRangeSelection) {
+                ForEach(WizardRange.allCases) { range in
+                    Text(range.titleKey).tag(range)
+                }
             }
+            .pickerStyle(.segmented)
+            .frame(minWidth: 190, maxWidth: 240, alignment: .leading)
+            .disabled(!interactionGate.allowsOperationStart)
+            .accessibilityIdentifier("wizard.range")
+
+            Text(String(format: L("wizard.range.detail"), currentRangeDescription))
+                .font(.caption2)
+                .foregroundColor(DesignSystem.Colors.secondaryText)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("wizard.rangeDetail")
         }
-        .pickerStyle(.segmented)
-        .frame(minWidth: 190, maxWidth: 240, alignment: .leading)
-        .accessibilityIdentifier("wizard.range")
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var wizardRefreshButton: some View {
         Button {
-            loadSuggestions()
+            requestReload()
         } label: {
             wizardActionLabel(L("wizard.refresh"), systemImage: "arrow.clockwise")
         }
         .buttonStyle(.bordered)
-        .disabled(isLoading || isApplying)
+        .disabled(!interactionGate.allowsOperationStart)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("wizard.refresh")
     }
@@ -420,17 +488,33 @@ struct TaggingSetupWizardView: View {
                         }
                         .labelsHidden()
                         .frame(minWidth: 190, maxWidth: 260, alignment: .leading)
+                        .disabled(!interactionGate.allowsDraftMutation)
                     }
 
                     suggestionChoiceBlock(titleKey: "wizard.row.mode_label") {
-                        Picker("wizard.mode", selection: item.selectedMode) {
+                        Picker("wizard.mode", selection: modePickerBinding(for: item)) {
                             ForEach(AppTaggingMode.allCases) { mode in
                                 Text(LocalizedStringKey(mode.titleKey)).tag(mode)
                             }
                         }
                         .labelsHidden()
                         .frame(minWidth: 170, maxWidth: 240, alignment: .leading)
+                        .disabled(!interactionGate.allowsDraftMutation)
                     }
+                }
+
+                if let applyErrorMessage = item.wrappedValue.applyErrorMessage {
+                    HStack(alignment: .top, spacing: DesignSystem.Spacing.xs) {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .foregroundColor(DesignSystem.StatusTone.critical.color)
+
+                        Text(applyErrorMessage)
+                            .font(DesignSystem.Typography.caption)
+                            .foregroundColor(DesignSystem.Colors.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("wizard.row.applyError")
                 }
             }
             .help(item.wrappedValue.bundleId)
@@ -471,6 +555,13 @@ struct TaggingSetupWizardView: View {
                     if item.hasChanges {
                         StatusPill(L("wizard.row.changed"), systemImage: "pencil", tone: .info)
                     }
+                    if item.applyErrorMessage != nil {
+                        StatusPill(
+                            L("wizard.row.retry_needed"),
+                            systemImage: "arrow.clockwise.circle",
+                            tone: .critical
+                        )
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -497,13 +588,15 @@ struct TaggingSetupWizardView: View {
     }
 
     private func loadSuggestions() {
-        if isLoading { return }
+        guard interactionGate.allowsOperationStart else { return }
         isLoading = true
         statusMessage = nil
         statusIsError = false
+        loadErrorMessage = nil
 
-        let rangeMode = wizardRange.mode(for: appState.selectedDate)
-        let bounds = rangeMode.bounds(for: appState.selectedDate)
+        let requestedRange = wizardRange
+        let anchorDate = Date()
+        let bounds = requestedRange.dateRangeMode.bounds(for: anchorDate)
         let group = DispatchGroup()
         var fetchedTags: [TagRow] = []
         var mappings: [AppMappingRow] = []
@@ -547,15 +640,71 @@ struct TaggingSetupWizardView: View {
             self.isLoading = false
 
             if let firstError {
-                self.statusMessage = String(format: L("wizard.load_failed"), firstError.localizedDescription)
-                self.statusIsError = true
+                if let loadedRange = self.loadedRange {
+                    self.wizardRange = loadedRange
+                }
+                self.loadErrorMessage = UserFacingErrorMessage.loggedMessage(
+                    for: firstError,
+                    context: "Load tagging setup wizard failed",
+                    category: "db"
+                )
                 return
             }
 
             self.tags = fetchedTags.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
             self.suggestions = self.buildSuggestions(mappings: mappings, activities: activities)
+            self.loadedRange = requestedRange
+            self.loadErrorMessage = nil
             self.statusMessage = String(format: L("wizard.loaded"), self.suggestions.count)
             self.statusIsError = false
+        }
+    }
+
+    private var wizardRangeSelection: Binding<WizardRange> {
+        Binding(
+            get: { wizardRange },
+            set: { requestedRange in
+                guard interactionGate.allowsDraftMutation else { return }
+                guard requestedRange != wizardRange else { return }
+                if hasPendingChanges {
+                    pendingRangeChange = requestedRange
+                    showsDiscardChangesConfirmation = true
+                } else {
+                    wizardRange = requestedRange
+                    loadSuggestions()
+                }
+            }
+        )
+    }
+
+    private var currentRangeDescription: String {
+        wizardRange.dateRangeMode.displaySubtitle(for: Date())
+    }
+
+    private func requestReload() {
+        guard interactionGate.allowsOperationStart else { return }
+        if hasPendingChanges {
+            pendingRangeChange = nil
+            showsDiscardChangesConfirmation = true
+        } else {
+            loadSuggestions()
+        }
+    }
+
+    private func confirmDiscardAndReload() {
+        discardPendingSuggestionChanges()
+        if let pendingRangeChange {
+            wizardRange = pendingRangeChange
+        }
+        self.pendingRangeChange = nil
+        loadSuggestions()
+    }
+
+    private func discardPendingSuggestionChanges() {
+        for index in suggestions.indices {
+            suggestions[index].selectedTagId = suggestions[index].initialTagId
+            suggestions[index].selectedMode = suggestions[index].initialMode
+            suggestions[index].applyErrorMessage = nil
         }
     }
 
@@ -591,6 +740,7 @@ struct TaggingSetupWizardView: View {
     }
 
     private func applySuggestions() {
+        guard interactionGate.allowsOperationStart else { return }
         let pending = suggestions.filter { $0.hasChanges }
         guard !pending.isEmpty else {
             statusMessage = L("wizard.no_changes")
@@ -599,44 +749,78 @@ struct TaggingSetupWizardView: View {
         }
 
         isApplying = true
-        applyOne(items: pending, index: 0, applied: 0, failed: 0)
+        statusMessage = nil
+        statusIsError = false
+        let pendingMappingIDs = Set(pending.map(\.mappingId))
+        for index in suggestions.indices where pendingMappingIDs.contains(suggestions[index].mappingId) {
+            suggestions[index].applyErrorMessage = nil
+        }
+        applyOne(items: pending, index: 0, succeededMappingIDs: [], failureMessagesByMappingID: [:])
     }
 
-    private func applyOne(items: [WizardSuggestion], index: Int, applied: Int, failed: Int) {
+    private func applyOne(
+        items: [WizardSuggestion],
+        index: Int,
+        succeededMappingIDs: Set<Int64>,
+        failureMessagesByMappingID: [Int64: String]
+    ) {
         if index >= items.count {
-            isApplying = false
-            statusIsError = failed > 0
-            if applied > 0 {
-                TelemetryService.shared.increment("wizard_applied")
+            DispatchQueue.main.async {
+                let applied = succeededMappingIDs.count
+                let failed = items.count - applied
+                let appliedItemsByID = Dictionary(uniqueKeysWithValues: items.map { ($0.mappingId, $0) })
+                self.isApplying = false
+                self.statusIsError = failed > 0
+                if applied > 0 {
+                    TelemetryService.shared.increment("wizard_applied")
+                }
+                if failed > 0 {
+                    self.statusMessage = String(format: L("wizard.applied_partial"), applied, failed)
+                } else {
+                    self.statusMessage = String(format: L("wizard.applied"), applied)
+                }
+                for idx in self.suggestions.indices
+                    where succeededMappingIDs.contains(self.suggestions[idx].mappingId) {
+                    guard let appliedItem = appliedItemsByID[self.suggestions[idx].mappingId] else { continue }
+                    self.suggestions[idx].initialTagId = appliedItem.selectedTagId
+                    self.suggestions[idx].initialMode = appliedItem.selectedMode
+                    self.suggestions[idx].applyErrorMessage = nil
+                }
+                for idx in self.suggestions.indices {
+                    guard let message = failureMessagesByMappingID[self.suggestions[idx].mappingId] else { continue }
+                    self.suggestions[idx].applyErrorMessage = message
+                }
+                if applied > 0 {
+                    NotificationCenter.default.post(name: ActivityTracker.didRecordSessionNotification, object: nil)
+                }
             }
-            if failed > 0 {
-                statusMessage = String(format: L("wizard.applied_partial"), applied, failed)
-            } else {
-                statusMessage = String(format: L("wizard.applied"), applied)
-            }
-            for idx in suggestions.indices {
-                suggestions[idx].initialTagId = suggestions[idx].selectedTagId
-                suggestions[idx].initialMode = suggestions[idx].selectedMode
-            }
-            NotificationCenter.default.post(name: ActivityTracker.didRecordSessionNotification, object: nil)
             return
         }
 
         let item = items[index]
-        DatabaseService.shared.updateAppMappingTag(id: item.mappingId, tagId: item.selectedTagId) { tagResult in
-            switch tagResult {
+        DatabaseService.shared.updateAppMappingClassification(
+            id: item.mappingId,
+            tagId: item.selectedTagId,
+            mode: item.selectedMode
+        ) { result in
+            var nextSucceededMappingIDs = succeededMappingIDs
+            var nextFailureMessagesByMappingID = failureMessagesByMappingID
+            switch result {
             case .success:
-                DatabaseService.shared.updateAppMappingTaggingMode(id: item.mappingId, mode: item.selectedMode) { modeResult in
-                    switch modeResult {
-                    case .success:
-                        self.applyOne(items: items, index: index + 1, applied: applied + 1, failed: failed)
-                    case .failure:
-                        self.applyOne(items: items, index: index + 1, applied: applied, failed: failed + 1)
-                    }
-                }
-            case .failure:
-                self.applyOne(items: items, index: index + 1, applied: applied, failed: failed + 1)
+                nextSucceededMappingIDs.insert(item.mappingId)
+            case .failure(let error):
+                nextFailureMessagesByMappingID[item.mappingId] = UserFacingErrorMessage.loggedMessage(
+                    for: error,
+                    context: "Apply tagging setup classification failed for mapping id=\(item.mappingId)",
+                    category: "db"
+                )
             }
+            self.applyOne(
+                items: items,
+                index: index + 1,
+                succeededMappingIDs: nextSucceededMappingIDs,
+                failureMessagesByMappingID: nextFailureMessagesByMappingID
+            )
         }
     }
 
@@ -644,13 +828,38 @@ struct TaggingSetupWizardView: View {
         Binding(
             get: { item.wrappedValue.selectedTagId ?? unassignedTagId },
             set: { newValue in
+                guard interactionGate.allowsDraftMutation else { return }
                 item.wrappedValue.selectedTagId = newValue == unassignedTagId ? nil : newValue
+                item.wrappedValue.applyErrorMessage = nil
+            }
+        )
+    }
+
+    private func modePickerBinding(for item: Binding<WizardSuggestion>) -> Binding<AppTaggingMode> {
+        Binding(
+            get: { item.wrappedValue.selectedMode },
+            set: { newValue in
+                guard interactionGate.allowsDraftMutation else { return }
+                item.wrappedValue.selectedMode = newValue
+                item.wrappedValue.applyErrorMessage = nil
             }
         )
     }
 
     private var hasPendingChanges: Bool {
         suggestions.contains { $0.hasChanges }
+    }
+
+    private var departureProtection: PreferencesDepartureProtection {
+        PreferencesDepartureProtection(
+            hasUnsavedChanges: hasPendingChanges,
+            hasPresentedEditor: showsDiscardChangesConfirmation,
+            isBusy: isApplying
+        )
+    }
+
+    private func reportDepartureProtection() {
+        onDepartureProtectionChange(departureProtection)
     }
 
     private var pendingChangesCount: Int {
@@ -673,6 +882,9 @@ struct TaggingSetupWizardView: View {
     }
 
     private func suggestionTone(_ item: WizardSuggestion) -> DesignSystem.StatusTone {
+        if item.applyErrorMessage != nil {
+            return .critical
+        }
         if item.hasChanges {
             return .info
         }
@@ -717,6 +929,7 @@ private struct WizardSuggestion: Identifiable {
     var selectedTagId: Int64?
     var initialMode: AppTaggingMode
     var selectedMode: AppTaggingMode
+    var applyErrorMessage: String?
 
     init(
         mappingId: Int64,
@@ -737,6 +950,7 @@ private struct WizardSuggestion: Identifiable {
         self.selectedTagId = selectedTagId
         self.initialMode = initialMode
         self.selectedMode = selectedMode
+        self.applyErrorMessage = nil
     }
 
     var hasChanges: Bool {
@@ -746,6 +960,5 @@ private struct WizardSuggestion: Identifiable {
 
 #Preview {
     TaggingSetupWizardView()
-        .environmentObject(AppState.shared)
         .padding()
 }

@@ -34,6 +34,45 @@ extension DatabaseService {
             }
         }
     }
+
+    func fetchReviewNoteHistory(
+        rangeStart: Int64,
+        rangeEnd: Int64,
+        completion: @escaping (Result<[ReviewSnapshotNoteRow], Error>) -> Void
+    ) {
+        queue.async { [self] in
+            do {
+                guard rangeEnd > rangeStart else { throw ReviewDomainError.invalidRange }
+                try openDatabaseIfNeeded()
+                completion(.success(try fetchReviewNoteHistoryInternal(
+                    rangeStart: rangeStart,
+                    rangeEnd: rangeEnd
+                )))
+            } catch {
+                AppLogger.log("Fetch reviewed note history failed: \(error.localizedDescription)", category: "db")
+                completion(.failure(error))
+            }
+        }
+    }
+
+    /// Returns current saved-review leaves that still reference each live Note source.
+    /// Revisions replace their parent leaf, so one logical review is never double-counted.
+    func fetchCurrentReviewNoteReferenceCounts(
+        completion: @escaping (Result<[ReviewNoteReferenceCount], Error>) -> Void
+    ) {
+        queue.async { [self] in
+            do {
+                try openDatabaseIfNeeded()
+                completion(.success(try fetchCurrentReviewNoteReferenceCountsInternal()))
+            } catch {
+                AppLogger.log(
+                    "Fetch reviewed note reference counts failed: \(error.localizedDescription)",
+                    category: "db"
+                )
+                completion(.failure(error))
+            }
+        }
+    }
 }
 
 private extension DatabaseService {
@@ -44,7 +83,7 @@ private extension DatabaseService {
         let sql = """
         SELECT b.id, b.source_work_block_id, b.snapshot_id, b.start_time, b.end_time,
                b.title, b.tag_id, b.tag_name, b.source, b.evidence_summary_json,
-               s.evidence_deleted_at
+               s.evidence_deleted_at, s.notes_capture_version
         FROM ReviewSnapshotBlocks b
         JOIN ReviewSnapshots s ON s.id = b.snapshot_id
         WHERE b.start_time < ? AND b.end_time > ?
@@ -92,7 +131,11 @@ private extension DatabaseService {
                 tagName: workBlockHistoryNullableText(statement, index: 7),
                 source: source,
                 evidenceCount: evidenceCount,
-                evidenceDeleted: sqlite3_column_type(statement, 10) != SQLITE_NULL
+                evidenceDeleted: sqlite3_column_type(statement, 10) != SQLITE_NULL,
+                reviewNotesCaptureVersion: workBlockHistoryNullableInt64(
+                    statement,
+                    index: 11
+                ).map(Int.init)
             ))
         }
     }
@@ -157,7 +200,104 @@ private extension DatabaseService {
                 tagName: workBlockHistoryNullableText(statement, index: 5),
                 source: source,
                 evidenceCount: Int(sqlite3_column_int(statement, 7)),
-                evidenceDeleted: false
+                evidenceDeleted: false,
+                reviewNotesCaptureVersion: nil
+            ))
+        }
+    }
+
+    func fetchReviewNoteHistoryInternal(
+        rangeStart: Int64,
+        rangeEnd: Int64
+    ) throws -> [ReviewSnapshotNoteRow] {
+        let sql = """
+        SELECT n.id, n.snapshot_id, n.ordinal, n.kind, n.source_id,
+               n.source_start_time, n.source_end_time,
+               n.start_time, n.end_time, n.text
+        FROM ReviewSnapshotNotes n
+        JOIN ReviewSnapshots s ON s.id = n.snapshot_id
+        WHERE NOT EXISTS (
+            SELECT 1
+            FROM ReviewSnapshots child
+            WHERE child.revision_of_id = s.id
+        )
+          AND (
+              (n.kind = 'point' AND n.start_time >= ? AND n.start_time < ?)
+              OR
+              (n.kind = 'interval' AND n.start_time < ? AND n.end_time > ?)
+          )
+        ORDER BY n.start_time ASC, n.snapshot_id ASC, n.ordinal ASC, n.id ASC;
+        """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw DatabaseError.prepareFailed(sqliteErrorMessage(db), sql: sql)
+        }
+        defer { sqlite3_finalize(statement) }
+        try bind(sql: sql, result: sqlite3_bind_int64(statement, 1, rangeStart), detail: "point_range_start")
+        try bind(sql: sql, result: sqlite3_bind_int64(statement, 2, rangeEnd), detail: "point_range_end")
+        try bind(sql: sql, result: sqlite3_bind_int64(statement, 3, rangeEnd), detail: "interval_range_end")
+        try bind(sql: sql, result: sqlite3_bind_int64(statement, 4, rangeStart), detail: "interval_range_start")
+
+        var rows: [ReviewSnapshotNoteRow] = []
+        while true {
+            let result = sqlite3_step(statement)
+            if result == SQLITE_DONE { return rows }
+            guard result == SQLITE_ROW else {
+                throw DatabaseError.stepFailed(sqliteErrorMessage(db), sql: sql)
+            }
+            let kindRaw = sqlite3_column_text(statement, 3).map { String(cString: $0) } ?? ""
+            guard let kind = ReviewNoteKind(rawValue: kindRaw) else {
+                throw DatabaseError.unknown("Invalid reviewed note history kind: \(kindRaw)")
+            }
+            rows.append(ReviewSnapshotNoteRow(
+                id: sqlite3_column_int64(statement, 0),
+                snapshotId: sqlite3_column_int64(statement, 1),
+                ordinal: Int(sqlite3_column_int(statement, 2)),
+                kind: kind,
+                sourceID: sqlite3_column_int64(statement, 4),
+                sourceStartTime: sqlite3_column_int64(statement, 5),
+                sourceEndTime: workBlockHistoryNullableInt64(statement, index: 6),
+                startTime: sqlite3_column_int64(statement, 7),
+                endTime: workBlockHistoryNullableInt64(statement, index: 8),
+                text: sqlite3_column_text(statement, 9).map { String(cString: $0) } ?? ""
+            ))
+        }
+    }
+
+    func fetchCurrentReviewNoteReferenceCountsInternal() throws -> [ReviewNoteReferenceCount] {
+        let sql = """
+        SELECT n.kind, n.source_id, COUNT(*)
+        FROM ReviewSnapshotNotes n
+        JOIN ReviewSnapshots s ON s.id = n.snapshot_id
+        WHERE NOT EXISTS (
+            SELECT 1
+            FROM ReviewSnapshots child
+            WHERE child.revision_of_id = s.id
+        )
+        GROUP BY n.kind, n.source_id
+        ORDER BY n.kind ASC, n.source_id ASC;
+        """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw DatabaseError.prepareFailed(sqliteErrorMessage(db), sql: sql)
+        }
+        defer { sqlite3_finalize(statement) }
+
+        var rows: [ReviewNoteReferenceCount] = []
+        while true {
+            let result = sqlite3_step(statement)
+            if result == SQLITE_DONE { return rows }
+            guard result == SQLITE_ROW else {
+                throw DatabaseError.stepFailed(sqliteErrorMessage(db), sql: sql)
+            }
+            let kindRaw = sqlite3_column_text(statement, 0).map { String(cString: $0) } ?? ""
+            guard let kind = ReviewNoteKind(rawValue: kindRaw) else {
+                throw DatabaseError.unknown("Invalid reviewed note reference kind: \(kindRaw)")
+            }
+            rows.append(ReviewNoteReferenceCount(
+                kind: kind,
+                sourceID: sqlite3_column_int64(statement, 1),
+                savedReviewCount: Int(sqlite3_column_int64(statement, 2))
             ))
         }
     }

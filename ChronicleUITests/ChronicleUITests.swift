@@ -10,6 +10,38 @@ final class ChronicleUITests: XCTestCase {
         let appSupportRoot: URL
     }
 
+    private enum OnboardingStepID: String {
+        case value
+        case privacy
+        case ready
+    }
+
+    private enum OnboardingStepProgress {
+        case current
+        case viewed
+        case upcoming
+    }
+
+    private enum OnboardingHealthFixture: String {
+        case failed
+        case attention
+        case ready
+    }
+
+    private enum LaunchAtLoginFixture: String {
+        case disabled
+        case enabled
+        case requiresApproval
+    }
+
+    private enum ProductionLikeRuntimeFixture: String {
+        case automaticCaptureSuccess = "automatic-capture-success"
+        case automaticCaptureWriteFailure = "automatic-capture-write-failure"
+        case noEvents = "no-events"
+
+        var requiresAnchor: Bool { self != .noEvents }
+    }
+
     private var launchedApps: [XCUIApplication] = []
     private var workspaces: [Workspace] = []
     private var workspaceRoots: [URL] = []
@@ -43,7 +75,7 @@ final class ChronicleUITests: XCTestCase {
         try runPublicBetaSmoke(
             language: "en",
             appLanguageLabel: "App Language",
-            finishLabel: "Open Pending Review",
+            finishLabel: "Continue Without Check",
             verifyLanguageSwitch: true
         )
     }
@@ -52,7 +84,7 @@ final class ChronicleUITests: XCTestCase {
         try runPublicBetaSmoke(
             language: "zh-Hans",
             appLanguageLabel: "应用语言",
-            finishLabel: "打开待复盘",
+            finishLabel: "未检查，继续",
             verifyLanguageSwitch: false
         )
     }
@@ -91,6 +123,23 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Categories shape the daily log."].exists)
         XCTAssertFalse(app.staticTexts["Log structure"].exists)
 
+        let preferencesScroll = app.scrollViews["preferences.page.scroll"]
+        XCTAssertTrue(preferencesScroll.waitForExistence(timeout: 5))
+        let categoryDraft = app.textFields["tags.create.name"]
+        XCTAssertTrue(scroll(preferencesScroll, to: categoryDraft))
+        replaceText("Unsaved category", in: categoryDraft, app: app)
+        let supportSection = app.descendants(matching: .any)["preferences.section.support"]
+        XCTAssertTrue(supportSection.waitForExistence(timeout: 5))
+        clickElement(supportSection, in: app)
+        let keepEditing = app.buttons["preferences.navigation.keepEditing"]
+        XCTAssertTrue(
+            keepEditing.waitForExistence(timeout: 5),
+            "Leaving Settings must not silently discard a category draft."
+        )
+        clickElement(keepEditing, in: app)
+        XCTAssertTrue(categoryDraft.waitForExistence(timeout: 5))
+        XCTAssertEqual(categoryDraft.value as? String, "Unsaved category")
+
         app.terminate()
     }
 
@@ -107,6 +156,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts[surfaceLabel(english: "First-pass review", simplifiedChinese: "首次整理")].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts[surfaceLabel(english: "No pending changes", simplifiedChinese: "暂无待应用变更")].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["wizard.controls"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["wizard.rangeDetail"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.descendants(matching: .any)["wizard.outcomeStrip"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["wizard.outcome.item.review"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["wizard.outcome.item.sections"].exists)
@@ -119,6 +169,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["wizard.loadingPath.activity"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["wizard.loadingPath.tags"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["wizard.loadingPath.queue"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["wizard.row.applyError"].exists)
 
         app.terminate()
     }
@@ -177,18 +228,37 @@ final class ChronicleUITests: XCTestCase {
             route: "quickMarker",
             language: surfaceLanguage,
             workspace: workspace,
-            resetState: true
+            resetState: true,
+            quickMarkerUsesMinimumSize: true
         )
         app.launch()
 
         XCTAssertTrue(app.descendants(matching: .any)["quickMarker.workspace"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.radioGroups["quickMarker.mode"].waitForExistence(timeout: 5))
+        let quickMarkerField = app.textFields["quickMarker.text"]
+        XCTAssertTrue(waitUntil(timeout: 5) {
+            quickMarkerField.exists && quickMarkerField.isHittable
+        }, "The compact Quick Capture window must open with its composer visible.")
+        XCTAssertTrue(app.buttons["quickMarker.headerClose"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["quickMarker.contextSection"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["quickMarker.routeSection"].waitForExistence(timeout: 5))
+        let modeControl = app.radioGroups["quickMarker.mode"]
+        XCTAssertTrue(modeControl.waitForExistence(timeout: 5))
+        XCTAssertEqual(
+            modeControl.label,
+            surfaceLabel(english: "I want to", simplifiedChinese: "我要")
+        )
         XCTAssertTrue(app.staticTexts[surfaceLabel(english: "Common starters", simplifiedChinese: "常用开头")].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts[surfaceLabel(english: "6 prompts", simplifiedChinese: "6 个模板")].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["quickMarker.starter.decision"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["quickMarker.starter.takeaway"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["quickMarker.starter.question"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["quickMarker.starter.blocked"].waitForExistence(timeout: 5))
+        let quickMarkerScroll = app.scrollViews["quickMarker.scroll"]
+        XCTAssertTrue(quickMarkerScroll.waitForExistence(timeout: 5))
+        XCTAssertTrue(scroll(
+            quickMarkerScroll,
+            to: app.buttons["quickMarker.starter.blocked"],
+            deltaY: -160
+        ))
+        XCTAssertTrue(app.buttons["quickMarker.starter.question"].exists)
         XCTAssertTrue(app.staticTexts[surfaceLabel(english: "No reusable entries yet", simplifiedChinese: "还没有可复用记录")].waitForExistence(timeout: 5))
         XCTAssertFalse(app.descendants(matching: .any)["quickMarker.recentEmpty.path"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["quickMarker.headerProgress"].exists)
@@ -200,8 +270,11 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Pick starter"].exists)
         XCTAssertFalse(app.staticTexts["Reuse next"].exists)
 
-        clickElement(app.buttons["quickMarker.starter.decision"], in: app)
-        let quickMarkerTextField = app.textFields.firstMatch
+        quickMarkerScroll.scroll(byDeltaX: 0, deltaY: 4_000)
+        let decisionStarter = app.buttons["quickMarker.starter.decision"]
+        XCTAssertTrue(waitUntil(timeout: 5) { decisionStarter.isHittable })
+        clickElement(decisionStarter, in: app)
+        let quickMarkerTextField = quickMarkerField
         XCTAssertTrue(quickMarkerTextField.waitForExistence(timeout: 5))
         XCTAssertTrue(
             String(describing: quickMarkerTextField.value ?? "").contains(
@@ -233,29 +306,180 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(relabeledStarterText.contains(surfaceLabel(english: "Takeaway: ship fix", simplifiedChinese: "要点：ship fix")))
         XCTAssertFalse(relabeledStarterText.contains(surfaceLabel(english: "Decision: ship fix", simplifiedChinese: "决策：ship fix")))
 
+        let submit = app.buttons["quickMarker.submit"]
+        XCTAssertTrue(waitUntil(timeout: 5) { submit.exists && submit.isEnabled })
+        clickElement(submit, in: app)
+
+        let status = app.descendants(matching: .any)["quickMarker.status"]
+        XCTAssertTrue(status.waitForExistence(timeout: 10))
+        let statusMessage = app.descendants(matching: .any)["quickMarker.status.message"]
+        XCTAssertTrue(statusMessage.waitForExistence(timeout: 5))
+        XCTAssertTrue(statusMessage.isHittable, "Capture feedback must remain visible at the minimum window size.")
+        let savedTitle = surfaceLabel(english: "Captured", simplifiedChinese: "已记录")
+        XCTAssertEqual(
+            statusMessage.label.components(separatedBy: savedTitle).count - 1,
+            1,
+            "The capture outcome title must be announced exactly once."
+        )
+        let openNotes = app.buttons["quickMarker.openNotes"]
+        XCTAssertTrue(openNotes.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["quickMarker.setLogFolder"].waitForExistence(timeout: 5))
+
+        clickElement(openNotes, in: app)
+        XCTAssertTrue(app.descendants(matching: .any)["notes.page"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.descendants(matching: .any)["timeline.workBlocks.page"].exists)
+        XCTAssertTrue(app.staticTexts[relabeledStarterText].waitForExistence(timeout: 5))
+
         app.terminate()
     }
 
     func testPopoverControllerSmoke() throws {
         let workspace = try makeWorkspace(language: surfaceLanguage)
-        let app = makeApp(
+        var app = makeApp(
             route: "popover",
             language: surfaceLanguage,
             workspace: workspace,
-            resetState: true
+            resetState: true,
+            idleSuppression: "media"
         )
         app.launch()
 
         XCTAssertTrue(app.descendants(matching: .any)["popover.controller"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.descendants(matching: .any)["popover.tracking"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["popover.currentApp"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["popover.todaySummary"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["popover.todaySummary.openTimeline"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["popover.dailyLog"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["popover.dailyLog.action"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["popover.pendingReview"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.descendants(matching: .any)["popover.pendingReview.count"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["popover.openPendingReview"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["popover.quickNote"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["popover.manualWork"].waitForExistence(timeout: 5))
+        let pendingReviewCount = app.descendants(matching: .any)["popover.pendingReview.count"]
+        XCTAssertTrue(pendingReviewCount.waitForExistence(timeout: 5))
+        let openPendingReview = app.buttons["popover.openPendingReview"]
+        let quickNote = app.buttons["popover.quickNote"]
+        let manualWork = app.buttons["popover.manualWork"]
+        XCTAssertEqual(
+            String(describing: pendingReviewCount.value ?? ""),
+            surfaceLabel(english: "0 work blocks pending review", simplifiedChinese: "0 个工作块待复盘")
+        )
+        XCTAssertFalse(openPendingReview.exists, "An empty review queue must not present a dead-end primary action.")
+        XCTAssertTrue(quickNote.waitForExistence(timeout: 5))
+        XCTAssertTrue(manualWork.waitForExistence(timeout: 5))
+        XCTAssertTrue(quickNote.isHittable, "Quick Note must remain on the standard popover first screen")
+        XCTAssertTrue(manualWork.isHittable, "Manual Work must remain on the standard popover first screen")
+        let expectedZeroDuration = surfaceLabel(english: "0 min", simplifiedChinese: "0 分钟")
+        let activeDuration = app.descendants(matching: .any)["popover.todaySummary.active"]
+        let idleDuration = app.descendants(matching: .any)["popover.todaySummary.idle"]
+        XCTAssertTrue(activeDuration.waitForExistence(timeout: 5))
+        XCTAssertTrue(idleDuration.waitForExistence(timeout: 5))
+        XCTAssertEqual(
+            app.staticTexts.matching(
+                NSPredicate(
+                    format: "label == %@ OR value == %@",
+                    expectedZeroDuration,
+                    expectedZeroDuration
+                )
+            ).count,
+            2
+        )
+
+        clickElement(quickNote, in: app)
+        let controllerQuickMarkerField = app.textFields["quickMarker.text"]
+        XCTAssertTrue(controllerQuickMarkerField.waitForExistence(timeout: 5))
+        XCTAssertTrue(controllerQuickMarkerField.isHittable)
+        XCTAssertTrue(waitUntil(timeout: 5) { hasKeyboardFocus(controllerQuickMarkerField) })
+        pasteFocusedText("First focus probe", app: app)
+        XCTAssertTrue(
+            waitUntil(timeout: 5) {
+                String(describing: controllerQuickMarkerField.value ?? "") == "First focus probe"
+            },
+            "The production Quick Capture panel must autofocus without an extra click."
+        )
+        clickElement(app.buttons["quickMarker.clearText"], in: app)
+        let controllerQuickMarkerScroll = app.descendants(matching: .any)["quickMarker.scroll"]
+        XCTAssertTrue(controllerQuickMarkerScroll.waitForExistence(timeout: 5))
+        for deltaY in [CGFloat(800), CGFloat(800), CGFloat(800), CGFloat(-800), CGFloat(-800), CGFloat(-800)]
+        where controllerQuickMarkerField.isHittable {
+            controllerQuickMarkerScroll.scroll(byDeltaX: 0, deltaY: deltaY)
+        }
+        XCTAssertFalse(
+            controllerQuickMarkerField.isHittable,
+            "The reopen regression must begin from a deliberately scrolled-away composer."
+        )
+        clickElement(app.buttons["quickMarker.headerClose"], in: app)
+        XCTAssertTrue(waitUntil(timeout: 5) { !controllerQuickMarkerField.exists })
+
+        clickElement(quickNote, in: app)
+        XCTAssertTrue(controllerQuickMarkerField.waitForExistence(timeout: 5))
+        XCTAssertTrue(controllerQuickMarkerField.isHittable)
+        XCTAssertTrue(waitUntil(timeout: 5) { hasKeyboardFocus(controllerQuickMarkerField) })
+        pasteFocusedText("Reopen focus probe", app: app)
+        XCTAssertTrue(
+            waitUntil(timeout: 5) {
+                String(describing: controllerQuickMarkerField.value ?? "") == "Reopen focus probe"
+            },
+            "Reopening the production Quick Capture panel must restore keyboard focus."
+        )
+        clickElement(app.buttons["quickMarker.clearText"], in: app)
+        clickElement(app.buttons["quickMarker.headerClose"], in: app)
+        XCTAssertTrue(waitUntil(timeout: 5) { !controllerQuickMarkerField.exists })
+
+        clickElement(manualWork, in: app)
+        let popoverManualTitle = app.textFields["manualBlock.title"]
+        XCTAssertTrue(popoverManualTitle.waitForExistence(timeout: 5))
+        let popoverManualHeading = app.descendants(matching: .any)["manualBlock.heading"]
+        XCTAssertTrue(popoverManualHeading.waitForExistence(timeout: 5))
+        XCTAssertEqual(
+            popoverManualHeading.label,
+            surfaceLabel(
+                english: "Add work away from this Mac",
+                simplifiedChinese: "补充不在这台 Mac 上的工作"
+            )
+        )
+        XCTAssertEqual(
+            app.buttons["manualBlock.cancel"].label,
+            surfaceLabel(english: "Cancel", simplifiedChinese: "取消")
+        )
+        replaceText("Popover pending review smoke", in: popoverManualTitle, app: app)
+        let popoverManualSave = app.buttons["manualBlock.save"]
+        XCTAssertTrue(waitUntil(timeout: 5) { popoverManualSave.exists && popoverManualSave.isEnabled })
+        clickElement(popoverManualSave, in: app)
+        XCTAssertTrue(app.descendants(matching: .any)["pendingReview.status"].waitForExistence(timeout: 10))
+        app.terminate()
+        XCTAssertTrue(waitUntil(timeout: 5) { app.state == .notRunning })
+
+        app = makeApp(
+            route: "popover",
+            language: surfaceLanguage,
+            workspace: workspace,
+            resetState: false,
+            idleSuppression: "media"
+        )
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["popover.controller"].waitForExistence(timeout: 10))
+        let populatedOpenPendingReview = app.buttons["popover.openPendingReview"]
+        XCTAssertTrue(populatedOpenPendingReview.waitForExistence(timeout: 5))
+        XCTAssertTrue(populatedOpenPendingReview.isHittable, "Pending Review must be prominent when work is waiting.")
+        XCTAssertTrue(app.buttons["popover.quickNote"].isHittable)
+        XCTAssertTrue(app.buttons["popover.manualWork"].isHittable)
+
         XCTAssertTrue(app.buttons["popover.toggleTracking"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["popover.openSettings"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["popover.idleSuppression"].waitForExistence(timeout: 5))
+        XCTAssertTrue(
+            app.descendants(matching: .any)["popover.idleSuppression.reason.media"]
+                .waitForExistence(timeout: 5)
+        )
+        let reviewIdleSettings = app.buttons["popover.idleSuppression.review"]
+        XCTAssertTrue(reviewIdleSettings.waitForExistence(timeout: 5))
+        XCTAssertEqual(
+            reviewIdleSettings.label,
+            surfaceLabel(english: "Review Idle Settings", simplifiedChinese: "检查空闲设置")
+        )
+        clickElement(reviewIdleSettings, in: app)
+        XCTAssertTrue(
+            app.descendants(matching: .any)["preferences.advancedTracking.idleLiveStatus"]
+                .waitForExistence(timeout: 10)
+        )
         XCTAssertFalse(app.descendants(matching: .any)["popover.commandCenter"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["popover.positioning"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["popover.commandCenter.flow"].exists)
@@ -273,21 +497,258 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["popover.captureHealth"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["popover.privacyGuardrail"].exists)
         app.terminate()
+
+        let captureFailureWorkspace = try makeWorkspace(language: surfaceLanguage)
+        app = makeApp(
+            route: "popover",
+            language: surfaceLanguage,
+            workspace: captureFailureWorkspace,
+            resetState: true,
+            captureWriteFailureCount: 1
+        )
+        app.launch()
+
+        let captureFailure = app.buttons["popover.captureSaveFailure"]
+        XCTAssertTrue(captureFailure.waitForExistence(timeout: 10))
+        XCTAssertEqual(
+            captureFailure.label,
+            surfaceLabel(
+                english: "Some activity was not saved. Open App Health",
+                simplifiedChinese: "部分活动未能保存。打开应用健康"
+            )
+        )
+        XCTAssertFalse(
+            captureFailure.label.contains(
+                surfaceLabel(english: "Tracking is running", simplifiedChinese: "追踪进行中")
+            ),
+            "A failed capture write must never retain the green recording claim."
+        )
+        let openCaptureHealth = app.buttons["popover.captureHealth"]
+        XCTAssertTrue(openCaptureHealth.waitForExistence(timeout: 5))
+        clickElement(openCaptureHealth, in: app)
+        XCTAssertTrue(app.descendants(matching: .any)["selfCheck.page"].waitForExistence(timeout: 10))
+        app.terminate()
     }
 
     func testArchiveStartupFailureRecoverySurfaceSmoke() throws {
+        // REC-001 production-like pre-Defaults recovery journey. This launch executes the real
+        // archive preparation failure path before AppState or defaults-backed UI may exist.
+        let recoveryWorkspace = try makeWorkspace(language: surfaceLanguage)
+        let diagnosticsURL = recoveryWorkspace.exportRoot
+            .appendingPathComponent("rec-001-startup-diagnostics.json", isDirectory: false)
+        let invalidPortableArchiveURL = recoveryWorkspace.root
+            .appendingPathComponent("rec-001-invalid-source.chroniclearchive", isDirectory: false)
+        let privateSentinel = "REC001_PRIVATE_SENTINEL_\(UUID().uuidString)"
+        try Data(String(repeating: privateSentinel, count: 4).utf8).write(
+            to: invalidPortableArchiveURL,
+            options: .atomic
+        )
+
+        let recoveryApp = makeApp(
+            route: nil,
+            language: surfaceLanguage,
+            workspace: recoveryWorkspace,
+            resetState: true,
+            productionLikeRuntimeFixture: .noEvents,
+            preDefaultsStartupFailure: true,
+            preDefaultsDiagnosticsURL: diagnosticsURL,
+            preDefaultsPortableArchiveURL: invalidPortableArchiveURL,
+            clearDefaultsOnTerminate: false
+        )
+        recoveryApp.launch()
+
+        let recoveryRoot = recoveryApp.descendants(matching: .any)["startupRecovery.root"]
+        XCTAssertTrue(recoveryRoot.waitForExistence(timeout: 15))
+        let recoveryActions = [
+            (
+                identifier: "startupRecovery.retry",
+                english: "Retry",
+                simplifiedChinese: "重试"
+            ),
+            (
+                identifier: "startupRecovery.exportDiagnostics",
+                english: "Export Startup Diagnostics…",
+                simplifiedChinese: "导出启动诊断…"
+            ),
+            (
+                identifier: "startupRecovery.restorePortableArchive",
+                english: "Restore from Portable Archive…",
+                simplifiedChinese: "从便携式档案恢复…"
+            ),
+            (
+                identifier: "startupRecovery.quit",
+                english: "Quit",
+                simplifiedChinese: "退出"
+            )
+        ]
+        for action in recoveryActions {
+            let button = recoveryApp.buttons[action.identifier]
+            XCTAssertTrue(button.waitForExistence(timeout: 5), "Missing \(action.identifier).")
+            XCTAssertEqual(
+                button.label,
+                surfaceLabel(
+                    english: action.english,
+                    simplifiedChinese: action.simplifiedChinese
+                )
+            )
+        }
+        XCTAssertTrue(recoveryApp.buttons["startupRecovery.restorePortableArchive"].isEnabled)
+
+        let privacyNote = recoveryApp.descendants(matching: .any)[
+            "startupRecovery.diagnosticsPrivacy"
+        ]
+        XCTAssertTrue(privacyNote.waitForExistence(timeout: 5))
+        XCTAssertTrue(
+            privacyNote.label.contains(
+                surfaceLabel(
+                    english: "Startup diagnostics contain only the generation time, app version/build/identifier, macOS version, sandbox status, safe failure stage, attempt count, and available recovery options. They contain no filesystem paths, usernames, keys, archive content, observed app names, or window titles.",
+                    simplifiedChinese: "启动诊断仅包含生成时间、应用版本/构建/标识、macOS 版本、沙盒状态、安全失败阶段、尝试次数和可用恢复选项；不会包含文件路径、用户名、密钥、档案内容、采集到的应用名称或窗口标题。"
+                )
+            )
+        )
+
+        for forbiddenSurface in [
+            "popover.controller",
+            "popover.archiveUnavailable",
+            "dashboard.sidebar.header",
+            "dashboard.archiveUnavailable",
+            "onboarding.header",
+            "onboarding.page.value"
+        ] {
+            XCTAssertFalse(
+                recoveryApp.descendants(matching: .any)[forbiddenSurface].exists,
+                "Pre-Defaults recovery must not instantiate \(forbiddenSurface)."
+            )
+        }
+
+        // REC-001 direct diagnostics action: no save panel, but the production encoder/writer run.
+        clickElement(recoveryApp.buttons["startupRecovery.exportDiagnostics"], in: recoveryApp)
+        let recoveryStatus = recoveryApp.descendants(matching: .any)["startupRecovery.status"]
+        let exportSucceeded = waitUntil(timeout: 15) {
+            recoveryStatus.exists
+                && recoveryStatus.label == self.surfaceLabel(
+                    english: "Startup diagnostics were exported safely.",
+                    simplifiedChinese: "启动诊断已安全导出。"
+                )
+                && FileManager.default.fileExists(atPath: diagnosticsURL.path)
+        }
+        XCTAssertTrue(exportSucceeded, "Startup diagnostics did not finish safely.")
+
+        let diagnosticsData = try Data(contentsOf: diagnosticsURL)
+        let diagnostics = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: diagnosticsData) as? [String: Any]
+        )
+        XCTAssertEqual(Set(diagnostics.keys), Set(["schemaVersion", "metadata", "context"]))
+        XCTAssertEqual(diagnostics["schemaVersion"] as? Int, 1)
+        let metadata = try XCTUnwrap(diagnostics["metadata"] as? [String: Any])
+        XCTAssertEqual(
+            Set(metadata.keys),
+            Set([
+                "generatedAt",
+                "appVersion",
+                "appBuild",
+                "bundleIdentifier",
+                "operatingSystem",
+                "sandboxed"
+            ])
+        )
+        let operatingSystem = try XCTUnwrap(metadata["operatingSystem"] as? [String: Any])
+        XCTAssertEqual(
+            Set(operatingSystem.keys),
+            Set(["majorVersion", "minorVersion", "patchVersion"])
+        )
+        let context = try XCTUnwrap(diagnostics["context"] as? [String: Any])
+        XCTAssertEqual(
+            Set(context.keys),
+            Set(["stageCode", "attempt", "portableRecoveryOffered"])
+        )
+        XCTAssertEqual(context["stageCode"] as? String, "archive_preparation_failed")
+        XCTAssertEqual(context["attempt"] as? Int, 1)
+        XCTAssertEqual(context["portableRecoveryOffered"] as? Bool, true)
+        let diagnosticsText = String(decoding: diagnosticsData, as: UTF8.self)
+        for forbiddenValue in [
+            recoveryWorkspace.root.path,
+            recoveryWorkspace.root.lastPathComponent,
+            invalidPortableArchiveURL.path,
+            privateSentinel
+        ] {
+            XCTAssertFalse(
+                diagnosticsText.contains(forbiddenValue),
+                "Startup diagnostics leaked a workspace-bound private value."
+            )
+        }
+
+        // REC-001 direct restore action: select a real ordinary invalid file, then inspect it.
+        clickElement(
+            recoveryApp.buttons["startupRecovery.restorePortableArchive"],
+            in: recoveryApp
+        )
+        let passphrase = recoveryApp.secureTextFields["startupRecovery.passphrase"]
+        XCTAssertTrue(passphrase.waitForExistence(timeout: 5))
+        clickElement(passphrase, in: recoveryApp)
+        pasteFocusedText("correct horse battery staple", app: recoveryApp)
+        let inspectArchive = recoveryApp.buttons["startupRecovery.inspectPortableArchive"]
+        XCTAssertTrue(waitUntil(timeout: 5) { inspectArchive.exists && inspectArchive.isEnabled })
+        clickElement(inspectArchive, in: recoveryApp)
+        let inspectionFailed = waitUntil(timeout: 15) {
+            recoveryStatus.exists
+                && recoveryStatus.label == self.surfaceLabel(
+                    english: "The selected portable archive could not be verified. Nothing was installed.",
+                    simplifiedChinese: "无法验证所选便携式档案。文件未被安装。"
+                )
+        }
+        XCTAssertTrue(inspectionFailed, "Invalid portable archive did not fail safely.")
+        XCTAssertFalse(recoveryStatus.label.contains(privateSentinel))
+        XCTAssertFalse(recoveryStatus.label.contains(recoveryWorkspace.root.path))
+
+        clickElement(recoveryApp.buttons["startupRecovery.cancelRestore"], in: recoveryApp)
+        let retryButton = recoveryApp.buttons["startupRecovery.retry"]
+        XCTAssertTrue(retryButton.waitForExistence(timeout: 5))
+        clickElement(retryButton, in: recoveryApp)
+        let retryRemainedBlocked = waitUntil(timeout: 15) {
+            recoveryRoot.exists
+                && recoveryStatus.exists
+                && recoveryStatus.label == self.surfaceLabel(
+                    english: "The archive still could not start safely. You can retry again or choose another recovery option.",
+                    simplifiedChinese: "档案仍无法安全启动。你可以再次重试或选择其他恢复方式。"
+                )
+        }
+        XCTAssertTrue(retryRemainedBlocked, "Injected retry unexpectedly crossed the startup gate.")
+        XCTAssertFalse(recoveryApp.descendants(matching: .any)["popover.controller"].exists)
+        XCTAssertFalse(recoveryApp.descendants(matching: .any)["dashboard.sidebar.header"].exists)
+        XCTAssertFalse(recoveryApp.descendants(matching: .any)["onboarding.header"].exists)
+
+        let quitButton = recoveryApp.buttons["startupRecovery.quit"]
+        XCTAssertTrue(quitButton.waitForExistence(timeout: 5))
+        clickElement(quitButton, in: recoveryApp)
+        XCTAssertTrue(
+            waitUntil(timeout: 10) { recoveryApp.state == .notRunning },
+            "Startup recovery Quit did not terminate Chronicle."
+        )
+
+        // Preserve the established post-Defaults three-surface archive-unavailable coverage.
         let workspace = try makeWorkspace(language: surfaceLanguage)
         let app = makeApp(
             route: "popover",
             language: surfaceLanguage,
             workspace: workspace,
             resetState: true,
+            useSystemPanels: true,
             archiveStartupFailure: true
         )
         app.launch()
 
         XCTAssertTrue(app.descendants(matching: .any)["popover.archiveUnavailable"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["popover.retryArchive"].waitForExistence(timeout: 5))
+        let popoverRestore = app.buttons["popover.restorePortableArchive"]
+        XCTAssertTrue(popoverRestore.waitForExistence(timeout: 5))
+        XCTAssertEqual(
+            popoverRestore.label,
+            surfaceLabel(
+                english: "Restore from Portable Archive…",
+                simplifiedChinese: "从便携式档案恢复…"
+            )
+        )
         XCTAssertEqual(
             app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "UI_TEST_MIGRATION_SENTINEL")).count,
             0
@@ -295,8 +756,163 @@ final class ChronicleUITests: XCTestCase {
         let quickNote = app.buttons["popover.quickNote"]
         XCTAssertTrue(quickNote.waitForExistence(timeout: 5))
         XCTAssertFalse(quickNote.isEnabled)
+        assertPortableArchiveRecoveryRoute(in: app, entry: popoverRestore)
 
         app.terminate()
+
+        let dashboardWorkspace = try makeWorkspace(language: surfaceLanguage)
+        let dashboardApp = makeApp(
+            route: "dashboard",
+            language: surfaceLanguage,
+            workspace: dashboardWorkspace,
+            resetState: true,
+            useSystemPanels: true,
+            archiveStartupFailure: true
+        )
+        dashboardApp.launch()
+
+        XCTAssertTrue(
+            dashboardApp.descendants(matching: .any)["dashboard.archiveUnavailable"]
+                .waitForExistence(timeout: 10)
+        )
+        XCTAssertTrue(dashboardApp.buttons["dashboard.retryArchive"].waitForExistence(timeout: 5))
+        for pageIdentifier in [
+            "pendingReview.page",
+            "timeline.workBlocks.page",
+            "notes.page",
+            "insights.workBlocks.page",
+            "integrations.page"
+        ] {
+            XCTAssertFalse(
+                dashboardApp.descendants(matching: .any)[pageIdentifier].exists,
+                "Archive recovery must not instantiate data page \(pageIdentifier)."
+            )
+        }
+        XCTAssertFalse(dashboardApp.buttons["dashboard.toolbar.quickCapture"].isEnabled)
+        XCTAssertFalse(dashboardApp.buttons["dashboard.toolbar.pendingReview"].isEnabled)
+        XCTAssertFalse(dashboardApp.buttons["dashboard.sidebar.quickNote"].isEnabled)
+        XCTAssertFalse(dashboardApp.buttons["dashboard.sidebar.manualWork"].isEnabled)
+        assertPortableArchiveRecoveryRoute(
+            in: dashboardApp,
+            entry: dashboardApp.buttons["dashboard.restorePortableArchive"]
+        )
+
+        dashboardApp.terminate()
+
+        let onboardingWorkspace = try makeWorkspace(language: surfaceLanguage)
+        let onboardingApp = makeApp(
+            route: "welcome",
+            language: surfaceLanguage,
+            workspace: onboardingWorkspace,
+            resetState: true,
+            useSystemPanels: true,
+            archiveStartupFailure: true
+        )
+        onboardingApp.launch()
+
+        let recommendedDefaults = onboardingApp.buttons["onboarding.skipSetup"]
+        XCTAssertTrue(recommendedDefaults.waitForExistence(timeout: 10))
+        clickElement(recommendedDefaults, in: onboardingApp)
+
+        XCTAssertTrue(onboardingApp.descendants(matching: .any)["onboarding.ready.health"].waitForExistence(timeout: 5))
+        XCTAssertTrue(onboardingApp.buttons["onboarding.ready.health.retryArchive"].waitForExistence(timeout: 5))
+        XCTAssertTrue(onboardingApp.buttons["onboarding.ready.health.details"].waitForExistence(timeout: 5))
+        XCTAssertTrue(onboardingApp.buttons["onboarding.ready.openRecovery"].waitForExistence(timeout: 5))
+        XCTAssertFalse(onboardingApp.buttons["onboarding.finish"].exists)
+        XCTAssertTrue(
+            onboardingApp.descendants(matching: .any)["onboarding.header"].label.contains(
+                surfaceLabel(english: "Restore your archive before capture", simplifiedChinese: "请先恢复档案，再开始采集")
+            )
+        )
+        XCTAssertEqual(
+            onboardingApp.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "UI_TEST_MIGRATION_SENTINEL")).count,
+            0
+        )
+        assertPortableArchiveRecoveryRoute(
+            in: onboardingApp,
+            entry: onboardingApp.buttons["onboarding.ready.openRecovery"]
+        )
+
+        onboardingApp.terminate()
+    }
+
+    func testArchiveRecoveryNoticeOpensAppHealthAndDoesNotRepeatAfterAcknowledgement() throws {
+        let workspace = try makeWorkspace(language: surfaceLanguage)
+        let firstLaunch = makeApp(
+            route: "dashboard",
+            language: surfaceLanguage,
+            workspace: workspace,
+            resetState: true,
+            archiveRecoveryNotice: true,
+            clearDefaultsOnTerminate: false
+        )
+        firstLaunch.launch()
+
+        XCTAssertTrue(
+            firstLaunch.descendants(matching: .any)["archive.recoveryNotice"]
+                .waitForExistence(timeout: 10)
+        )
+        XCTAssertTrue(
+            firstLaunch.staticTexts[
+                surfaceLabel(
+                    english: "Previous history restored",
+                    simplifiedChinese: "已恢复之前可用的历史"
+                )
+            ].waitForExistence(timeout: 5)
+        )
+        XCTAssertFalse(
+            firstLaunch.descendants(matching: .any)["dashboard.archiveUnavailable"].exists
+        )
+        XCTAssertTrue(firstLaunch.buttons["dashboard.toolbar.quickCapture"].isEnabled)
+        XCTAssertTrue(
+            firstLaunch.buttons["archive.recoveryNotice.reviewHistory"]
+                .waitForExistence(timeout: 5)
+        )
+        XCTAssertTrue(
+            firstLaunch.buttons["archive.recoveryNotice.dismiss"]
+                .waitForExistence(timeout: 5)
+        )
+
+        let openHealth = firstLaunch.buttons["archive.recoveryNotice.openHealth"]
+        XCTAssertTrue(openHealth.waitForExistence(timeout: 5))
+        clickElement(openHealth, in: firstLaunch)
+        XCTAssertTrue(
+            firstLaunch.descendants(matching: .any)["selfCheck.page"]
+                .waitForExistence(timeout: 10)
+        )
+        let repairGroupTitle = firstLaunch.descendants(matching: .any)[
+            "selfCheck.actions.repair.title"
+        ]
+        XCTAssertTrue(repairGroupTitle.waitForExistence(timeout: 5))
+        XCTAssertEqual(
+            String(describing: repairGroupTitle.value ?? ""),
+            surfaceLabel(english: "Check and repair", simplifiedChinese: "检查与修复")
+        )
+        XCTAssertFalse(
+            firstLaunch.descendants(matching: .any)["archive.recoveryNotice"].exists
+        )
+        firstLaunch.terminate()
+
+        let acknowledgedRelaunch = makeApp(
+            route: "dashboard",
+            language: surfaceLanguage,
+            workspace: workspace,
+            resetState: false,
+            archiveRecoveryNotice: true
+        )
+        acknowledgedRelaunch.launch()
+
+        XCTAssertTrue(
+            acknowledgedRelaunch.descendants(matching: .any)["pendingReview.page"]
+                .waitForExistence(timeout: 10)
+        )
+        XCTAssertFalse(
+            acknowledgedRelaunch.descendants(matching: .any)["archive.recoveryNotice"].exists
+        )
+        XCTAssertFalse(
+            acknowledgedRelaunch.descendants(matching: .any)["dashboard.archiveUnavailable"].exists
+        )
+        acknowledgedRelaunch.terminate()
     }
 
     func testDashboardPendingReviewSmoke() throws {
@@ -328,10 +944,15 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertFalse(app.buttons["dashboard.sidebar.quickLog"].exists)
 
         XCTAssertTrue(app.descendants(matching: .any)["pendingReview.page"].waitForExistence(timeout: 10))
+        XCTAssertTrue(
+            app.windows[
+                surfaceLabel(english: "Chronicle — Pending Review", simplifiedChinese: "Chronicle — 待复盘")
+            ].waitForExistence(timeout: 5),
+            "Pending Review should own the main-window title"
+        )
         XCTAssertTrue(app.staticTexts[surfaceLabel(english: "Pending Review", simplifiedChinese: "待复盘")].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["pendingReview.refresh"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["pendingReview.addManualBlock"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.descendants(matching: .any)["pendingReview.empty"].waitForExistence(timeout: 10))
         let resumeTracking = app.buttons["pendingReview.empty.resumeTracking"]
         XCTAssertTrue(resumeTracking.waitForExistence(timeout: 5))
         clickElement(resumeTracking, in: app)
@@ -345,7 +966,15 @@ final class ChronicleUITests: XCTestCase {
         replaceText("Pending review draft smoke", in: manualBlockTitle, app: app)
         let manualBlockSave = app.buttons["manualBlock.save"]
         XCTAssertTrue(waitUntil(timeout: 5) { manualBlockSave.exists && manualBlockSave.isEnabled })
-        clickElement(manualBlockSave, in: app)
+
+        app.typeKey("2", modifierFlags: [.command])
+        XCTAssertTrue(
+            manualBlockTitle.waitForExistence(timeout: 5),
+            "A presented Pending Review editor must remain open during section shortcuts"
+        )
+        XCTAssertFalse(app.descendants(matching: .any)["timeline.workBlocks.page"].exists)
+
+        manualBlockSave.doubleClick()
 
         let workBlockTitle = app.textFields.matching(
             NSPredicate(
@@ -355,12 +984,77 @@ final class ChronicleUITests: XCTestCase {
             )
         ).firstMatch
         XCTAssertTrue(workBlockTitle.waitForExistence(timeout: 10))
+        XCTAssertEqual(
+            app.textFields.matching(
+                NSPredicate(
+                    format: "identifier BEGINSWITH %@ AND identifier ENDSWITH %@",
+                    "workBlock.",
+                    ".title"
+                )
+            ).count,
+            1,
+            "A repeated save gesture must create exactly one manual work block"
+        )
 
         let completeReview = app.buttons["review.complete"]
         XCTAssertTrue(completeReview.waitForExistence(timeout: 5))
+        XCTAssertEqual(
+            completeReview.label,
+            surfaceLabel(english: "Complete Review", simplifiedChinese: "完成复盘")
+        )
         XCTAssertTrue(waitUntil(timeout: 5) { completeReview.isEnabled })
         let saveEditsPrompt = app.descendants(matching: .any)["pendingReview.complete.saveEdits"]
         XCTAssertFalse(saveEditsPrompt.exists)
+
+        replaceText("Unsaved pending review draft", in: workBlockTitle, app: app)
+        XCTAssertTrue(waitUntil(timeout: 5) { !completeReview.isEnabled })
+        XCTAssertTrue(saveEditsPrompt.waitForExistence(timeout: 5))
+
+        let timelineNavSection = app.descendants(matching: .any)["dashboard.section.timeline"]
+        let notesNavSection = app.descendants(matching: .any)["dashboard.section.notes"]
+        XCTAssertTrue(timelineNavSection.waitForExistence(timeout: 5))
+        XCTAssertTrue(notesNavSection.waitForExistence(timeout: 5))
+
+        clickElement(timelineNavSection, in: app)
+        let keepEditing = app.buttons["pendingReview.navigation.keepEditing"]
+        XCTAssertTrue(keepEditing.waitForExistence(timeout: 5))
+        clickElement(keepEditing, in: app)
+        XCTAssertTrue(app.descendants(matching: .any)["pendingReview.page"].waitForExistence(timeout: 5))
+        XCTAssertEqual(workBlockTitle.value as? String, "Unsaved pending review draft")
+
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(keepEditing.waitForExistence(timeout: 5))
+        clickElement(keepEditing, in: app)
+        XCTAssertTrue(app.descendants(matching: .any)["pendingReview.page"].waitForExistence(timeout: 5))
+        XCTAssertEqual(workBlockTitle.value as? String, "Unsaved pending review draft")
+
+        app.typeKey("q", modifierFlags: [.command])
+        XCTAssertTrue(keepEditing.waitForExistence(timeout: 5))
+        clickElement(keepEditing, in: app)
+        XCTAssertTrue(app.descendants(matching: .any)["pendingReview.page"].waitForExistence(timeout: 5))
+        XCTAssertEqual(workBlockTitle.value as? String, "Unsaved pending review draft")
+
+        app.typeKey("2", modifierFlags: [.command])
+        let discardAndLeave = app.buttons[
+            surfaceLabel(english: "Discard Changes and Leave", simplifiedChinese: "放弃更改并离开")
+        ]
+        XCTAssertTrue(discardAndLeave.waitForExistence(timeout: 5))
+        clickElement(discardAndLeave, in: app)
+        XCTAssertTrue(app.descendants(matching: .any)["timeline.workBlocks.page"].waitForExistence(timeout: 10))
+
+        app.typeKey("1", modifierFlags: [.command])
+        XCTAssertTrue(app.descendants(matching: .any)["pendingReview.page"].waitForExistence(timeout: 5))
+        XCTAssertTrue(workBlockTitle.waitForExistence(timeout: 5))
+        XCTAssertEqual(workBlockTitle.value as? String, "Pending review draft smoke")
+
+        let reviewNote = app.textFields["pendingReview.reviewNote"]
+        XCTAssertTrue(reviewNote.waitForExistence(timeout: 5))
+        replaceText("Unsaved review note", in: reviewNote, app: app)
+        clickElement(notesNavSection, in: app)
+        XCTAssertTrue(keepEditing.waitForExistence(timeout: 5))
+        clickElement(keepEditing, in: app)
+        XCTAssertTrue(app.descendants(matching: .any)["pendingReview.page"].waitForExistence(timeout: 5))
+        XCTAssertEqual(reviewNote.value as? String, "Unsaved review note")
 
         replaceText("Unsaved pending review draft", in: workBlockTitle, app: app)
         XCTAssertTrue(waitUntil(timeout: 5) { !completeReview.isEnabled })
@@ -372,6 +1066,10 @@ final class ChronicleUITests: XCTestCase {
         let workBlockIdentifier = String(titleIdentifier.dropLast(".title".count))
         let saveWorkBlock = app.buttons["\(workBlockIdentifier).save"]
         XCTAssertTrue(waitUntil(timeout: 5) { saveWorkBlock.exists && saveWorkBlock.isEnabled })
+        XCTAssertEqual(
+            saveWorkBlock.label,
+            surfaceLabel(english: "Save", simplifiedChinese: "保存")
+        )
         clickElement(saveWorkBlock, in: app)
         XCTAssertTrue(
             waitUntil(timeout: 10) {
@@ -379,12 +1077,28 @@ final class ChronicleUITests: XCTestCase {
             }
         )
 
-        let timelineNavSection = app.descendants(matching: .any)["dashboard.section.timeline"]
-        let notesNavSection = app.descendants(matching: .any)["dashboard.section.notes"]
+        let selectWorkBlock = app.buttons["\(workBlockIdentifier).select"]
+        XCTAssertTrue(selectWorkBlock.waitForExistence(timeout: 5))
+        XCTAssertEqual(
+            selectWorkBlock.label,
+            surfaceLabel(english: "Select for bulk actions", simplifiedChinese: "选中以进行批量操作")
+        )
+        clickElement(selectWorkBlock, in: app)
+        XCTAssertTrue(app.descendants(matching: .any)["pendingReview.batchControls"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["pendingReview.batchTag"].waitForExistence(timeout: 5))
+        let batchApply = app.buttons["pendingReview.batchApply"]
+        XCTAssertTrue(batchApply.waitForExistence(timeout: 5))
+        XCTAssertTrue(batchApply.isEnabled)
+        clickElement(batchApply, in: app)
+        XCTAssertTrue(
+            waitUntil(timeout: 10) {
+                !app.descendants(matching: .any)["pendingReview.batchControls"].exists
+                    && completeReview.isEnabled
+            }
+        )
+
         let integrationsNavSection = app.descendants(matching: .any)["dashboard.section.integrations"]
         let insightsNavSection = app.descendants(matching: .any)["dashboard.section.insights"]
-        XCTAssertTrue(timelineNavSection.waitForExistence(timeout: 5))
-        XCTAssertTrue(notesNavSection.waitForExistence(timeout: 5))
         XCTAssertTrue(integrationsNavSection.waitForExistence(timeout: 5))
         XCTAssertTrue(insightsNavSection.waitForExistence(timeout: 5))
         XCTAssertFalse(app.descendants(matching: .any)["dashboard.section.overview"].exists)
@@ -392,31 +1106,629 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["dashboard.section.stats"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["dashboard.section.reports"].exists)
 
+        clickElement(completeReview, in: app)
+        XCTAssertTrue(app.buttons["pendingReview.empty.addManualBlock"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.descendants(matching: .any)["pendingReview.status"].waitForExistence(timeout: 5))
+        let viewSavedReview = app.buttons["pendingReview.complete.viewTimeline"]
+        XCTAssertTrue(viewSavedReview.waitForExistence(timeout: 5))
+        XCTAssertEqual(
+            viewSavedReview.label,
+            surfaceLabel(english: "View Saved Review", simplifiedChinese: "查看已保存复盘")
+        )
+
+        let postReviewManualBlock = app.buttons["pendingReview.empty.addManualBlock"]
+        XCTAssertTrue(postReviewManualBlock.waitForExistence(timeout: 5))
+        clickElement(postReviewManualBlock, in: app)
+        let postReviewManualTitle = app.textFields["manualBlock.title"]
+        XCTAssertTrue(postReviewManualTitle.waitForExistence(timeout: 5))
+        let manualBlockCancel = app.buttons["manualBlock.cancel"]
+        XCTAssertTrue(manualBlockCancel.waitForExistence(timeout: 5))
+        clickElement(manualBlockCancel, in: app)
+        XCTAssertTrue(waitUntil(timeout: 5) { !postReviewManualTitle.exists })
+        XCTAssertTrue(viewSavedReview.exists && viewSavedReview.isHittable)
+
+        clickElement(postReviewManualBlock, in: app)
+        XCTAssertTrue(postReviewManualTitle.waitForExistence(timeout: 5))
+        replaceText("Late context", in: postReviewManualTitle, app: app)
+        let postReviewSave = app.buttons["manualBlock.save"]
+        XCTAssertTrue(waitUntil(timeout: 5) { postReviewSave.exists && postReviewSave.isEnabled })
+        clickElement(postReviewSave, in: app)
+        XCTAssertTrue(app.descendants(matching: .any)["manualBlock.saveStatus"].waitForExistence(timeout: 5))
+        XCTAssertTrue(postReviewManualTitle.exists)
+        XCTAssertTrue(waitUntil(timeout: 5) { postReviewSave.isEnabled })
+        XCTAssertTrue(
+            app.staticTexts[
+                surfaceLabel(
+                    english: "That time is already part of a completed review. Choose a later range, or revise the saved review from Timeline.",
+                    simplifiedChinese: "这段时间已经属于已完成的复盘。请选择更晚的时间，或前往时间线修订已保存的复盘。"
+                )
+            ].waitForExistence(timeout: 5)
+        )
+        clickElement(manualBlockCancel, in: app)
+        XCTAssertTrue(waitUntil(timeout: 5) { !postReviewManualTitle.exists })
+        XCTAssertTrue(viewSavedReview.exists && viewSavedReview.isHittable)
+
+        clickElement(viewSavedReview, in: app)
+        XCTAssertTrue(app.descendants(matching: .any)["timeline.workBlocks.page"].waitForExistence(timeout: 10))
+        let savedReviewFocusTitle = app.descendants(matching: .any)["timeline.workBlocks.focus.title"]
+        XCTAssertTrue(savedReviewFocusTitle.waitForExistence(timeout: 5))
+        XCTAssertTrue(
+            savedReviewFocusTitle.label.contains(
+                surfaceLabel(english: "Saved review", simplifiedChinese: "已保存复盘")
+            )
+        )
+        let reviewedSummary = app.descendants(matching: .any).matching(
+            NSPredicate(
+                format: "identifier BEGINSWITH %@ AND identifier ENDSWITH %@",
+                "timeline.workBlock.reviewed:",
+                ".summary"
+            )
+        ).firstMatch
+        XCTAssertTrue(reviewedSummary.waitForExistence(timeout: 5))
+        XCTAssertTrue(reviewedSummary.label.contains("Unsaved pending review draft"))
+        XCTAssertTrue(
+            reviewedSummary.label.contains(
+                surfaceLabel(english: "Reviewed", simplifiedChinese: "已复盘")
+            )
+        )
+        XCTAssertEqual(
+            reviewedSummary.value as? String,
+            surfaceLabel(english: "Included in saved review", simplifiedChinese: "已包含在已保存复盘中")
+        )
+        let reviewHistory = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH %@ AND identifier ENDSWITH %@", "timeline.review.", ".history")
+        ).firstMatch
+        let reviseReview = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH %@ AND identifier ENDSWITH %@", "timeline.review.", ".revise")
+        ).firstMatch
+        XCTAssertTrue(reviewHistory.waitForExistence(timeout: 5))
+        XCTAssertTrue(reviseReview.waitForExistence(timeout: 5))
+
+        clickElement(reviewHistory, in: app)
+        XCTAssertTrue(app.descendants(matching: .any)["reviewHistory.sheet"].waitForExistence(timeout: 5))
+        XCTAssertTrue(
+            app.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier BEGINSWITH %@", "reviewHistory.snapshot."))
+                .firstMatch
+                .waitForExistence(timeout: 5)
+        )
+        let closeReviewHistory = app.buttons["reviewHistory.close"]
+        XCTAssertTrue(closeReviewHistory.waitForExistence(timeout: 5))
+        clickElement(closeReviewHistory, in: app)
+        XCTAssertTrue(waitUntil(timeout: 5) { !app.descendants(matching: .any)["reviewHistory.sheet"].exists })
+
+        clickElement(reviseReview, in: app)
+        XCTAssertTrue(app.descendants(matching: .any)["reviewRevision.sheet"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["reviewRevision.heading"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["reviewRevision.save"].waitForExistence(timeout: 5))
+        let cancelRevision = app.buttons["reviewRevision.cancel"]
+        XCTAssertTrue(cancelRevision.waitForExistence(timeout: 5))
+        clickElement(cancelRevision, in: app)
+        XCTAssertTrue(waitUntil(timeout: 5) { !app.descendants(matching: .any)["reviewRevision.sheet"].exists })
+
+        app.typeKey("1", modifierFlags: [.command])
+        XCTAssertTrue(
+            app.staticTexts[
+                surfaceLabel(english: "You’re caught up", simplifiedChinese: "已经复盘完了")
+            ].waitForExistence(timeout: 5)
+        )
+
         app.terminate()
     }
 
-    func testDashboardWorkBlockTimelineSmoke() throws {
+    func testPendingReviewCaptureFailureEmptyStateSmoke() throws {
         let workspace = try makeWorkspace(language: surfaceLanguage)
+        let database = workspace.appSupportRoot.appendingPathComponent("activity.sqlite")
+        let runtimeAnchor = Int64(Date().timeIntervalSince1970) - 180
         let app = makeApp(
             route: "dashboard",
             language: surfaceLanguage,
             workspace: workspace,
-            resetState: true
+            resetState: true,
+            productionLikeRuntimeFixture: .automaticCaptureWriteFailure,
+            runtimeAnchorEpoch: runtimeAnchor
         )
         app.launch()
 
-        let timelineSection = app.descendants(matching: .any)["dashboard.section.timeline"]
-        XCTAssertTrue(timelineSection.waitForExistence(timeout: 10))
-        clickElement(timelineSection, in: app)
+        XCTAssertTrue(
+            app.staticTexts[
+                surfaceLabel(
+                    english: "Capture needs attention",
+                    simplifiedChinese: "记录需要处理"
+                )
+            ].waitForExistence(timeout: 5)
+        )
+        XCTAssertFalse(
+            app.staticTexts[
+                surfaceLabel(
+                    english: "You’re caught up",
+                    simplifiedChinese: "已经复盘完了"
+                )
+            ].exists
+        )
+        XCTAssertFalse(
+            app.staticTexts.matching(
+                NSPredicate(
+                    format: "label CONTAINS %@",
+                    surfaceLabel(
+                        english: "recording in the background",
+                        simplifiedChinese: "正在后台记录"
+                    )
+                )
+            ).firstMatch.exists,
+            "A capture-delivery failure must never retain the recording promise."
+        )
+        XCTAssertEqual(
+            sqliteInteger(
+                database: database,
+                query: "SELECT COUNT(*) FROM RawEvents WHERE bundle_id = 'com.chronicle.ui-fixture.editor';"
+            ),
+            0,
+            "The injected foreground observation must fail in the real RawEvents write path."
+        )
+        XCTAssertEqual(
+            sqliteInteger(
+                database: database,
+                query: "SELECT COUNT(*) FROM Activities WHERE bundle_id = 'com.chronicle.ui-fixture.editor';"
+            ),
+            0,
+            "A failed raw-event write must never reach SessionNormalizer."
+        )
+        XCTAssertEqual(
+            sqliteInteger(database: database, query: "SELECT COUNT(*) FROM WorkBlocks;"),
+            0,
+            "A failed raw-event write must never project review work."
+        )
+
+        let openHealth = app.buttons["pendingReview.empty.openHealth"]
+        XCTAssertTrue(openHealth.waitForExistence(timeout: 5))
+        XCTAssertEqual(
+            openHealth.label,
+            surfaceLabel(english: "Open App Health", simplifiedChinese: "打开应用健康")
+        )
+        clickElement(openHealth, in: app)
+        XCTAssertTrue(
+            app.descendants(matching: .any)["selfCheck.page"]
+                .waitForExistence(timeout: 10)
+        )
+        app.terminate()
+    }
+
+    func testProductionLikeRuntimeReviewJourney() throws {
+        let workspace = try makeWorkspace(language: surfaceLanguage)
+        let database = workspace.appSupportRoot.appendingPathComponent("activity.sqlite")
+        let runtimeAnchor = Int64(Date().timeIntervalSince1970) - 180
+        let fixtureTitle = "Chronicle Runtime Journey"
+        let fixtureBundle = "com.chronicle.ui-fixture.editor"
+        let reviewedNoteText = "Journey decision note"
+        let editedLiveNoteText = "Journey live note edited"
+        let app = makeApp(
+            route: nil,
+            language: surfaceLanguage,
+            workspace: workspace,
+            resetState: true,
+            productionLikeRuntimeFixture: .automaticCaptureSuccess,
+            runtimeAnchorEpoch: runtimeAnchor,
+            clearDefaultsOnTerminate: false
+        )
+        app.launch()
+
+        let onboardingNext = app.buttons["onboarding.next.value"]
+        XCTAssertTrue(onboardingNext.waitForExistence(timeout: 10))
+        clickElement(onboardingNext, in: app)
+        let privacyNext = app.buttons["onboarding.next.privacy"]
+        XCTAssertTrue(privacyNext.waitForExistence(timeout: 5))
+        clickElement(privacyNext, in: app)
+        let finishOnboarding = app.buttons["onboarding.finish"]
+        XCTAssertTrue(finishOnboarding.waitForExistence(timeout: 5))
+        clickElement(finishOnboarding, in: app)
+
+        XCTAssertTrue(app.descendants(matching: .any)["pendingReview.page"].waitForExistence(timeout: 10))
+        XCTAssertTrue(
+            waitForSQLiteCount(
+                database: database,
+                query: "SELECT COUNT(*) FROM RawEvents WHERE (bundle_id = '\(fixtureBundle)' AND ts = \(runtimeAnchor)) OR (bundle_id = 'com.Chronicle.Chronicle' AND ts = \(runtimeAnchor + 60));",
+                expectedMinimum: 2,
+                timeout: 20
+            ),
+            "The deterministic foreground source did not traverse the real RawEvents writer."
+        )
+        XCTAssertEqual(
+            sqliteInteger(
+                database: database,
+                query: "SELECT COUNT(*) FROM RawEvents WHERE bundle_id = '\(fixtureBundle)' AND ts = \(runtimeAnchor);"
+            ),
+            1,
+            "The captured-app foreground observation must be persisted exactly once."
+        )
+        XCTAssertEqual(
+            sqliteInteger(
+                database: database,
+                query: "SELECT COUNT(*) FROM RawEvents WHERE bundle_id = 'com.Chronicle.Chronicle' AND ts = \(runtimeAnchor + 60);"
+            ),
+            1,
+            "Chronicle's ignored self-activation must persist the exact session-closing boundary."
+        )
+        XCTAssertTrue(
+            waitForSQLiteCount(
+                database: database,
+                query: "SELECT COUNT(*) FROM Activities WHERE bundle_id = '\(fixtureBundle)' AND start_time = \(runtimeAnchor) AND end_time = \(runtimeAnchor + 60);",
+                expectedMinimum: 1,
+                timeout: 20
+            ),
+            "SessionNormalizer did not close the durable automatic Activity at the injected boundary."
+        )
+        XCTAssertTrue(
+            waitForSQLiteCount(
+                database: database,
+                query: "SELECT COUNT(*) FROM WorkBlocks WHERE source = 'inferred' AND inferred_title = '\(fixtureTitle)' AND reviewed_snapshot_id IS NULL;",
+                expectedMinimum: 1,
+                timeout: 20
+            ),
+            "WorkBlockProjectionService did not create review work from the Activity."
+        )
+
+        let automaticTitleField = app.textFields.matching(
+            NSPredicate(
+                format: "identifier BEGINSWITH %@ AND value == %@",
+                "workBlock.",
+                fixtureTitle
+            )
+        ).firstMatch
+        XCTAssertTrue(
+            automaticTitleField.waitForExistence(timeout: 20),
+            "Pending Review did not update from the live projection notification."
+        )
+        XCTAssertTrue(
+            app.staticTexts[
+                surfaceLabel(english: "Automatic", simplifiedChinese: "自动")
+            ].waitForExistence(timeout: 5)
+        )
+
+        app.typeKey("3", modifierFlags: [.command])
+        XCTAssertTrue(app.descendants(matching: .any)["notes.page"].waitForExistence(timeout: 5))
+        let noteDraft = app.textFields["notes.capture.text"]
+        XCTAssertTrue(noteDraft.waitForExistence(timeout: 5))
+        replaceText(reviewedNoteText, in: noteDraft, app: app)
+        let saveNote = app.buttons["notes.capture.save"]
+        XCTAssertTrue(waitUntil(timeout: 5) { saveNote.exists && saveNote.isEnabled })
+        clickElement(saveNote, in: app)
+        XCTAssertTrue(
+            waitForSQLiteCount(
+                database: database,
+                query: "SELECT COUNT(*) FROM Markers WHERE text = '\(reviewedNoteText)';",
+                expectedMinimum: 1,
+                timeout: 10
+            ),
+            "The point Note did not persist through the Notes Library UI."
+        )
+        let pointNoteID = try XCTUnwrap(
+            sqliteInteger(
+                database: database,
+                query: "SELECT id FROM Markers WHERE text = '\(reviewedNoteText)' ORDER BY id DESC LIMIT 1;"
+            )
+        )
+        let pointNoteTimestamp = try XCTUnwrap(
+            sqliteInteger(
+                database: database,
+                query: "SELECT timestamp FROM Markers WHERE id = \(pointNoteID);"
+            )
+        )
+        XCTAssertTrue(
+            app.descendants(matching: .any)["notes.item.point:\(pointNoteID)"]
+                .waitForExistence(timeout: 10)
+        )
+        XCTAssertTrue(
+            waitUntil(timeout: 3) {
+                Int(Date().timeIntervalSince1970) > pointNoteTimestamp
+            },
+            "The review cutoff must advance past the point Note's second-exclusive boundary."
+        )
+
+        app.typeKey("1", modifierFlags: [.command])
+        XCTAssertTrue(app.descendants(matching: .any)["pendingReview.page"].waitForExistence(timeout: 5))
+        let refreshPendingReview = app.buttons["pendingReview.refresh"]
+        XCTAssertTrue(waitUntil(timeout: 10) {
+            refreshPendingReview.exists && refreshPendingReview.isEnabled
+        })
+        clickElement(refreshPendingReview, in: app)
+        let pendingReviewScroll = app.scrollViews["pendingReview.page"]
+        XCTAssertTrue(pendingReviewScroll.waitForExistence(timeout: 5))
+        let pendingNoteSection = app.descendants(matching: .any)["pendingReview.notes"]
+        for _ in 0..<8 where !pendingNoteSection.exists {
+            pendingReviewScroll.scroll(byDeltaX: 0, deltaY: -350)
+        }
+        XCTAssertTrue(pendingNoteSection.waitForExistence(timeout: 5))
+        XCTAssertTrue(
+            app.staticTexts[
+                surfaceLabel(
+                    english: "Context Notes in this review",
+                    simplifiedChinese: "本次复盘中的上下文笔记"
+                )
+            ].waitForExistence(timeout: 5)
+        )
+        let pendingPointNote = app.descendants(matching: .any)[
+            "pendingReview.note.point:\(pointNoteID)"
+        ]
+        XCTAssertTrue(pendingPointNote.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts[reviewedNoteText].waitForExistence(timeout: 5))
+
+        let completeReview = app.buttons["review.complete"]
+        XCTAssertTrue(completeReview.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitUntil(timeout: 10) { completeReview.isEnabled })
+        for _ in 0..<12 where !completeReview.isHittable {
+            pendingReviewScroll.scroll(byDeltaX: 0, deltaY: -450)
+        }
+        XCTAssertTrue(
+            completeReview.isHittable,
+            "The production-like journey could not reveal the Complete Review action."
+        )
+        clickElement(completeReview, in: app)
+        XCTAssertTrue(
+            waitForSQLiteCount(
+                database: database,
+                query: "SELECT COUNT(*) FROM ReviewSnapshots;",
+                expectedMinimum: 1,
+                timeout: 20
+            ),
+            "Completing review did not commit a ReviewSnapshot."
+        )
+        XCTAssertTrue(
+            waitForSQLiteCount(
+                database: database,
+                query: "SELECT COUNT(*) FROM ReviewSnapshotBlocks WHERE title = '\(fixtureTitle)';",
+                expectedMinimum: 1,
+                timeout: 20
+            ),
+            "The immutable review snapshot did not retain the automatic work block."
+        )
+        XCTAssertTrue(
+            waitForSQLiteCount(
+                database: database,
+                query: "SELECT COUNT(*) FROM WorkBlocks WHERE inferred_title = '\(fixtureTitle)' AND reviewed_snapshot_id IS NOT NULL;",
+                expectedMinimum: 1,
+                timeout: 20
+            ),
+            "The source WorkBlock was not frozen to its completed review."
+        )
+        XCTAssertEqual(
+            sqliteInteger(
+                database: database,
+                query: "SELECT COUNT(*) FROM ReviewSnapshotNotes WHERE kind = 'point' AND source_id = \(pointNoteID) AND text = '\(reviewedNoteText)';"
+            ),
+            1,
+            "The completed review must freeze the exact point Note."
+        )
+        let reviewSnapshotID = try XCTUnwrap(
+            sqliteInteger(
+                database: database,
+                query: "SELECT snapshot_id FROM ReviewSnapshotNotes WHERE kind = 'point' AND source_id = \(pointNoteID) ORDER BY id DESC LIMIT 1;"
+            )
+        )
+
+        let viewTimeline = app.buttons["pendingReview.complete.viewTimeline"]
+        XCTAssertTrue(viewTimeline.waitForExistence(timeout: 10))
+        for _ in 0..<12 where !viewTimeline.isHittable {
+            pendingReviewScroll.scroll(byDeltaX: 0, deltaY: 450)
+        }
+        XCTAssertTrue(
+            viewTimeline.isHittable,
+            "The completed-review handoff could not reveal its Timeline action."
+        )
+        clickElement(viewTimeline, in: app)
 
         XCTAssertTrue(app.descendants(matching: .any)["timeline.workBlocks.page"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["timeline.workBlocks.refresh"].waitForExistence(timeout: 5))
+        let reviewedSummary = app.descendants(matching: .any).matching(
+            NSPredicate(
+                format: "identifier BEGINSWITH %@ AND identifier ENDSWITH %@ AND label CONTAINS %@",
+                "timeline.workBlock.reviewed:",
+                ".summary",
+                fixtureTitle
+            )
+        ).firstMatch
+        XCTAssertTrue(reviewedSummary.waitForExistence(timeout: 10))
+        XCTAssertTrue(
+            reviewedSummary.label.contains(
+                surfaceLabel(english: "Reviewed", simplifiedChinese: "已复盘")
+            )
+        )
+        let frozenTimelineNote = app.descendants(matching: .any)[
+            "timeline.reviewNote.\(reviewSnapshotID):0"
+        ]
+        XCTAssertTrue(frozenTimelineNote.waitForExistence(timeout: 10))
+        XCTAssertTrue(
+            app.staticTexts[reviewedNoteText].waitForExistence(timeout: 5)
+        )
+        XCTAssertTrue(
+            app.staticTexts[
+                surfaceLabel(english: "Saved point Note", simplifiedChinese: "已保存的时点笔记")
+            ].waitForExistence(timeout: 5)
+        )
+        XCTAssertTrue(
+            app.windows[
+                surfaceLabel(english: "Chronicle — Timeline", simplifiedChinese: "Chronicle — 时间线")
+            ].waitForExistence(timeout: 5),
+            "Timeline should own the main-window title"
+        )
+        let timelineRefresh = app.buttons["timeline.workBlocks.refresh"]
+        XCTAssertTrue(timelineRefresh.waitForExistence(timeout: 5))
+        XCTAssertEqual(
+            timelineRefresh.label,
+            surfaceLabel(english: "Refresh", simplifiedChinese: "刷新")
+        )
         let timelineSearch = app.textFields["timeline.workBlocks.search"]
         XCTAssertTrue(timelineSearch.waitForExistence(timeout: 5))
         replaceText("Focus", in: timelineSearch, app: app)
         XCTAssertEqual(timelineSearch.value as? String, "Focus")
 
+        let clearTimelineSearch = app.buttons["timeline.workBlocks.clearSearch"]
+        XCTAssertTrue(clearTimelineSearch.waitForExistence(timeout: 5))
+        XCTAssertEqual(
+            clearTimelineSearch.label,
+            surfaceLabel(english: "Clear search", simplifiedChinese: "清空搜索")
+        )
+        let resetTimelineFilters = app.buttons["timeline.workBlocks.resetFilters"]
+        XCTAssertTrue(resetTimelineFilters.waitForExistence(timeout: 5))
+        XCTAssertTrue(resetTimelineFilters.isEnabled)
+        XCTAssertEqual(
+            resetTimelineFilters.label,
+            surfaceLabel(english: "Reset Filters", simplifiedChinese: "重置筛选")
+        )
+        clickElement(resetTimelineFilters, in: app)
+        XCTAssertTrue(waitUntil(timeout: 5) { !clearTimelineSearch.exists })
+
+        app.typeKey("3", modifierFlags: [.command])
+        XCTAssertTrue(app.descendants(matching: .any)["notes.page"].waitForExistence(timeout: 5))
+        let reviewedBadge = app.descendants(matching: .any)[
+            "notes.item.point:\(pointNoteID).reviewStatus"
+        ]
+        XCTAssertTrue(reviewedBadge.waitForExistence(timeout: 10))
+        XCTAssertEqual(
+            reviewedBadge.label,
+            surfaceLabel(english: "Saved reviews: 1", simplifiedChinese: "已保存复盘：1")
+        )
+
+        let editReviewedNote = app.buttons["notes.item.point:\(pointNoteID).edit"]
+        XCTAssertTrue(editReviewedNote.waitForExistence(timeout: 5))
+        XCTAssertEqual(
+            editReviewedNote.label,
+            surfaceLabel(english: "Edit Note", simplifiedChinese: "编辑笔记")
+        )
+        clickElement(editReviewedNote, in: app)
+        XCTAssertTrue(
+            app.descendants(matching: .any)["notes.edit.sheet"]
+                .waitForExistence(timeout: 5)
+        )
+        XCTAssertTrue(
+            app.staticTexts[
+                surfaceLabel(
+                    english: "Saved review references: 1. Editing this Note changes only Notes Library; frozen reviewed copies remain unchanged.",
+                    simplifiedChinese: "已保存复盘引用：1。编辑这条笔记只会更改“笔记”，已复盘的冻结副本保持不变。"
+                )
+            ].waitForExistence(timeout: 5)
+        )
+        let editText = app.textViews["notes.edit.text"]
+        XCTAssertTrue(editText.waitForExistence(timeout: 5))
+        replaceText(editedLiveNoteText, in: editText, app: app)
+        let saveEditedNote = app.buttons["notes.edit.save"]
+        XCTAssertTrue(waitUntil(timeout: 5) { saveEditedNote.exists && saveEditedNote.isEnabled })
+        clickElement(saveEditedNote, in: app)
+        XCTAssertTrue(
+            waitForSQLiteCount(
+                database: database,
+                query: "SELECT COUNT(*) FROM Markers WHERE id = \(pointNoteID) AND text = '\(editedLiveNoteText)';",
+                expectedMinimum: 1,
+                timeout: 10
+            )
+        )
+        XCTAssertEqual(
+            sqliteInteger(
+                database: database,
+                query: "SELECT COUNT(*) FROM ReviewSnapshotNotes WHERE snapshot_id = \(reviewSnapshotID) AND text = '\(reviewedNoteText)';"
+            ),
+            1,
+            "Editing Notes Library must not rewrite frozen review history."
+        )
+        XCTAssertTrue(waitUntil(timeout: 5) {
+            !app.descendants(matching: .any)["notes.edit.sheet"].exists
+        })
+
+        let deleteReviewedNote = app.buttons["notes.item.point:\(pointNoteID).delete"]
+        XCTAssertTrue(deleteReviewedNote.waitForExistence(timeout: 10))
+        clickElement(deleteReviewedNote, in: app)
+        let reviewedDeletionMessage = surfaceLabel(
+            english: "“\(editedLiveNoteText)” will be removed from Notes Library. Frozen copies in 1 saved reviews will remain unchanged.",
+            simplifiedChinese: "“\(editedLiveNoteText)”将只从“笔记”中删除；1 个已保存复盘中的冻结副本会保留。"
+        )
+        XCTAssertTrue(app.staticTexts[reviewedDeletionMessage].waitForExistence(timeout: 5))
+        let confirmDelete = app.buttons[
+            surfaceLabel(english: "Delete Note", simplifiedChinese: "删除笔记")
+        ]
+        XCTAssertTrue(confirmDelete.waitForExistence(timeout: 5))
+        clickElement(confirmDelete, in: app)
+        XCTAssertTrue(waitUntil(timeout: 10) {
+            sqliteInteger(
+                database: database,
+                query: "SELECT COUNT(*) FROM Markers WHERE id = \(pointNoteID);"
+            ) == 0
+        })
+        XCTAssertEqual(
+            sqliteInteger(
+                database: database,
+                query: "SELECT COUNT(*) FROM ReviewSnapshotNotes WHERE snapshot_id = \(reviewSnapshotID) AND text = '\(reviewedNoteText)';"
+            ),
+            1,
+            "Deleting a live Note must retain the frozen reviewed copy."
+        )
+
+        app.typeKey("2", modifierFlags: [.command])
+        XCTAssertTrue(app.descendants(matching: .any)["timeline.workBlocks.page"].waitForExistence(timeout: 5))
+        let frozenAfterLiveDeletion = app.descendants(matching: .any)[
+            "timeline.reviewNote.\(reviewSnapshotID):0"
+        ]
+        XCTAssertTrue(frozenAfterLiveDeletion.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts[reviewedNoteText].waitForExistence(timeout: 5))
+
+        app.typeKey("4", modifierFlags: [.command])
+        XCTAssertTrue(app.descendants(matching: .any)["insights.workBlocks.page"].waitForExistence(timeout: 5))
+
+        app.typeKey("5", modifierFlags: [.command])
+        XCTAssertTrue(app.descendants(matching: .any)["integrations.page"].waitForExistence(timeout: 5))
+
+        app.typeKey("1", modifierFlags: [.command])
+        XCTAssertTrue(app.descendants(matching: .any)["pendingReview.page"].waitForExistence(timeout: 5))
+
+        app.typeKey("2", modifierFlags: [.command])
+        XCTAssertTrue(app.descendants(matching: .any)["timeline.workBlocks.page"].waitForExistence(timeout: 5))
+
         app.terminate()
+        XCTAssertTrue(
+            waitUntil(timeout: 10) { app.state == .notRunning },
+            "The first production-like process did not exit before the persistence relaunch."
+        )
+
+        let relaunch = makeApp(
+            route: "dashboard",
+            language: surfaceLanguage,
+            workspace: workspace,
+            resetState: false,
+            productionLikeRuntimeFixture: .noEvents,
+            clearDefaultsOnTerminate: true
+        )
+        relaunch.launch()
+        XCTAssertFalse(relaunch.buttons["onboarding.next.value"].waitForExistence(timeout: 1.5))
+        let timelineSection = relaunch.descendants(matching: .any)["dashboard.section.timeline"]
+        XCTAssertTrue(timelineSection.waitForExistence(timeout: 10))
+        clickElement(timelineSection, in: relaunch)
+        XCTAssertTrue(relaunch.descendants(matching: .any)["timeline.workBlocks.page"].waitForExistence(timeout: 10))
+        let persistedReviewedSummary = relaunch.descendants(matching: .any).matching(
+            NSPredicate(
+                format: "identifier BEGINSWITH %@ AND identifier ENDSWITH %@ AND label CONTAINS %@",
+                "timeline.workBlock.reviewed:",
+                ".summary",
+                fixtureTitle
+            )
+        ).firstMatch
+        XCTAssertTrue(
+            persistedReviewedSummary.waitForExistence(timeout: 15),
+            "The completed automatic review did not survive a production-like relaunch."
+        )
+        let persistedFrozenNote = relaunch.descendants(matching: .any)[
+            "timeline.reviewNote.\(reviewSnapshotID):0"
+        ]
+        XCTAssertTrue(
+            persistedFrozenNote.waitForExistence(timeout: 15),
+            "The frozen reviewed Note did not survive deleting its live source and relaunching."
+        )
+        XCTAssertTrue(relaunch.staticTexts[reviewedNoteText].waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(
+            sqliteInteger(
+                database: database,
+                query: "SELECT COUNT(*) FROM ReviewSnapshotBlocks WHERE title = '\(fixtureTitle)';"
+            ) ?? 0,
+            1
+        )
+        relaunch.terminate()
     }
 
     func testDashboardNotesLibrarySmoke() throws {
@@ -435,9 +1747,70 @@ final class ChronicleUITests: XCTestCase {
 
         XCTAssertTrue(app.descendants(matching: .any)["notes.page"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["notes.refresh"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.textFields["notes.search"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.textFields["notes.capture.text"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["notes.capture.save"].waitForExistence(timeout: 5))
+        let notesSearch = app.textFields["notes.search"]
+        XCTAssertTrue(notesSearch.waitForExistence(timeout: 5))
+        replaceText("Decision", in: notesSearch, app: app)
+        let clearNotesSearch = app.buttons["notes.clearSearch"]
+        XCTAssertTrue(clearNotesSearch.waitForExistence(timeout: 5))
+        XCTAssertEqual(
+            clearNotesSearch.label,
+            surfaceLabel(english: "Clear search", simplifiedChinese: "清空搜索")
+        )
+        clickElement(clearNotesSearch, in: app)
+        XCTAssertTrue(waitUntil(timeout: 5) { !clearNotesSearch.exists })
+        let noteDraft = app.textFields["notes.capture.text"]
+        XCTAssertTrue(noteDraft.waitForExistence(timeout: 5))
+        let saveNote = app.buttons["notes.capture.save"]
+        XCTAssertTrue(saveNote.waitForExistence(timeout: 5))
+        XCTAssertEqual(
+            saveNote.label,
+            surfaceLabel(english: "Save Note", simplifiedChinese: "保存笔记")
+        )
+
+        replaceText("Unsaved notes draft", in: noteDraft, app: app)
+        XCTAssertTrue(waitUntil(timeout: 5) { saveNote.isEnabled })
+
+        let timelineSection = app.descendants(matching: .any)["dashboard.section.timeline"]
+        XCTAssertTrue(timelineSection.waitForExistence(timeout: 5))
+        clickElement(timelineSection, in: app)
+        let keepEditing = app.buttons["notes.navigation.keepEditing"]
+        XCTAssertTrue(keepEditing.waitForExistence(timeout: 5))
+        XCTAssertEqual(
+            keepEditing.label,
+            surfaceLabel(english: "Continue Editing", simplifiedChinese: "继续编辑")
+        )
+        clickElement(keepEditing, in: app)
+        XCTAssertTrue(app.descendants(matching: .any)["notes.page"].waitForExistence(timeout: 5))
+        XCTAssertEqual(noteDraft.value as? String, "Unsaved notes draft")
+        XCTAssertTrue(waitUntil(timeout: 5) { hasKeyboardFocus(noteDraft) })
+
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(keepEditing.waitForExistence(timeout: 5))
+        clickElement(keepEditing, in: app)
+        XCTAssertEqual(noteDraft.value as? String, "Unsaved notes draft")
+
+        app.typeKey("q", modifierFlags: [.command])
+        XCTAssertTrue(keepEditing.waitForExistence(timeout: 5))
+        clickElement(keepEditing, in: app)
+        XCTAssertEqual(noteDraft.value as? String, "Unsaved notes draft")
+        XCTAssertNotEqual(app.state, .notRunning)
+
+        app.typeKey("2", modifierFlags: [.command])
+        let discardAndLeave = app.buttons["notes.navigation.discard"]
+        XCTAssertTrue(discardAndLeave.waitForExistence(timeout: 5))
+        XCTAssertEqual(
+            discardAndLeave.label,
+            surfaceLabel(english: "Discard Note and Leave", simplifiedChinese: "放弃笔记并离开")
+        )
+        clickElement(discardAndLeave, in: app)
+        XCTAssertTrue(app.descendants(matching: .any)["timeline.workBlocks.page"].waitForExistence(timeout: 10))
+
+        app.typeKey("3", modifierFlags: [.command])
+        XCTAssertTrue(app.descendants(matching: .any)["notes.page"].waitForExistence(timeout: 5))
+        let reopenedDraft = app.textFields["notes.capture.text"]
+        XCTAssertTrue(reopenedDraft.waitForExistence(timeout: 5))
+        XCTAssertNotEqual(reopenedDraft.value as? String, "Unsaved notes draft")
+        XCTAssertFalse(app.buttons["notes.capture.save"].isEnabled)
 
         app.terminate()
     }
@@ -459,6 +1832,27 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["insights.workBlocks.page"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.descendants(matching: .any)["insights.workBlocks.dateControls"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["insights.workBlocks.range"].waitForExistence(timeout: 5))
+        let rangePicker = app.radioGroups["insights.workBlocks.range"]
+        let weekRange = rangePicker.radioButtons[
+            surfaceLabel(english: "Week", simplifiedChinese: "周")
+        ]
+        XCTAssertTrue(weekRange.waitForExistence(timeout: 5))
+        weekRange.tap()
+        XCTAssertEqual(weekRange.value as? String, "1")
+        let emptyInsights = app.staticTexts[
+            surfaceLabel(
+                english: "No work blocks in this range",
+                simplifiedChinese: "这个时间范围内没有工作块"
+            )
+        ]
+        XCTAssertTrue(emptyInsights.waitForExistence(timeout: 5))
+        let yearRange = rangePicker.radioButtons[
+            surfaceLabel(english: "Year", simplifiedChinese: "年")
+        ]
+        XCTAssertTrue(yearRange.waitForExistence(timeout: 5))
+        yearRange.tap()
+        XCTAssertEqual(yearRange.value as? String, "1")
+        XCTAssertTrue(emptyInsights.exists)
         XCTAssertTrue(app.buttons["insights.workBlocks.previous"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["insights.workBlocks.next"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["insights.workBlocks.today"].waitForExistence(timeout: 5))
@@ -495,6 +1889,10 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["dashboard.debug.handoff"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["dashboard.debug.runtime"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["dashboard.debug.maintenance"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["dashboard.debug.maintenanceStatus"].waitForExistence(timeout: 5))
+        let clearMaintenanceQueue = app.buttons["dashboard.debug.maintenance.clearQueue"]
+        XCTAssertTrue(clearMaintenanceQueue.waitForExistence(timeout: 5))
+        XCTAssertFalse(clearMaintenanceQueue.isEnabled)
 
         app.terminate()
     }
@@ -515,29 +1913,130 @@ final class ChronicleUITests: XCTestCase {
         clickElement(integrationsSection, in: app)
 
         XCTAssertTrue(app.descendants(matching: .any)["integrations.page"].waitForExistence(timeout: 10))
+        XCTAssertTrue(
+            app.windows[
+                surfaceLabel(
+                    english: "Chronicle — Export & Integrations",
+                    simplifiedChinese: "Chronicle — 导出与联动"
+                )
+            ].waitForExistence(timeout: 5),
+            "Export & Integrations should own the main-window title"
+        )
         XCTAssertTrue(app.descendants(matching: .any)["integrations.mode"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["integrations.refresh"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["integrations.chooseFolder"].waitForExistence(timeout: 5))
+        let openIntegrationFolder = app.buttons["integrations.openFolder"]
+        XCTAssertTrue(openIntegrationFolder.waitForExistence(timeout: 5))
+        XCTAssertEqual(
+            openIntegrationFolder.label,
+            surfaceLabel(english: "Open destination folder", simplifiedChinese: "打开目标文件夹")
+        )
+        XCTAssertFalse(openIntegrationFolder.isEnabled)
         XCTAssertTrue(app.descendants(matching: .any)["integrations.plaintext.confirm"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["integrations.managed.copy"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.textFields["integrations.history.search"].waitForExistence(timeout: 5))
 
-        let modePicker = app.descendants(matching: .any)["integrations.mode"]
-        let identifiedFormatsSegment = app.descendants(matching: .any)["integrations.mode.formatsTemplates"]
-        if identifiedFormatsSegment.waitForExistence(timeout: 2) {
-            clickElement(identifiedFormatsSegment, in: app)
-        } else if modePicker.radioButtons.count > 1 {
-            clickElement(modePicker.radioButtons.element(boundBy: 1), in: app)
-        } else {
-            let secondSegment = modePicker.buttons.element(boundBy: 1)
-            XCTAssertTrue(secondSegment.waitForExistence(timeout: 2))
-            clickElement(secondSegment, in: app)
-        }
+        selectFormatsAndTemplates(in: app)
 
         XCTAssertTrue(app.descendants(matching: .any)["reports.readiness"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["reports.csv.header"].waitForExistence(timeout: 5))
+        let csvReplacementPolicy = app.switches["reports.csv.replaceOwnedExports"]
+        XCTAssertTrue(csvReplacementPolicy.waitForExistence(timeout: 5))
+        XCTAssertTrue(csvReplacementPolicy.isEnabled)
+        XCTAssertTrue(
+            csvReplacementPolicy.label.contains(
+                surfaceLabel(
+                    english: "Update unchanged Chronicle exports",
+                    simplifiedChinese: "更新未编辑的 Chronicle 导出"
+                )
+            )
+        )
         XCTAssertTrue(app.buttons["reports.daily.resetTemplate"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["reports.weekly.resetTemplate"].waitForExistence(timeout: 5))
+        let dailyTemplate = app.descendants(matching: .any)["reports.daily.template.text"]
+        let weeklyTemplate = app.descendants(matching: .any)["reports.weekly.template.text"]
+        XCTAssertTrue(dailyTemplate.waitForExistence(timeout: 5))
+        XCTAssertTrue(weeklyTemplate.waitForExistence(timeout: 5))
+        let dailyTemplateText = (dailyTemplate.value as? String) ?? dailyTemplate.label
+        let weeklyTemplateText = (weeklyTemplate.value as? String) ?? weeklyTemplate.label
+        XCTAssertTrue(
+            dailyTemplateText.contains(
+                surfaceLabel(english: "# Daily Review", simplifiedChinese: "# 每日复盘")
+            ),
+            "The built-in daily template should follow the selected app language."
+        )
+        XCTAssertTrue(
+            weeklyTemplateText.contains(
+                surfaceLabel(english: "# Weekly Review", simplifiedChinese: "# 每周复盘")
+            ),
+            "The built-in weekly template should follow the selected app language."
+        )
+        XCTAssertTrue(
+            app.descendants(matching: .any)["reports.daily.templatePresets.preview"]
+                .waitForExistence(timeout: 5)
+        )
+        XCTAssertTrue(
+            app.descendants(matching: .any)["reports.weekly.templatePresets.preview"]
+                .waitForExistence(timeout: 5)
+        )
         XCTAssertFalse(app.descendants(matching: .any)["reports.closeout.workspace"].exists)
+
+        let dailyNotes = app.descendants(matching: .any)["reports.daily.notes.text"]
+        XCTAssertTrue(dailyNotes.waitForExistence(timeout: 5))
+        let reportsScroll = app.scrollViews["reports.workspace.scroll"]
+        XCTAssertTrue(reportsScroll.waitForExistence(timeout: 5))
+        for _ in 0..<8 where !dailyNotes.isHittable {
+            reportsScroll.scroll(byDeltaX: 0, deltaY: -500)
+        }
+        XCTAssertTrue(dailyNotes.isHittable)
+        replaceText("Unsaved report note", in: dailyNotes, app: app)
+
+        selectReviewedMarkdown(in: app)
+        XCTAssertTrue(app.buttons["integrations.chooseFolder"].waitForExistence(timeout: 5))
+        selectFormatsAndTemplates(in: app)
+        let restoredAfterModeSwitch = app.descendants(matching: .any)["reports.daily.notes.text"]
+        XCTAssertTrue(restoredAfterModeSwitch.waitForExistence(timeout: 5))
+        XCTAssertEqual(restoredAfterModeSwitch.value as? String, "Unsaved report note")
+
+        let timelineSection = app.descendants(matching: .any)["dashboard.section.timeline"]
+        XCTAssertTrue(timelineSection.waitForExistence(timeout: 5))
+        clickElement(timelineSection, in: app)
+        let keepEditing = app.buttons["reports.navigation.keepEditing"]
+        XCTAssertTrue(keepEditing.waitForExistence(timeout: 5))
+        clickElement(keepEditing, in: app)
+        XCTAssertTrue(app.descendants(matching: .any)["reports.daily.notes.text"].waitForExistence(timeout: 5))
+        XCTAssertEqual(
+            app.descendants(matching: .any)["reports.daily.notes.text"].value as? String,
+            "Unsaved report note"
+        )
+
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(keepEditing.waitForExistence(timeout: 5))
+        clickElement(keepEditing, in: app)
+        XCTAssertEqual(
+            app.descendants(matching: .any)["reports.daily.notes.text"].value as? String,
+            "Unsaved report note"
+        )
+
+        app.typeKey("q", modifierFlags: [.command])
+        XCTAssertTrue(keepEditing.waitForExistence(timeout: 5))
+        clickElement(keepEditing, in: app)
+        XCTAssertNotEqual(app.state, .notRunning)
+
+        app.typeKey("2", modifierFlags: [.command])
+        let discardAndLeave = app.buttons[
+            surfaceLabel(english: "Discard Notes and Leave", simplifiedChinese: "丢弃备注并离开")
+        ]
+        XCTAssertTrue(discardAndLeave.waitForExistence(timeout: 5))
+        clickElement(discardAndLeave, in: app)
+        XCTAssertTrue(app.descendants(matching: .any)["timeline.workBlocks.page"].waitForExistence(timeout: 10))
+
+        app.typeKey("5", modifierFlags: [.command])
+        XCTAssertTrue(app.descendants(matching: .any)["integrations.page"].waitForExistence(timeout: 5))
+        selectFormatsAndTemplates(in: app)
+        let clearedDraft = app.descendants(matching: .any)["reports.daily.notes.text"]
+        XCTAssertTrue(clearedDraft.waitForExistence(timeout: 5))
+        XCTAssertNotEqual(clearedDraft.value as? String, "Unsaved report note")
 
         app.terminate()
     }
@@ -553,6 +2052,15 @@ final class ChronicleUITests: XCTestCase {
         app.launch()
 
         XCTAssertTrue(app.descendants(matching: .any)["integrations.page"].waitForExistence(timeout: 10))
+        XCTAssertTrue(
+            app.windows[
+                surfaceLabel(
+                    english: "Chronicle — Export & Integrations",
+                    simplifiedChinese: "Chronicle — 导出与联动"
+                )
+            ].waitForExistence(timeout: 5),
+            "The restored legacy export route should update the main-window title"
+        )
         XCTAssertTrue(app.descendants(matching: .any)["dashboard.section.integrations"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["integrations.mode"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.descendants(matching: .any)["preferences.section.export"].exists)
@@ -594,9 +2102,13 @@ final class ChronicleUITests: XCTestCase {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         }
 
-        let dailySentinel = "UI restore daily sentinel"
-        let weeklySentinel = "UI restore weekly sentinel"
-        let csvSentinel = "UI restore CSV sentinel"
+        let dailyFileName = "ui-restore-daily.md"
+        let csvFileName = "ui-restore.csv"
+        let timesheetFileName = "timesheet-ui-restore.csv"
+        let dailyLegacyMessage = "Daily log saved in a stale language"
+        let weeklyLegacyMessage = "Weekly export failed in a stale language"
+        let csvLegacyMessage = "CSV exported in a stale language"
+        let timesheetLegacyMessage = "Timesheet exported in a stale language"
         let defaultsFixture: [String: Any] = [
             "reports.dailyFolderBookmark": try v105CompatibleBookmark(for: dailyFolder),
             "reports.weeklyFolderBookmark": try v105CompatibleBookmark(for: weeklyFolder),
@@ -604,12 +2116,22 @@ final class ChronicleUITests: XCTestCase {
             "reports.lastDailyExportAt": 1_700_000_100.0,
             "reports.lastWeeklyExportAt": 1_700_000_200.0,
             "reports.lastCsvExportAt": 1_700_000_300.0,
-            "reports.lastDailyExportMessage": dailySentinel,
-            "reports.lastWeeklyExportMessage": weeklySentinel,
-            "reports.lastCsvExportMessage": csvSentinel,
+            "reports.lastTimesheetExportAt": 1_700_000_400.0,
+            "reports.lastDailyExportFileName": dailyFileName,
+            "reports.lastCsvExportFileName": csvFileName,
+            "reports.lastTimesheetExportFileName": timesheetFileName,
+            "reports.lastCsvExportDisposition": "saved_numbered_copy",
+            "reports.lastTimesheetExportDisposition": "updated_owned_file",
+            "reports.lastCsvExportPreservedConflictingFiles": true,
+            "reports.lastTimesheetExportPreservedConflictingFiles": true,
+            "reports.lastDailyExportMessage": dailyLegacyMessage,
+            "reports.lastWeeklyExportMessage": weeklyLegacyMessage,
+            "reports.lastCsvExportMessage": csvLegacyMessage,
+            "reports.lastTimesheetExportMessage": timesheetLegacyMessage,
             "reports.lastDailyExportIsError": false,
             "reports.lastWeeklyExportIsError": true,
-            "reports.lastCsvExportIsError": false
+            "reports.lastCsvExportIsError": false,
+            "reports.lastTimesheetExportIsError": false
         ]
         let fixtureData = try PropertyListSerialization.data(
             fromPropertyList: defaultsFixture,
@@ -642,12 +2164,55 @@ final class ChronicleUITests: XCTestCase {
                     "weekly": weeklyFolder.lastPathComponent,
                     "csv": csvFolder.lastPathComponent
                 ],
-                lastRunSentinels: [
-                    "daily": dailySentinel,
-                    "weekly": weeklySentinel,
-                    "csv": csvSentinel
+                lastRunExpectedText: [
+                    "daily": dailyFileName,
+                    "weekly": surfaceLabel(
+                        english: "The last export failed. Retry it; if it fails again, reselect the destination folder.",
+                        simplifiedChinese: "上次导出失败。请重试；若仍然失败，请重新选择目标文件夹。"
+                    ),
+                    "csv": surfaceLabel(
+                        english: "Existing files kept; CSV saved as \(csvFileName)",
+                        simplifiedChinese: "已保留现有文件；CSV 另存为：\(csvFileName)"
+                    )
+                ],
+                discardedLegacyMessages: [
+                    "daily": dailyLegacyMessage,
+                    "weekly": weeklyLegacyMessage,
+                    "csv": csvLegacyMessage
                 ],
                 launchNumber: launchNumber
+            )
+
+            let expectedTimesheetText = surfaceLabel(
+                english: "Other existing files kept; Chronicle timesheet updated: \(timesheetFileName)",
+                simplifiedChinese: "已保留其他文件；Chronicle 导出的工时报表已更新：\(timesheetFileName)"
+            )
+            let restoredTimesheet = app.descendants(matching: .any)
+                .matching(
+                    NSPredicate(
+                        format: "identifier == %@ AND (label CONTAINS %@ OR value CONTAINS %@)",
+                        "reports.timesheetStatus",
+                        expectedTimesheetText,
+                        expectedTimesheetText
+                    )
+                )
+                .firstMatch
+            XCTAssertTrue(
+                restoredTimesheet.waitForExistence(timeout: 5),
+                "Timesheet disposition did not restore on launch \(launchNumber)."
+            )
+            XCTAssertFalse(
+                app.staticTexts
+                    .matching(
+                        NSPredicate(
+                            format: "label CONTAINS %@ OR value CONTAINS %@",
+                            timesheetLegacyMessage,
+                            timesheetLegacyMessage
+                        )
+                    )
+                    .firstMatch
+                    .exists,
+                "Timesheet status replayed stale localized copy on launch \(launchNumber)."
             )
 
             app.terminate()
@@ -658,14 +2223,81 @@ final class ChronicleUITests: XCTestCase {
         }
     }
 
+    func testPortableArchiveFreshnessStatesStayActionableAndPrivate() throws {
+        let fixtures: [(rawValue: String, english: String, chinese: String, updated: Bool)] = [
+            ("checking", "Checking backup status", "正在检查备份状态", false),
+            ("unavailable", "Backup status unavailable", "暂时无法比较备份状态", false),
+            ("unrecorded", "No verified backup yet", "尚无已验证的备份", false),
+            ("current", "No newer Chronicle data", "没有更新的 Chronicle 数据", false),
+            ("changed", "New data since the last backup", "上次备份后已有新数据", true),
+            ("overdue", "Backup is over a week behind", "备份已落后一周以上", true),
+        ]
+
+        for fixture in fixtures {
+            let workspace = try makeWorkspace(language: surfaceLanguage)
+            let app = makeApp(
+                route: "settingsPrivacy",
+                language: surfaceLanguage,
+                workspace: workspace,
+                resetState: true
+            )
+            app.launchEnvironment["CHRONICLE_UI_TEST_PORTABLE_ARCHIVE_FRESHNESS"] =
+                fixture.rawValue
+            app.launch()
+
+            let preferencesScroll = app.scrollViews["preferences.page.scroll"]
+            XCTAssertTrue(preferencesScroll.waitForExistence(timeout: 10))
+            let freshness = app.descendants(matching: .any)[
+                "privacy.portableArchive.freshness"
+            ]
+            XCTAssertTrue(
+                scroll(preferencesScroll, to: freshness),
+                "Missing freshness state \(fixture.rawValue)."
+            )
+            let expectedTitle = surfaceLabel(
+                english: fixture.english,
+                simplifiedChinese: fixture.chinese
+            )
+            let freshnessText = accessibilityText(freshness)
+            XCTAssertTrue(freshnessText.contains(expectedTitle))
+            XCTAssertFalse(freshnessText.localizedCaseInsensitiveContains("chroniclearchive"))
+            XCTAssertFalse(freshnessText.contains("/"))
+
+            let createArchive = app.buttons["privacy.portableArchive.create"]
+            XCTAssertTrue(createArchive.waitForExistence(timeout: 5))
+            XCTAssertEqual(
+                createArchive.label,
+                fixture.updated
+                    ? surfaceLabel(
+                        english: "Create Updated Archive…",
+                        simplifiedChinese: "创建更新后的档案…"
+                    )
+                    : surfaceLabel(
+                        english: "Create Portable Archive…",
+                        simplifiedChinese: "创建便携式档案…"
+                    )
+            )
+            XCTAssertTrue(app.buttons["privacy.portableArchive.restore"].exists)
+
+            app.terminate()
+            XCTAssertTrue(waitUntil(timeout: 5) { app.state == .notRunning })
+        }
+    }
+
     func testPrivacyTrustSurfaceSmoke() throws {
         let workspace = try makeWorkspace(language: surfaceLanguage)
+        let portableArchiveFixture = workspace.root
+            .appendingPathComponent("Chronicle-Verified-2025.chroniclearchive")
+        try Data("portable archive UI fixture".utf8).write(to: portableArchiveFixture)
         let app = makeApp(
             route: "settingsPrivacy",
             language: surfaceLanguage,
             workspace: workspace,
             resetState: true
         )
+        app.launchEnvironment["CHRONICLE_UI_TEST_PORTABLE_ARCHIVE_PATH"] =
+            portableArchiveFixture.path
+        app.launchEnvironment["CHRONICLE_UI_TEST_PORTABLE_ARCHIVE_INSPECTION"] = "1"
         app.launch()
 
         XCTAssertTrue(app.staticTexts["preferences.section.privacy"].waitForExistence(timeout: 10))
@@ -683,22 +2315,218 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["privacy.trust.local"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["privacy.trust.optional"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["privacy.trust.review"].exists)
+        let preferencesScroll = app.scrollViews["preferences.page.scroll"]
+        XCTAssertTrue(preferencesScroll.waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["privacy.guardrails"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["privacy.guardrails.mode"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["privacy.guardrails.export"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.descendants(matching: .any)["privacy.guardrails.support"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.descendants(matching: .any)["privacy.capture.header"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.descendants(matching: .any)["privacy.capture.safety"].waitForExistence(timeout: 5))
+        preferencesScroll.scroll(byDeltaX: 0, deltaY: -160)
+        XCTAssertTrue(
+            app.descendants(matching: .any)["privacy.guardrails.support"]
+                .waitForExistence(timeout: 5)
+        )
+        let windowTitleSearch = app.textFields["privacy.windowTitles.search"]
+        XCTAssertTrue(scroll(preferencesScroll, to: windowTitleSearch, deltaY: -160))
+        XCTAssertTrue(app.descendants(matching: .any)["privacy.capture.header"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["privacy.windowTitles.editor"].exists)
+        XCTAssertTrue(scroll(
+            preferencesScroll,
+            to: app.descendants(matching: .any)["privacy.windowTitles.add"]
+        ))
+        replaceText("Safari", in: windowTitleSearch, app: app)
+        let clearWindowTitleSearch = app.buttons["privacy.windowTitles.clearSearch"]
+        XCTAssertTrue(clearWindowTitleSearch.waitForExistence(timeout: 5))
+        XCTAssertEqual(
+            clearWindowTitleSearch.label,
+            surfaceLabel(english: "Clear search", simplifiedChinese: "清空搜索")
+        )
+        clickElement(clearWindowTitleSearch, in: app)
+        XCTAssertTrue(
+            waitUntil(timeout: 5) {
+                windowTitleSearch.value as? String == "" && !clearWindowTitleSearch.exists
+            },
+            "Clearing the window-title search must empty the field and remove the clear action."
+        )
+        XCTAssertFalse(app.descendants(matching: .any)["privacy.capture.safety"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["privacy.capture.outcome"].exists)
-        XCTAssertTrue(app.descendants(matching: .any)["privacy.storage.header"].waitForExistence(timeout: 5))
+        let createPortableArchive = app.buttons["privacy.portableArchive.create"]
+        XCTAssertTrue(scroll(preferencesScroll, to: createPortableArchive))
+        XCTAssertTrue(app.descendants(matching: .any)["privacy.storage.header"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["privacy.portableArchive.row"].exists)
+        XCTAssertTrue(app.buttons["privacy.portableArchive.restore"].waitForExistence(timeout: 5))
+        clickElement(createPortableArchive, in: app)
+        XCTAssertTrue(app.secureTextFields["privacy.portableArchive.passphrase"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.secureTextFields["privacy.portableArchive.passphraseConfirm"].waitForExistence(timeout: 5))
+        let portableArchiveHeading = app.descendants(matching: .any)["privacy.portableArchive.heading"]
+        XCTAssertTrue(portableArchiveHeading.waitForExistence(timeout: 5))
+        XCTAssertEqual(
+            portableArchiveHeading.label,
+            surfaceLabel(
+                english: "Protect the portable archive",
+                simplifiedChinese: "保护便携式档案"
+            )
+        )
+        XCTAssertTrue(app.buttons["privacy.portableArchive.confirmCreate"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["privacy.portableArchive.confirmCreate"].isEnabled)
+        let cancelPortableArchive = app.buttons["privacy.portableArchive.cancel"]
+        XCTAssertTrue(cancelPortableArchive.waitForExistence(timeout: 5))
+        XCTAssertEqual(
+            cancelPortableArchive.label,
+            surfaceLabel(english: "Cancel", simplifiedChinese: "取消")
+        )
+        cancelPortableArchive.tap()
+
+        let restorePortableArchive = app.buttons["privacy.portableArchive.restore"]
+        XCTAssertTrue(restorePortableArchive.waitForExistence(timeout: 5))
+        clickElement(restorePortableArchive, in: app)
+        let restoreHeader = app.descendants(matching: .any)[
+            "privacy.portableArchive.restoreFlow.header"
+        ]
+        XCTAssertTrue(restoreHeader.waitForExistence(timeout: 5))
+        XCTAssertEqual(
+            restoreHeader.label,
+            surfaceLabel(
+                english: "Unlock and verify the archive",
+                simplifiedChinese: "解锁并验证档案"
+            )
+        )
+        XCTAssertTrue(
+            app.descendants(matching: .any)["privacy.portableArchive.restoreFlow.source"]
+                .waitForExistence(timeout: 5)
+        )
+        let verifyArchive = app.buttons["privacy.portableArchive.restoreFlow.verify"]
+        XCTAssertTrue(verifyArchive.waitForExistence(timeout: 5))
+        XCTAssertFalse(verifyArchive.isEnabled)
+        let restorePassphrase = app.secureTextFields[
+            "privacy.portableArchive.restoreFlow.passphrase"
+        ]
+        XCTAssertTrue(restorePassphrase.waitForExistence(timeout: 5))
+        replaceText("correct horse battery staple", in: restorePassphrase, app: app)
+        XCTAssertTrue(waitUntil(timeout: 5) { verifyArchive.isEnabled })
+        clickElement(verifyArchive, in: app)
+
+        let restoreSummary = app.descendants(matching: .any)[
+            "privacy.portableArchive.restoreFlow.summary"
+        ]
+        XCTAssertTrue(restoreSummary.waitForExistence(timeout: 5))
+        let sourceFileLabel = app.descendants(matching: .any)[
+            "privacy.portableArchive.restoreFlow.source.fileName"
+        ].label
+        XCTAssertTrue(sourceFileLabel.contains("Chronicle-Verified-2025.chroniclearchive"))
+        XCTAssertTrue(sourceFileLabel.contains("12.6"))
+        XCTAssertTrue(
+            app.buttons["privacy.portableArchive.restoreFlow.source.chooseOther"].exists
+        )
+        let formatSummary = app.descendants(matching: .any)[
+            "privacy.portableArchive.restoreFlow.summary.format"
+        ]
+        XCTAssertTrue(formatSummary.label.contains("1"))
+        let createdSummary = app.descendants(matching: .any)[
+            "privacy.portableArchive.restoreFlow.summary.created"
+        ]
+        let historySummary = app.descendants(matching: .any)[
+            "privacy.portableArchive.restoreFlow.summary.history"
+        ]
+        XCTAssertFalse(createdSummary.label.isEmpty)
+        XCTAssertFalse(historySummary.label.isEmpty)
+        XCTAssertTrue(
+            app.descendants(matching: .any)[
+                "privacy.portableArchive.restoreFlow.summary.activities"
+            ].label.contains("1,248")
+        )
+        XCTAssertTrue(
+            app.descendants(matching: .any)[
+                "privacy.portableArchive.restoreFlow.summary.workBlocks"
+            ].label.contains("82")
+        )
+        XCTAssertTrue(
+            app.descendants(matching: .any)[
+                "privacy.portableArchive.restoreFlow.summary.reviews"
+            ].label.contains("6")
+        )
+        XCTAssertTrue(
+            app.descendants(matching: .any)[
+                "privacy.portableArchive.restoreFlow.summary.notes"
+            ].label.contains("14")
+        )
+        let commitRestore = app.buttons["privacy.portableArchive.restoreFlow.commit"]
+        XCTAssertTrue(commitRestore.waitForExistence(timeout: 5))
+        XCTAssertFalse(commitRestore.isEnabled)
+        let restoreAcknowledgement = app.checkBoxes[
+            "privacy.portableArchive.restoreFlow.acknowledgement"
+        ]
+        XCTAssertTrue(restoreAcknowledgement.waitForExistence(timeout: 5))
+        restoreAcknowledgement.tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { commitRestore.isEnabled })
+        XCTAssertEqual(
+            commitRestore.label,
+            surfaceLabel(
+                english: "Replace Local Archive and Quit",
+                simplifiedChinese: "替换本地档案并退出"
+            )
+        )
+        app.buttons["privacy.portableArchive.restoreFlow.cancel"].tap()
+        XCTAssertTrue(
+            waitUntil(timeout: 5) {
+                !app.descendants(matching: .any)[
+                    "privacy.portableArchive.restoreFlow"
+                ].exists
+            }
+        )
+
         XCTAssertTrue(app.descendants(matching: .any)["privacy.storage.folderRow"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["privacy.storage.dangerRow"].waitForExistence(timeout: 5))
+        let wipeData = app.buttons["privacy.wipeData"]
+        XCTAssertTrue(wipeData.waitForExistence(timeout: 5))
+        if !wipeData.isHittable {
+            app.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -600)
+        }
+        XCTAssertTrue(wipeData.isHittable)
+        clickElement(wipeData, in: app)
+
+        let createRecoveryBeforeWipe = app.buttons["privacy.wipePreparation.createArchive"]
+        let continuePermanentDelete = app.buttons["privacy.wipePreparation.continue"]
+        XCTAssertTrue(createRecoveryBeforeWipe.waitForExistence(timeout: 5))
+        XCTAssertTrue(continuePermanentDelete.waitForExistence(timeout: 5))
+        XCTAssertTrue(
+            app.staticTexts.matching(
+                NSPredicate(
+                    format: "label CONTAINS %@",
+                    surfaceLabel(english: "Keychain key", simplifiedChinese: "钥匙串密钥")
+                )
+            ).firstMatch.waitForExistence(timeout: 5)
+        )
+        clickElement(createRecoveryBeforeWipe, in: app)
+        XCTAssertTrue(app.secureTextFields["privacy.portableArchive.passphrase"].waitForExistence(timeout: 5))
+        app.buttons["privacy.portableArchive.cancel"].tap()
+
+        clickElement(wipeData, in: app)
+        XCTAssertTrue(continuePermanentDelete.waitForExistence(timeout: 5))
+        clickElement(continuePermanentDelete, in: app)
+        let destructiveDelete = app.buttons["privacy.wipeConfirmation.delete"]
+        XCTAssertTrue(destructiveDelete.waitForExistence(timeout: 5))
+        XCTAssertTrue(
+            app.staticTexts.matching(
+                NSPredicate(
+                    format: "label CONTAINS %@",
+                    surfaceLabel(
+                        english: "Ordinary copies of Chronicle’s local folder",
+                        simplifiedChinese: "普通的 Chronicle 本地文件夹副本"
+                    )
+                )
+            ).firstMatch.waitForExistence(timeout: 5)
+        )
+        app.buttons["privacy.wipeConfirmation.cancel"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["privacy.storage.header"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.descendants(matching: .any)["privacy.storage.resetPath"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["privacy.storage.resetPath.open"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["privacy.storage.resetPath.backup"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["privacy.storage.resetPath.delete"].exists)
         XCTAssertTrue(app.descendants(matching: .any)["privacy.sharing.header"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["privacy.sharing.actions"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["privacy.sharing.supportDestination"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["privacy.openSupport"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["privacy.createFeedbackBundle"].exists)
         XCTAssertFalse(app.staticTexts["Reviewable local files"].exists)
         XCTAssertFalse(app.staticTexts["Save a health file or create a support package, then inspect the local folder before sending anything."].exists)
 
@@ -740,11 +2568,27 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["preferences.pageHeader"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts[surfaceLabel(english: "App Health", simplifiedChinese: "应用健康")].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["support.readiness.header"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["support.identity.header"].waitForExistence(timeout: 5))
+        let preferencesScroll = app.scrollViews["preferences.page.scroll"]
+        XCTAssertTrue(preferencesScroll.waitForExistence(timeout: 5))
+        XCTAssertTrue(scroll(preferencesScroll, to: app.buttons["support.identity.checkUpdates"]))
+        XCTAssertTrue(app.buttons["support.identity.openUpgradeGuide"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["support.identity.copySummary"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["support.identity.openDataFolder"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["support.docs.header"].exists)
+        XCTAssertTrue(scroll(
+            preferencesScroll,
+            to: app.buttons["support.feedback.createBundle"],
+            deltaY: -160
+        ))
+        XCTAssertTrue(app.descendants(matching: .any)["support.feedback.header"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["support.readiness.path"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["support.readiness.path.health"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["support.readiness.path.data"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["support.readiness.path.bundle"].exists)
         XCTAssertTrue(app.buttons["support.openHealthReport"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any)["support.releaseSafety"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["support.updateChannel"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["support.releaseSafety.path"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["support.releaseSafety.health"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["support.releaseSafety.data"].exists)
@@ -780,6 +2624,19 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts[surfaceLabel(english: "App Health", simplifiedChinese: "应用健康")].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["support.readiness.header"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["support.openHealthReport"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["selfCheck.page"].waitForExistence(timeout: 5))
+        XCTAssertTrue(scroll(
+            app.scrollViews["selfCheck.scroll"],
+            to: app.buttons["selfCheck.actions.run"],
+            deltaY: -160
+        ))
+        let repairGroupTitle = app.descendants(matching: .any)["selfCheck.actions.repair.title"]
+        XCTAssertTrue(repairGroupTitle.exists)
+        XCTAssertTrue(
+            accessibilityText(repairGroupTitle).contains(
+                surfaceLabel(english: "Check and repair", simplifiedChinese: "检查与修复")
+            )
+        )
         XCTAssertFalse(app.descendants(matching: .any)["selfCheck.readiness.impact"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["selfCheck.readiness.impact.timeline"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["selfCheck.readiness.impact.logs"].exists)
@@ -808,6 +2665,25 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["preferences.section.privacy"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["preferences.section.tags"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["preferences.pageHeader"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["preferences.readiness"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["preferences.general.startupHeader"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["preferences.general.captureHeader"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["preferences.general.privacySummary"].waitForExistence(timeout: 5))
+        let preferencesScroll = app.scrollViews["preferences.page.scroll"]
+        XCTAssertTrue(preferencesScroll.waitForExistence(timeout: 5))
+        XCTAssertTrue(scroll(preferencesScroll, to: app.buttons["preferences.general.openPrivacy"]))
+        let shortcutEnabled = app.switches[
+            "preferences.quickCaptureShortcut.enabled.toggle"
+        ]
+        XCTAssertTrue(scroll(preferencesScroll, to: shortcutEnabled))
+        XCTAssertTrue(app.descendants(matching: .any)["preferences.quickCaptureShortcut.header"].exists)
+        XCTAssertTrue(shortcutEnabled.isSelected)
+        let shortcutRecorder = app.buttons["preferences.quickCaptureShortcut.recorder"]
+        XCTAssertTrue(shortcutRecorder.waitForExistence(timeout: 5))
+        XCTAssertEqual(shortcutRecorder.value as? String, "⌥⌘M")
+        XCTAssertTrue(app.buttons["preferences.quickCaptureShortcut.restoreDefault"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["preferences.general.languageHeader"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["preferences.advancedTracking"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.descendants(matching: .any)["preferences.sidebar.flowHeader"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["preferences.sidebar.guide"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["preferences.sidebar.guide.focus"].exists)
@@ -816,9 +2692,18 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["preferences.readiness.start"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["preferences.readiness.timeline"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["preferences.readiness.recall"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["preferences.general.windowTitleHeader"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["preferences.windowTitles.blocklistEmptyPath"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["preferences.advancedTracking.allowlistEmptyPath"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["preferences.captureProfiles.guidance"].exists)
+        let reviewReminder = app.switches["reports.reviewReminder.enabled"]
+        XCTAssertTrue(scroll(preferencesScroll, to: reviewReminder))
+        XCTAssertTrue(app.descendants(matching: .any)["reports.reviewReminder"].exists)
+        XCTAssertEqual(reviewReminder.value as? String, "0")
+        let systemNotification = app.switches["reports.reviewReminder.systemNotification"]
+        XCTAssertTrue(systemNotification.waitForExistence(timeout: 5))
+        XCTAssertFalse(systemNotification.isEnabled)
+        XCTAssertTrue(app.datePickers["reports.reviewReminder.time"].waitForExistence(timeout: 5))
 
         app.terminate()
     }
@@ -833,7 +2718,24 @@ final class ChronicleUITests: XCTestCase {
         )
         app.launch()
 
-        XCTAssertTrue(app.descendants(matching: .any)["onboarding.page.value"].waitForExistence(timeout: 10))
+        let onboardingValuePage = app.descendants(matching: .any)["onboarding.page.value"]
+        XCTAssertTrue(onboardingValuePage.waitForExistence(timeout: 10))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitUntil(timeout: 5) { !onboardingValuePage.exists })
+        app.activate()
+        let chronicleMenus = app.menuBars.menuBarItems.matching(
+            NSPredicate(format: "title == %@", "Chronicle")
+        )
+        XCTAssertGreaterThanOrEqual(chronicleMenus.count, 2)
+        let chronicleMenu = chronicleMenus.element(boundBy: chronicleMenus.count - 1)
+        XCTAssertTrue(chronicleMenu.waitForExistence(timeout: 5))
+        chronicleMenu.click()
+        let reopenWelcome = app.menuItems[
+            surfaceLabel(english: "Welcome…", simplifiedChinese: "欢迎…")
+        ]
+        XCTAssertTrue(reopenWelcome.waitForExistence(timeout: 5))
+        reopenWelcome.click()
+        XCTAssertTrue(onboardingValuePage.waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["onboarding.header"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["onboarding.value.truth"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["onboarding.value.flow"].waitForExistence(timeout: 5))
@@ -845,32 +2747,57 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(app.buttons["onboarding.step.value"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["onboarding.step.privacy"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["onboarding.step.ready"].waitForExistence(timeout: 5))
-        XCTAssertEqual(
-            app.buttons["onboarding.step.value"].value as? String,
-            surfaceLabel(english: "Current step", simplifiedChinese: "当前步骤")
-        )
+        let valueStep = app.buttons["onboarding.step.value"]
+        let privacyStep = app.buttons["onboarding.step.privacy"]
+        let readyStep = app.buttons["onboarding.step.ready"]
+        XCTAssertTrue(waitForOnboardingStepState(
+            in: app,
+            value: .current,
+            privacy: .upcoming,
+            ready: .upcoming,
+            selected: .value
+        ))
         XCTAssertFalse(app.buttons["onboarding.step.exports"].exists)
         XCTAssertEqual(
             app.buttons["onboarding.next.value"].label,
             surfaceLabel(english: "Choose Privacy", simplifiedChinese: "选择隐私范围")
         )
 
+        clickElement(readyStep, in: app)
+        XCTAssertTrue(app.descendants(matching: .any)["onboarding.page.ready"].waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForOnboardingStepState(
+            in: app,
+            value: .viewed,
+            privacy: .upcoming,
+            ready: .current,
+            selected: .ready
+        ))
+        clickElement(valueStep, in: app)
+        XCTAssertTrue(onboardingValuePage.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForOnboardingStepState(
+            in: app,
+            value: .current,
+            privacy: .upcoming,
+            ready: .viewed,
+            selected: .value
+        ))
+
         clickElement(app.buttons["onboarding.next.value"], in: app)
         XCTAssertTrue(app.descendants(matching: .any)["onboarding.page.privacy"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["onboarding.privacy.appLevel"].waitForExistence(timeout: 5))
-        XCTAssertEqual(
-            app.buttons["onboarding.step.value"].value as? String,
-            surfaceLabel(english: "Completed", simplifiedChinese: "已完成")
-        )
-        XCTAssertEqual(
-            app.buttons["onboarding.step.privacy"].value as? String,
-            surfaceLabel(english: "Current step", simplifiedChinese: "当前步骤")
-        )
+        XCTAssertTrue(waitForOnboardingStepState(
+            in: app,
+            value: .viewed,
+            privacy: .current,
+            ready: .viewed,
+            selected: .privacy
+        ))
         XCTAssertEqual(
             app.buttons["onboarding.privacy.appLevel"].value as? String,
             surfaceLabel(english: "Selected", simplifiedChinese: "已选择")
         )
         XCTAssertTrue(app.descendants(matching: .any)["onboarding.privacy.allowlist"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["onboarding.privacy.storageMode"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["onboarding.privacy.safety"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["onboarding.privacy.noScreenshots"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["onboarding.privacy.noIndexing"].waitForExistence(timeout: 5))
@@ -888,18 +2815,278 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["onboarding.ready.pendingReview"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["onboarding.ready.capture"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["onboarding.ready.reminders"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["onboarding.ready.health"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["onboarding.ready.health.run"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["onboarding.ready.health.details"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["onboarding.ready.exportsLater"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["onboarding.launchAtLogin"].waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForOnboardingStepState(
+            in: app,
+            value: .viewed,
+            privacy: .viewed,
+            ready: .current,
+            selected: .ready
+        ))
+        XCTAssertTrue(
+            app.descendants(matching: .any)["onboarding.header"].label.contains(
+                surfaceLabel(english: "Confirm first-day readiness", simplifiedChinese: "确认首次使用状态")
+            )
+        )
         XCTAssertEqual(
             app.buttons["onboarding.finish"].label,
-            surfaceLabel(english: "Open Pending Review", simplifiedChinese: "打开待复盘")
+            surfaceLabel(english: "Continue Without Check", simplifiedChinese: "未检查，继续")
         )
         XCTAssertFalse(app.buttons["onboarding.finishSetupExports"].exists)
+
+        clickElement(valueStep, in: app)
+        XCTAssertTrue(onboardingValuePage.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForOnboardingStepState(
+            in: app,
+            value: .current,
+            privacy: .viewed,
+            ready: .viewed,
+            selected: .value
+        ))
+        clickElement(readyStep, in: app)
+        XCTAssertTrue(app.descendants(matching: .any)["onboarding.page.ready"].waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForOnboardingStepState(
+            in: app,
+            value: .viewed,
+            privacy: .viewed,
+            ready: .current,
+            selected: .ready
+        ))
 
         clickElement(app.buttons["onboarding.finish"], in: app)
         XCTAssertTrue(app.descendants(matching: .any)["dashboard.section.pendingReview"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["onboarding.next.value"].waitForExistence(timeout: 1.5))
 
+        app.activate()
+        chronicleMenu.click()
+        XCTAssertTrue(reopenWelcome.waitForExistence(timeout: 5))
+        reopenWelcome.click()
+        XCTAssertTrue(onboardingValuePage.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["onboarding.skipSetup"].exists)
+        XCTAssertTrue(waitForOnboardingStepState(
+            in: app,
+            value: .current,
+            privacy: .upcoming,
+            ready: .upcoming,
+            selected: .value
+        ))
+        app.typeKey(.escape, modifierFlags: [])
+
+        app.terminate()
+
+        try assertOnboardingHealthFixture(
+            .failed,
+            headerEnglish: "The readiness check didn’t finish",
+            headerChinese: "就绪检查未能完成",
+            statusEnglish: "Check failed",
+            statusChinese: "检查失败",
+            primaryEnglish: "Continue Without Check",
+            primaryChinese: "未检查，继续"
+        )
+        try assertOnboardingHealthFixture(
+            .attention,
+            headerEnglish: "Chronicle is ready with warnings",
+            headerChinese: "Chronicle 已就绪，但有警告",
+            statusEnglish: "Review warnings",
+            statusChinese: "请查看警告",
+            primaryEnglish: "Continue with Warnings",
+            primaryChinese: "带着警告继续"
+        )
+        try assertOnboardingHealthFixture(
+            .ready,
+            headerEnglish: "Chronicle is ready",
+            headerChinese: "Chronicle 已就绪",
+            statusEnglish: "Ready",
+            statusChinese: "已就绪",
+            primaryEnglish: "Open Pending Review",
+            primaryChinese: "打开待复盘",
+            verifiesPendingLoginItem: true
+        )
+        try assertGeneralLoginItemApprovalFixture()
+    }
+
+    func testRecommendedDefaultsAlwaysShowsReadinessBeforeCompletion() throws {
+        let workspace = try makeWorkspace(language: surfaceLanguage)
+        let app = makeApp(
+            route: "welcome",
+            language: surfaceLanguage,
+            workspace: workspace,
+            resetState: true,
+            onboardingHealthState: .ready
+        )
+        app.launch()
+
+        let recommendedDefaults = app.buttons["onboarding.skipSetup"]
+        XCTAssertTrue(recommendedDefaults.waitForExistence(timeout: 10))
+        clickElement(recommendedDefaults, in: app)
+
+        XCTAssertTrue(
+            app.descendants(matching: .any)["onboarding.page.ready"]
+                .waitForExistence(timeout: 5)
+        )
+        XCTAssertFalse(app.descendants(matching: .any)["dashboard.section.pendingReview"].exists)
+
+        let finish = app.buttons["onboarding.finish"]
+        XCTAssertTrue(finish.waitForExistence(timeout: 5))
+        XCTAssertEqual(
+            finish.label,
+            surfaceLabel(english: "Open Pending Review", simplifiedChinese: "打开待复盘")
+        )
+
+        clickElement(finish, in: app)
+        XCTAssertTrue(
+            app.descendants(matching: .any)["dashboard.section.pendingReview"]
+                .waitForExistence(timeout: 5)
+        )
+        app.terminate()
+    }
+
+    private func assertOnboardingHealthFixture(
+        _ fixture: OnboardingHealthFixture,
+        headerEnglish: String,
+        headerChinese: String,
+        statusEnglish: String,
+        statusChinese: String,
+        primaryEnglish: String,
+        primaryChinese: String,
+        verifiesPendingLoginItem: Bool = false
+    ) throws {
+        let workspace = try makeWorkspace(language: surfaceLanguage)
+        let app = makeApp(
+            route: "welcome",
+            language: surfaceLanguage,
+            workspace: workspace,
+            resetState: true,
+            onboardingHealthState: fixture,
+            launchAtLoginStatus: verifiesPendingLoginItem ? .requiresApproval : .disabled
+        )
+        app.launch()
+
+        let readyStep = app.buttons["onboarding.step.ready"]
+        XCTAssertTrue(readyStep.waitForExistence(timeout: 10))
+        clickElement(readyStep, in: app)
+
+        let readyPage = app.descendants(matching: .any)["onboarding.page.ready"]
+        let header = app.descendants(matching: .any)["onboarding.header"]
+        let healthStatus = app.descendants(matching: .any).matching(
+            NSPredicate(
+                format: "label == %@",
+                surfaceLabel(english: statusEnglish, simplifiedChinese: statusChinese)
+            )
+        ).firstMatch
+        let finish = app.buttons["onboarding.finish"]
+        XCTAssertTrue(waitUntil(timeout: 10) {
+            readyPage.exists &&
+                header.label.contains(
+                    surfaceLabel(english: headerEnglish, simplifiedChinese: headerChinese)
+                ) &&
+                healthStatus.exists &&
+                finish.label == surfaceLabel(english: primaryEnglish, simplifiedChinese: primaryChinese) &&
+                app.buttons["onboarding.ready.health.run"].exists &&
+                app.buttons["onboarding.ready.health.details"].exists &&
+                !app.buttons["onboarding.ready.openRecovery"].exists &&
+                !app.buttons["onboarding.ready.waiting"].exists
+        })
+
+        if verifiesPendingLoginItem {
+            let launchToggle = app.switches["onboarding.launchAtLogin"]
+            let openSettings = app.buttons["onboarding.launchAtLogin.openSettings"]
+            let cancelRequest = app.buttons["onboarding.launchAtLogin.cancelPending"]
+            XCTAssertTrue(waitUntil(timeout: 5) {
+                launchToggle.exists && !launchToggle.isEnabled &&
+                    launchToggle.value as? String == "0" &&
+                    openSettings.exists && cancelRequest.exists
+            })
+
+            clickElement(openSettings, in: app)
+            XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
+            XCTAssertTrue(readyPage.exists)
+            XCTAssertTrue(cancelRequest.exists)
+
+            clickElement(cancelRequest, in: app)
+            XCTAssertTrue(waitUntil(timeout: 5) {
+                launchToggle.isEnabled && launchToggle.value as? String == "0" &&
+                    !openSettings.exists && !cancelRequest.exists
+            })
+        }
+
+        clickElement(finish, in: app)
+        XCTAssertTrue(
+            app.descendants(matching: .any)["dashboard.section.pendingReview"]
+                .waitForExistence(timeout: 5)
+        )
+        app.terminate()
+    }
+
+    private func assertGeneralLoginItemApprovalFixture() throws {
+        let workspace = try makeWorkspace(language: surfaceLanguage)
+        let app = makeApp(
+            route: "settings",
+            language: surfaceLanguage,
+            workspace: workspace,
+            resetState: true,
+            launchAtLoginStatus: .requiresApproval
+        )
+        app.launch()
+
+        let readiness = app.descendants(matching: .any)["preferences.readiness"]
+        let readinessAction = app.buttons["preferences.readiness.action.loginItems"]
+        let launchToggle = app.descendants(matching: .any)[
+            "preferences.general.launchAtLogin.toggle"
+        ]
+        let openSettings = app.buttons["preferences.general.launchAtLogin.openSettings"]
+        let cancelRequest = app.buttons["preferences.general.launchAtLogin.cancelPending"]
+        let approvalHeadline = app.staticTexts.matching(
+            NSPredicate(
+                format: "label CONTAINS %@",
+                surfaceLabel(
+                    english: "Automatic start needs approval",
+                    simplifiedChinese: "自动启动需要批准"
+                )
+            )
+        ).firstMatch
+        XCTAssertTrue(waitUntil(timeout: 10) {
+            readiness.exists && readinessAction.exists && approvalHeadline.exists &&
+                launchToggle.exists && !launchToggle.isEnabled &&
+                launchToggle.value as? String == "0" &&
+                openSettings.exists && cancelRequest.exists
+        })
+        XCTAssertEqual(
+            readinessAction.label,
+            surfaceLabel(english: "Open Login Items", simplifiedChinese: "打开登录项")
+        )
+
+        clickElement(readinessAction, in: app)
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
+        XCTAssertTrue(readiness.exists)
+        XCTAssertTrue(cancelRequest.exists)
+
+        clickElement(cancelRequest, in: app)
+        let startupAction = app.buttons["preferences.readiness.action.startup"]
+        let manualHeadline = app.staticTexts.matching(
+            NSPredicate(
+                format: "label CONTAINS %@",
+                surfaceLabel(
+                    english: "Manual start is still on",
+                    simplifiedChinese: "仍需要手动启动"
+                )
+            )
+        ).firstMatch
+        XCTAssertTrue(waitUntil(timeout: 5) {
+            startupAction.exists && manualHeadline.exists &&
+                launchToggle.isEnabled && launchToggle.value as? String == "0" &&
+                !openSettings.exists && !cancelRequest.exists
+        })
+
+        clickElement(startupAction, in: app)
+        XCTAssertTrue(waitUntil(timeout: 5) {
+            launchToggle.isEnabled && launchToggle.value as? String == "1" &&
+                !startupAction.exists
+        })
         app.terminate()
     }
 
@@ -933,17 +3120,7 @@ final class ChronicleUITests: XCTestCase {
         clickElement(finishButton, in: onboardingApp)
         XCTAssertTrue(onboardingApp.descendants(matching: .any)["dashboard.section.pendingReview"].waitForExistence(timeout: 5))
         onboardingApp.terminate()
-
-        let relaunchApp = makeApp(
-            route: nil,
-            language: language,
-            workspace: workspace,
-            resetState: false,
-            clearDefaultsOnTerminate: false
-        )
-        relaunchApp.launch()
-        XCTAssertFalse(relaunchApp.buttons["onboarding.next.value"].waitForExistence(timeout: 1.5))
-        relaunchApp.terminate()
+        XCTAssertTrue(onboardingApp.wait(for: .notRunning, timeout: 5))
 
         let settingsApp = makeApp(
             route: "settings",
@@ -954,6 +3131,7 @@ final class ChronicleUITests: XCTestCase {
         )
         settingsApp.launch()
 
+        XCTAssertFalse(settingsApp.buttons["onboarding.next.value"].waitForExistence(timeout: 1.5))
         XCTAssertTrue(settingsApp.staticTexts[appLanguageLabel].waitForExistence(timeout: 10))
         XCTAssertFalse(settingsApp.descendants(matching: .any)["preferences.section.export"].exists)
         let languageControl = settingsApp.radioGroups["preferences.language"]
@@ -1030,11 +3208,12 @@ final class ChronicleUITests: XCTestCase {
         let intervalButton = modeControl.radioButtons.element(boundBy: 1)
         XCTAssertTrue(intervalButton.waitForExistence(timeout: 5))
         clickElement(intervalButton, in: intervalMarkerApp)
+        let actionControl = intervalMarkerApp.radioGroups["quickMarker.intervalAction"]
         XCTAssertTrue(
-            intervalMarkerApp.radioGroups["quickMarker.intervalAction"]
-                .waitForExistence(timeout: 5),
+            actionControl.waitForExistence(timeout: 5),
             "Quick marker interval mode did not finish applying."
         )
+        XCTAssertEqual(actionControl.label, language == "zh-Hans" ? "记录方式" : "How to record it")
 
         let intervalField = intervalMarkerApp.textFields["quickMarker.text"]
         XCTAssertTrue(intervalField.waitForExistence(timeout: 10))
@@ -1173,6 +3352,12 @@ final class ChronicleUITests: XCTestCase {
 
         let modePicker = app.descendants(matching: .any)["integrations.mode"]
         XCTAssertTrue(modePicker.waitForExistence(timeout: 5))
+        if !modePicker.isHittable {
+            let markdownScroll = app.scrollViews["integrations.markdown.scroll"]
+            XCTAssertTrue(markdownScroll.waitForExistence(timeout: 5))
+            markdownScroll.scroll(byDeltaX: 0, deltaY: 4_000)
+        }
+        XCTAssertTrue(modePicker.isHittable)
 
         let identifiedSegment = app.descendants(matching: .any)["integrations.mode.formatsTemplates"]
         if identifiedSegment.waitForExistence(timeout: 2) {
@@ -1190,10 +3375,38 @@ final class ChronicleUITests: XCTestCase {
         )
     }
 
+    private func selectReviewedMarkdown(in app: XCUIApplication) {
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
+
+        let modePicker = app.descendants(matching: .any)["integrations.mode"]
+        XCTAssertTrue(modePicker.waitForExistence(timeout: 5))
+        if !modePicker.isHittable {
+            let reportsScroll = app.scrollViews["reports.workspace.scroll"]
+            XCTAssertTrue(reportsScroll.waitForExistence(timeout: 5))
+            reportsScroll.scroll(byDeltaX: 0, deltaY: 4_000)
+        }
+        XCTAssertTrue(modePicker.isHittable)
+
+        let identifiedSegment = app.descendants(matching: .any)["integrations.mode.reviewedMarkdown"]
+        if identifiedSegment.waitForExistence(timeout: 2) {
+            clickElement(identifiedSegment, in: app)
+        } else if modePicker.radioButtons.count > 0 {
+            clickElement(modePicker.radioButtons.element(boundBy: 0), in: app)
+        } else {
+            let firstSegment = modePicker.buttons.element(boundBy: 0)
+            XCTAssertTrue(firstSegment.waitForExistence(timeout: 2))
+            clickElement(firstSegment, in: app)
+        }
+
+        XCTAssertTrue(app.buttons["integrations.chooseFolder"].waitForExistence(timeout: 5))
+    }
+
     private func assertRestoredExportState(
         in app: XCUIApplication,
         folderBasenames: [String: String],
-        lastRunSentinels: [String: String],
+        lastRunExpectedText: [String: String],
+        discardedLegacyMessages: [String: String],
         launchNumber: Int
     ) {
         for kind in ["daily", "weekly", "csv"] {
@@ -1221,20 +3434,36 @@ final class ChronicleUITests: XCTestCase {
             )
 
             let lastRunIdentifier = "reports.\(kind)LastRun"
-            let sentinel = lastRunSentinels[kind] ?? ""
+            let expectedText = lastRunExpectedText[kind] ?? ""
             let restoredLastRun = app.descendants(matching: .any)
                 .matching(
                     NSPredicate(
                         format: "identifier == %@ AND (label CONTAINS %@ OR value CONTAINS %@)",
                         lastRunIdentifier,
-                        sentinel,
-                        sentinel
+                        expectedText,
+                        expectedText
                     )
                 )
                 .firstMatch
             XCTAssertTrue(
                 restoredLastRun.waitForExistence(timeout: 5),
-                "\(lastRunIdentifier) did not restore its sentinel on launch \(launchNumber)."
+                "\(lastRunIdentifier) did not restore current-language receipt state on launch \(launchNumber)."
+            )
+
+            let discardedLegacyMessage = discardedLegacyMessages[kind] ?? ""
+            let staleLastRun = app.descendants(matching: .any)
+                .matching(
+                    NSPredicate(
+                        format: "identifier == %@ AND (label CONTAINS %@ OR value CONTAINS %@)",
+                        lastRunIdentifier,
+                        discardedLegacyMessage,
+                        discardedLegacyMessage
+                    )
+                )
+                .firstMatch
+            XCTAssertFalse(
+                staleLastRun.exists,
+                "\(lastRunIdentifier) replayed stale localized copy on launch \(launchNumber)."
             )
         }
     }
@@ -1272,6 +3501,17 @@ final class ChronicleUITests: XCTestCase {
         showDebug: Bool = false,
         useSystemPanels: Bool = false,
         archiveStartupFailure: Bool = false,
+        archiveRecoveryNotice: Bool = false,
+        captureWriteFailureCount: Int = 0,
+        productionLikeRuntimeFixture: ProductionLikeRuntimeFixture? = nil,
+        runtimeAnchorEpoch: Int64? = nil,
+        preDefaultsStartupFailure: Bool = false,
+        preDefaultsDiagnosticsURL: URL? = nil,
+        preDefaultsPortableArchiveURL: URL? = nil,
+        idleSuppression: String? = nil,
+        onboardingHealthState: OnboardingHealthFixture? = nil,
+        launchAtLoginStatus: LaunchAtLoginFixture = .disabled,
+        quickMarkerUsesMinimumSize: Bool = false,
         clearDefaultsOnTerminate: Bool = true
     ) -> XCUIApplication {
         let app = XCUIApplication()
@@ -1283,6 +3523,7 @@ final class ChronicleUITests: XCTestCase {
         app.launchEnvironment["CHRONICLE_UI_TEST_APP_SUPPORT_DIR"] = workspace.appSupportRoot.path
         app.launchEnvironment["CHRONICLE_UI_TEST_DEFAULTS_SUITE"] = defaultsSuiteName
         app.launchEnvironment["CHRONICLE_UI_TEST_CLEAR_DEFAULTS_ON_TERMINATE"] = clearDefaultsOnTerminate ? "1" : "0"
+        app.launchEnvironment["CHRONICLE_UI_TEST_LAUNCH_AT_LOGIN_STATUS"] = launchAtLoginStatus.rawValue
         if showDebug {
             app.launchEnvironment["CHRONICLE_SHOW_DEBUG"] = "1"
         }
@@ -1291,6 +3532,62 @@ final class ChronicleUITests: XCTestCase {
         }
         if archiveStartupFailure {
             app.launchEnvironment["CHRONICLE_UI_TEST_ARCHIVE_STARTUP_FAILURE"] = "1"
+        }
+        if archiveRecoveryNotice {
+            app.launchEnvironment["CHRONICLE_UI_TEST_ARCHIVE_RECOVERY_NOTICE"] = "1"
+        }
+        if captureWriteFailureCount > 0 {
+            app.launchEnvironment["CHRONICLE_UI_TEST_CAPTURE_WRITE_FAILURE_COUNT"] = "\(captureWriteFailureCount)"
+        }
+        if let productionLikeRuntimeFixture {
+            precondition(
+                !productionLikeRuntimeFixture.requiresAnchor || runtimeAnchorEpoch != nil,
+                "A production-like capture fixture requires an explicit event anchor."
+            )
+            app.launchEnvironment["CHRONICLE_UI_TEST_RUNTIME_FIXTURE"] =
+                productionLikeRuntimeFixture.rawValue
+            if let runtimeAnchorEpoch {
+                app.launchEnvironment["CHRONICLE_UI_TEST_RUNTIME_ANCHOR_EPOCH"] =
+                    "\(runtimeAnchorEpoch)"
+            }
+        }
+        if preDefaultsStartupFailure {
+            precondition(
+                productionLikeRuntimeFixture != nil,
+                "The pre-Defaults startup failure requires a production-like runtime fixture."
+            )
+            precondition(
+                useSystemPanels
+                    || (preDefaultsDiagnosticsURL != nil
+                        && preDefaultsPortableArchiveURL != nil),
+                "Direct pre-Defaults recovery requires both workspace-bound URLs."
+            )
+            app.launchEnvironment["CHRONICLE_UI_TEST_PREDEFAULTS_STARTUP_FAILURE"] = "1"
+        }
+        if let preDefaultsDiagnosticsURL {
+            precondition(
+                preDefaultsStartupFailure,
+                "A pre-Defaults diagnostics URL requires the startup-failure fixture."
+            )
+            app.launchEnvironment["CHRONICLE_UI_TEST_PREDEFAULTS_DIAGNOSTICS_PATH"] =
+                preDefaultsDiagnosticsURL.path
+        }
+        if let preDefaultsPortableArchiveURL {
+            precondition(
+                preDefaultsStartupFailure,
+                "A pre-Defaults portable archive URL requires the startup-failure fixture."
+            )
+            app.launchEnvironment["CHRONICLE_UI_TEST_PREDEFAULTS_PORTABLE_ARCHIVE_PATH"] =
+                preDefaultsPortableArchiveURL.path
+        }
+        if let idleSuppression {
+            app.launchEnvironment["CHRONICLE_UI_TEST_IDLE_SUPPRESSION"] = idleSuppression
+        }
+        if let onboardingHealthState {
+            app.launchEnvironment["CHRONICLE_UI_TEST_ONBOARDING_HEALTH_STATE"] = onboardingHealthState.rawValue
+        }
+        if quickMarkerUsesMinimumSize {
+            app.launchEnvironment["CHRONICLE_UI_TEST_QUICK_MARKER_MINIMUM_SIZE"] = "1"
         }
         if let dailyReviewReminderEnabled {
             app.launchEnvironment["CHRONICLE_UI_TEST_DAILY_REVIEW_REMINDER_ENABLED"] = dailyReviewReminderEnabled ? "1" : "0"
@@ -1363,6 +3660,29 @@ final class ChronicleUITests: XCTestCase {
         app.typeKey("v", modifierFlags: .command)
         ensureForeground(app)
         app.typeKey(.tab, modifierFlags: [])
+    }
+
+    private func hasKeyboardFocus(_ element: XCUIElement) -> Bool {
+        element.value(forKey: "hasKeyboardFocus") as? Bool == true
+    }
+
+    private func scroll(
+        _ scrollView: XCUIElement,
+        to element: XCUIElement,
+        attempts: Int = 8,
+        deltaY: CGFloat = -500
+    ) -> Bool {
+        for _ in 0..<attempts {
+            if element.exists && element.isHittable { return true }
+            scrollView.scroll(byDeltaX: 0, deltaY: deltaY)
+        }
+        return element.exists && element.isHittable
+    }
+
+    private func accessibilityText(_ element: XCUIElement) -> String {
+        [element.label, element.value as? String]
+            .compactMap { $0 }
+            .joined(separator: " ")
     }
 
     private func copyPasteboardItems(_ sourceItems: [NSPasteboardItem]) -> [NSPasteboardItem]? {
@@ -1456,6 +3776,41 @@ final class ChronicleUITests: XCTestCase {
         return condition()
     }
 
+    private func waitForOnboardingStepState(
+        in app: XCUIApplication,
+        value: OnboardingStepProgress,
+        privacy: OnboardingStepProgress,
+        ready: OnboardingStepProgress,
+        selected: OnboardingStepID,
+        timeout: TimeInterval = 5
+    ) -> Bool {
+        let expectations: [(OnboardingStepID, OnboardingStepProgress)] = [
+            (.value, value),
+            (.privacy, privacy),
+            (.ready, ready)
+        ]
+        return waitUntil(timeout: timeout) {
+            expectations.allSatisfy { expectation in
+                let (step, progress) = expectation
+                let element = app.buttons["onboarding.step.\(step.rawValue)"]
+                return element.exists &&
+                    element.value as? String == onboardingStepProgressLabel(progress) &&
+                    element.isSelected == (step == selected)
+            }
+        }
+    }
+
+    private func onboardingStepProgressLabel(_ progress: OnboardingStepProgress) -> String {
+        switch progress {
+        case .current:
+            surfaceLabel(english: "Current step", simplifiedChinese: "当前步骤")
+        case .viewed:
+            surfaceLabel(english: "Viewed", simplifiedChinese: "已查看")
+        case .upcoming:
+            surfaceLabel(english: "Upcoming", simplifiedChinese: "尚未开始")
+        }
+    }
+
     private func ensureForeground(_ app: XCUIApplication) {
         if app.state != .runningForeground {
             app.activate()
@@ -1463,6 +3818,45 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(
             app.wait(for: .runningForeground, timeout: 5),
             "Chronicle did not become the foreground application before interaction."
+        )
+    }
+
+    private func assertPortableArchiveRecoveryRoute(
+        in app: XCUIApplication,
+        entry: XCUIElement
+    ) {
+        clickElement(entry, in: app)
+
+        let archivePicker = app.sheets.firstMatch
+        XCTAssertTrue(
+            archivePicker.waitForExistence(timeout: 10),
+            "The recovery route did not present the portable-archive file picker."
+        )
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { !archivePicker.exists },
+            "The portable-archive file picker did not close after cancellation."
+        )
+
+        XCTAssertTrue(
+            app.descendants(matching: .any)["preferences.section.privacy"]
+                .waitForExistence(timeout: 5),
+            "The recovery route did not open Preferences > Privacy."
+        )
+        let createArchive = app.buttons["privacy.portableArchive.create"]
+        let restoreArchive = app.buttons["privacy.portableArchive.restore"]
+        XCTAssertTrue(
+            waitUntil(timeout: 5) {
+                createArchive.exists && restoreArchive.exists && restoreArchive.isEnabled
+            }
+        )
+        XCTAssertFalse(
+            createArchive.isEnabled,
+            "Creating a portable archive must stay disabled while the live archive is unavailable."
+        )
+        XCTAssertTrue(
+            restoreArchive.isEnabled,
+            "Restoring a portable archive must remain available during archive recovery."
         )
     }
 

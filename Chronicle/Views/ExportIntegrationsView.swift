@@ -6,6 +6,64 @@
 import AppKit
 import SwiftUI
 
+nonisolated enum ReviewSnapshotOperationKind: Equatable, Sendable {
+    case export
+    case deleteEvidence
+}
+
+nonisolated struct ReviewSnapshotOperationTicket: Equatable, Sendable {
+    let id: UUID
+    let snapshotID: Int64
+    let kind: ReviewSnapshotOperationKind
+}
+
+/// Makes plaintext export and evidence deletion mutually exclusive and binds each completion to
+/// the operation that started it.
+nonisolated struct ReviewSnapshotOperationState: Equatable, Sendable {
+    private(set) var activeTicket: ReviewSnapshotOperationTicket?
+
+    var isRunning: Bool {
+        activeTicket != nil
+    }
+
+    mutating func begin(
+        snapshotID: Int64,
+        kind: ReviewSnapshotOperationKind,
+        id: UUID = UUID()
+    ) -> ReviewSnapshotOperationTicket? {
+        guard activeTicket == nil else { return nil }
+        let ticket = ReviewSnapshotOperationTicket(id: id, snapshotID: snapshotID, kind: kind)
+        activeTicket = ticket
+        return ticket
+    }
+
+    mutating func finish(ticket: ReviewSnapshotOperationTicket) -> Bool {
+        guard activeTicket?.id == ticket.id else { return false }
+        activeTicket = nil
+        return true
+    }
+}
+
+nonisolated enum ReportNotesDraftProtection {
+    static func resolve(
+        dailyNotes: String,
+        weeklyNotes: String,
+        workspaceProtection: DashboardDepartureProtection = .clean,
+        snapshotOperationIsRunning: Bool = false,
+        evidenceDeletionConfirmationIsPresented: Bool = false
+    ) -> DashboardDepartureProtection {
+        let hasUnsavedNotes = [dailyNotes, weeklyNotes].contains { notes in
+            !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        return DashboardDepartureProtection(
+            hasUnsavedChanges: hasUnsavedNotes || workspaceProtection.hasUnsavedChanges,
+            hasPresentedEditor: workspaceProtection.hasPresentedEditor
+                || evidenceDeletionConfirmationIsPresented,
+            isBusy: workspaceProtection.isBusy || snapshotOperationIsRunning
+        )
+    }
+}
+
 struct ExportIntegrationsView: View {
     private enum Mode: String, CaseIterable, Identifiable {
         case reviewedMarkdown
@@ -14,20 +72,55 @@ struct ExportIntegrationsView: View {
     }
 
     @ObservedObject private var settings = ReportSettings.shared
+    private let focusRequestGeneration: Int
+    private let onDepartureProtectionChange: (DashboardDepartureProtection) -> Void
     @State private var mode: Mode = .reviewedMarkdown
     @State private var snapshots: [ReviewSnapshotRow] = []
     @State private var isLoading = true
     @State private var snapshotLoadError: String?
-    @State private var exportingSnapshotID: Int64?
-    @State private var deletingEvidenceSnapshotID: Int64?
+    @State private var snapshotOperationState = ReviewSnapshotOperationState()
     @State private var evidenceDeletionCandidate: ReviewSnapshotRow?
     @State private var showsEvidenceDeletionConfirmation = false
     @State private var acknowledgesPlaintext = false
     @State private var statusMessage: StatusMessage?
+    @State private var folderStatus: StatusMessage?
     @State private var exportRecords: [ExportRecord] = []
     @State private var isLoadingExportHistory = true
     @State private var exportHistoryLoadError: String?
     @State private var exportHistorySearchText = ""
+    @State private var historyActionStatus: StatusMessage?
+    @State private var managedBlockStatus: StatusMessage?
+    @State private var dailyReportNotes = ""
+    @State private var weeklyReportNotes = ""
+    @State private var reportWorkspaceProtection = DashboardDepartureProtection.clean
+
+    init(
+        focusRequestGeneration: Int = 0,
+        onDepartureProtectionChange: @escaping (DashboardDepartureProtection) -> Void = { _ in }
+    ) {
+        self.focusRequestGeneration = focusRequestGeneration
+        self.onDepartureProtectionChange = onDepartureProtectionChange
+    }
+
+    private var exportingSnapshotID: Int64? {
+        guard snapshotOperationState.activeTicket?.kind == .export else { return nil }
+        return snapshotOperationState.activeTicket?.snapshotID
+    }
+
+    private var deletingEvidenceSnapshotID: Int64? {
+        guard snapshotOperationState.activeTicket?.kind == .deleteEvidence else { return nil }
+        return snapshotOperationState.activeTicket?.snapshotID
+    }
+
+    private var departureProtection: DashboardDepartureProtection {
+        ReportNotesDraftProtection.resolve(
+            dailyNotes: dailyReportNotes,
+            weeklyNotes: weeklyReportNotes,
+            workspaceProtection: reportWorkspaceProtection,
+            snapshotOperationIsRunning: snapshotOperationState.isRunning,
+            evidenceDeletionConfirmationIsPresented: showsEvidenceDeletionConfirmation
+        )
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -42,7 +135,12 @@ struct ExportIntegrationsView: View {
             case .reviewedMarkdown:
                 markdownWorkspace
             case .formatsAndTemplates:
-                ExportFormatsAndTemplatesView()
+                ExportFormatsAndTemplatesView(
+                    dailyNotes: $dailyReportNotes,
+                    weeklyNotes: $weeklyReportNotes
+                ) { protection in
+                    reportWorkspaceProtection = protection
+                }
             }
         }
         .background(DesignSystem.Colors.background)
@@ -52,6 +150,13 @@ struct ExportIntegrationsView: View {
             DispatchQueue.main.async {
                 load()
             }
+            onDepartureProtectionChange(departureProtection)
+        }
+        .onChange(of: departureProtection) { _, protection in
+            onDepartureProtectionChange(protection)
+        }
+        .onChange(of: focusRequestGeneration) { _, _ in
+            mode = .formatsAndTemplates
         }
         .alert(
             "integrations.evidence.delete.title",
@@ -68,15 +173,36 @@ struct ExportIntegrationsView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .bottom, spacing: DesignSystem.Spacing.lg) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text("integrations.title")
-                    .font(.largeTitle.bold())
-                Text("integrations.subtitle")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .bottom, spacing: DesignSystem.Spacing.lg) {
+                headerLead
+                Spacer(minLength: DesignSystem.Spacing.md)
+                headerControls
             }
-            Spacer()
+
+            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
+                headerLead
+                headerControls
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var headerLead: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("integrations.title")
+                .font(.largeTitle.bold())
+                .accessibilityAddTraits(.isHeader)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("integrations.subtitle")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var headerControls: some View {
+        HStack(spacing: DesignSystem.Spacing.sm) {
             Picker("integrations.mode", selection: $mode) {
                 Text("integrations.mode.reviewed_markdown")
                     .tag(Mode.reviewedMarkdown)
@@ -85,14 +211,18 @@ struct ExportIntegrationsView: View {
                     .tag(Mode.formatsAndTemplates)
                     .accessibilityIdentifier("integrations.mode.formatsTemplates")
             }
+            .labelsHidden()
             .pickerStyle(.segmented)
-            .frame(width: 360)
+            .frame(width: 320)
             .accessibilityIdentifier("integrations.mode")
+            .disabled(departureProtection.isBusy || departureProtection.hasPresentedEditor)
+
             if isLoading || isLoadingExportHistory {
                 ProgressView()
                     .controlSize(.small)
                     .accessibilityLabel(L("integrations.loading"))
             }
+
             Button {
                 load()
             } label: {
@@ -119,33 +249,44 @@ struct ExportIntegrationsView: View {
             .frame(maxWidth: 940, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
+        .accessibilityIdentifier("integrations.markdown.scroll")
     }
 
     private var folderSection: some View {
         SectionCard(title: "integrations.folder.title") {
-            HStack(spacing: DesignSystem.Spacing.md) {
-                Image(systemName: "folder")
-                    .foregroundStyle(DesignSystem.Colors.accentSkyBlue)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(settings.dailyFolderDisplayPath)
-                        .font(.callout.monospaced())
-                        .lineLimit(2)
-                        .textSelection(.enabled)
-                    Text("integrations.folder.detail")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("integrations.folder.choose") { chooseFolder() }
+            VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
+                HStack(spacing: DesignSystem.Spacing.md) {
+                    Image(systemName: "folder")
+                        .foregroundStyle(DesignSystem.Colors.accentSkyBlue)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(settings.dailyFolderDisplayPath)
+                            .font(.callout.monospaced())
+                            .lineLimit(2)
+                            .textSelection(.enabled)
+                        Text("integrations.folder.detail")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("integrations.folder.choose") { chooseFolder() }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("integrations.chooseFolder")
+                    Button {
+                        openDailyFolder()
+                    } label: {
+                        Image(systemName: "arrow.up.forward.app")
+                    }
                     .buttonStyle(.bordered)
-                    .accessibilityIdentifier("integrations.chooseFolder")
-                Button {
-                    _ = ReportService.shared.openDailyFolder()
-                } label: {
-                    Image(systemName: "arrow.up.forward.app")
+                    .disabled(settings.dailyFolderBookmark == nil)
+                    .help(L("integrations.history.open"))
+                    .accessibilityLabel(L("integrations.history.open"))
+                    .accessibilityIdentifier("integrations.openFolder")
                 }
-                .buttonStyle(.bordered)
-                .disabled(settings.dailyFolderBookmark == nil)
+
+                StatusBannerView(
+                    status: folderStatus,
+                    accessibilityIdentifier: "integrations.folder.status"
+                )
             }
         }
     }
@@ -221,6 +362,7 @@ struct ExportIntegrationsView: View {
                                 }
                                 .buttonStyle(.bordered)
                                 .disabled(deletingEvidenceSnapshotID != nil || exportingSnapshotID != nil)
+                                .accessibilityLabel(L("integrations.evidence.delete"))
                                 .accessibilityIdentifier("integrations.snapshot.\(snapshot.id).deleteEvidence")
                             }
                             Button {
@@ -234,10 +376,11 @@ struct ExportIntegrationsView: View {
                             }
                             .buttonStyle(.borderedProminent)
                             .disabled(
-                                exportingSnapshotID != nil
+                                snapshotOperationState.isRunning
                                     || !acknowledgesPlaintext
                                     || settings.dailyFolderBookmark == nil
                             )
+                            .accessibilityLabel(L("integrations.snapshots.export"))
                             .accessibilityIdentifier("integrations.snapshot.\(snapshot.id).export")
                         }
                         if snapshot.id != snapshots.last?.id { Divider() }
@@ -272,14 +415,22 @@ struct ExportIntegrationsView: View {
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button("integrations.managed.copy") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(
-                            "<!-- chronicle:managed:start id=\"daily-YYYY-MM-DD\" -->\n<!-- chronicle:managed:end id=\"daily-YYYY-MM-DD\" -->",
-                            forType: .string
+                        let copied = ClipboardService.copy(
+                            "<!-- chronicle:managed:start id=\"daily-YYYY-MM-DD\" -->\n<!-- chronicle:managed:end id=\"daily-YYYY-MM-DD\" -->"
+                        )
+                        managedBlockStatus = StatusMessage(
+                            text: L(copied ? "reports.status.copied" : "status.clipboard_copy_failed"),
+                            isError: !copied
                         )
                     }
                     .buttonStyle(.bordered)
+                    .accessibilityIdentifier("integrations.managed.copy")
                 }
+
+                StatusBannerView(
+                    status: managedBlockStatus,
+                    accessibilityIdentifier: "integrations.managed.copyStatus"
+                )
             }
         }
     }
@@ -313,6 +464,10 @@ struct ExportIntegrationsView: View {
                 StatusBannerView(
                     status: exportHistoryStaleStatus,
                     accessibilityIdentifier: "integrations.history.staleStatus"
+                )
+                StatusBannerView(
+                    status: historyActionStatus,
+                    accessibilityIdentifier: "integrations.history.actionStatus"
                 )
 
                 if isLoadingExportHistory, exportRecords.isEmpty {
@@ -388,12 +543,14 @@ struct ExportIntegrationsView: View {
 
                             if !record.destinationPath.isEmpty {
                                 Button {
-                                    NSWorkspace.shared.open(URL(fileURLWithPath: record.destinationPath))
+                                    openHistoryDestination(record)
                                 } label: {
                                     Image(systemName: "folder")
                                 }
                                 .buttonStyle(.bordered)
                                 .help(L("integrations.history.open"))
+                                .accessibilityLabel(L("integrations.history.open"))
+                                .accessibilityIdentifier("integrations.history.\(record.id).openFolder")
                             }
                         }
 
@@ -448,9 +605,9 @@ struct ExportIntegrationsView: View {
             guard let url else { return }
             do {
                 try settings.updateDailyFolderBookmark(url: url)
-                statusMessage = StatusMessage(text: L("integrations.folder.saved"), isError: false)
+                folderStatus = StatusMessage(text: L("integrations.folder.saved"), isError: false)
             } catch {
-                statusMessage = StatusMessage(
+                folderStatus = StatusMessage(
                     text: UserFacingErrorMessage.loggedMessage(
                         for: error,
                         context: "Save reviewed Markdown folder failed",
@@ -459,6 +616,41 @@ struct ExportIntegrationsView: View {
                     isError: true
                 )
             }
+        }
+    }
+
+    private func openDailyFolder() {
+        switch ReportService.shared.openDailyFolder() {
+        case .success:
+            folderStatus = StatusMessage(text: L("reports.opened_folder"), isError: false)
+        case .failure(let error):
+            folderStatus = StatusMessage(
+                text: UserFacingErrorMessage.loggedMessage(
+                    for: error,
+                    context: "Open reviewed Markdown folder failed",
+                    category: "report"
+                ),
+                isError: true
+            )
+        }
+    }
+
+    private func openHistoryDestination(_ record: ExportRecord) {
+        let destinationURL = URL(fileURLWithPath: record.destinationPath, isDirectory: true)
+        if NSWorkspace.shared.open(destinationURL) {
+            historyActionStatus = StatusMessage(
+                text: L("integrations.history.opened"),
+                isError: false
+            )
+        } else {
+            AppLogger.log(
+                "Open export history destination failed path=\(record.destinationPath)",
+                category: "report"
+            )
+            historyActionStatus = StatusMessage(
+                text: L("integrations.history.open_failed"),
+                isError: true
+            )
         }
     }
 
@@ -508,10 +700,13 @@ struct ExportIntegrationsView: View {
     }
 
     private func export(_ snapshot: ReviewSnapshotRow) {
-        exportingSnapshotID = snapshot.id
+        guard let ticket = snapshotOperationState.begin(
+            snapshotID: snapshot.id,
+            kind: .export
+        ) else { return }
         ReviewMarkdownExportService.shared.exportSnapshot(id: snapshot.id) { result in
             DispatchQueue.main.async {
-                exportingSnapshotID = nil
+                guard snapshotOperationState.finish(ticket: ticket) else { return }
                 switch result {
                 case .success(let export):
                     if let historyWarning = export.historyWarning {
@@ -546,11 +741,14 @@ struct ExportIntegrationsView: View {
     }
 
     private func deleteEvidence(_ snapshot: ReviewSnapshotRow) {
-        deletingEvidenceSnapshotID = snapshot.id
+        guard let ticket = snapshotOperationState.begin(
+            snapshotID: snapshot.id,
+            kind: .deleteEvidence
+        ) else { return }
         statusMessage = nil
         DatabaseService.shared.deleteReviewedEvidence(snapshotID: snapshot.id) { result in
             DispatchQueue.main.async {
-                deletingEvidenceSnapshotID = nil
+                guard snapshotOperationState.finish(ticket: ticket) else { return }
                 evidenceDeletionCandidate = nil
                 switch result {
                 case .success:
@@ -576,14 +774,14 @@ struct ExportIntegrationsView: View {
     private static func rangeText(_ snapshot: ReviewSnapshotRow) -> String {
         let start = Date(timeIntervalSince1970: TimeInterval(snapshot.rangeStart))
         let end = Date(timeIntervalSince1970: TimeInterval(max(snapshot.rangeStart, snapshot.rangeEnd - 1)))
-        let formatter = DateFormatter()
+        let formatter = AppLanguageManager.shared.makeDateFormatter()
         formatter.dateStyle = .medium
         if Calendar.current.isDate(start, inSameDayAs: end) { return formatter.string(from: start) }
         return "\(formatter.string(from: start)) – \(formatter.string(from: end))"
     }
 
     private static func dateTimeText(_ timestamp: Int64) -> String {
-        let formatter = DateFormatter()
+        let formatter = AppLanguageManager.shared.makeDateFormatter()
         formatter.dateStyle = .medium
         formatter.timeStyle = .short
         return formatter.string(from: Date(timeIntervalSince1970: TimeInterval(timestamp)))

@@ -32,11 +32,13 @@ final class AccessibilityPermissionManager {
         return AXIsProcessTrustedWithOptions(options)
     }
 
-    func openSystemSettings() {
-        guard !AppRuntime.disablesSystemPrompts else { return }
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            NSWorkspace.shared.open(url)
+    @discardableResult
+    func openSystemSettings() -> Bool {
+        guard !AppRuntime.disablesSystemPrompts else { return false }
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") else {
+            return false
         }
+        return NSWorkspace.shared.open(url)
     }
 
     func requestPermissionAndOpenSystemSettings() {

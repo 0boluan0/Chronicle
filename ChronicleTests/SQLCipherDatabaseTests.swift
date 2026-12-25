@@ -1,4 +1,5 @@
 import Darwin
+import CryptoKit
 import Foundation
 import Security
 import SQLCipher
@@ -63,6 +64,4164 @@ final class SQLCipherDatabaseTests: XCTestCase {
                 createIfMissing: false
             )
         )
+    }
+
+    func testRawEventCaptureWaitsForTransientWriterAndInsertsExactlyOnce() throws {
+        let databaseURL = temporaryDatabaseURL("capture-busy-waits")
+        defer { removeDatabaseAndArtifacts(at: databaseURL) }
+
+        let capture = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            captureWriteBusyTimeoutMillis: 1_500
+        )
+        let writer = DatabaseService.makeTestInstance(databaseURL: databaseURL)
+        defer {
+            if let connection = writer.db {
+                sqlite3_exec(connection, "ROLLBACK;", nil, nil, nil)
+            }
+            close(writer)
+            close(capture)
+        }
+        try capture.openDatabaseIfNeeded()
+        try writer.openDatabaseIfNeeded()
+        XCTAssertEqual(
+            try capture.fetchCount(sql: "PRAGMA busy_timeout;"),
+            Int(DatabaseService.busyTimeoutMillis)
+        )
+        try writer.execute(sql: "BEGIN IMMEDIATE;")
+
+        let queueStarted = expectation(description: "capture queue reached insert gate")
+        let insertGate = DispatchSemaphore(value: 0)
+        capture.queue.async {
+            queueStarted.fulfill()
+            insertGate.wait()
+        }
+        wait(for: [queueStarted], timeout: 1)
+
+        let inserted = expectation(description: "raw event waits for writer")
+        inserted.assertForOverFulfill = true
+        var insertionResult: Result<Int64, Error>?
+        let startedAt = Date()
+        capture.insertRawEvent(
+            RawEvent(
+                id: nil,
+                timestamp: 1_760_000_001,
+                type: .appActivated,
+                bundleId: "com.chronicle.busy-probe",
+                appName: "Transient Writer Probe",
+                windowTitle: nil,
+                payload: nil
+            )
+        ) { result in
+            insertionResult = result
+            inserted.fulfill()
+        }
+
+        insertGate.signal()
+        Thread.sleep(forTimeInterval: 0.45)
+        try writer.execute(sql: "COMMIT;")
+        wait(for: [inserted], timeout: 2)
+
+        let elapsed = Date().timeIntervalSince(startedAt)
+        guard case .success(let rowID) = insertionResult else {
+            return XCTFail(
+                "Raw capture did not survive a transient writer: \(String(describing: insertionResult))"
+            )
+        }
+        XCTAssertGreaterThan(rowID, 0)
+        XCTAssertGreaterThanOrEqual(elapsed, 0.35)
+        XCTAssertLessThan(elapsed, 2)
+        XCTAssertEqual(
+            try capture.fetchCount(sql: "PRAGMA busy_timeout;"),
+            Int(DatabaseService.busyTimeoutMillis)
+        )
+        XCTAssertEqual(
+            try capture.fetchCount(
+                sql: "SELECT COUNT(*) FROM RawEvents WHERE app_name = 'Transient Writer Probe';"
+            ),
+            1
+        )
+    }
+
+    func testRawEventCaptureBusyWaitIsBoundedAndLeavesNoPartialRow() throws {
+        let databaseURL = temporaryDatabaseURL("capture-busy-bounded")
+        defer { removeDatabaseAndArtifacts(at: databaseURL) }
+
+        let capture = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            captureWriteBusyTimeoutMillis: 120
+        )
+        let writer = DatabaseService.makeTestInstance(databaseURL: databaseURL)
+        defer {
+            if let connection = writer.db {
+                sqlite3_exec(connection, "ROLLBACK;", nil, nil, nil)
+            }
+            close(writer)
+            close(capture)
+        }
+        try capture.openDatabaseIfNeeded()
+        try writer.openDatabaseIfNeeded()
+        XCTAssertEqual(
+            try capture.fetchCount(sql: "PRAGMA busy_timeout;"),
+            Int(DatabaseService.busyTimeoutMillis)
+        )
+        try writer.execute(sql: "BEGIN IMMEDIATE;")
+
+        let queueStarted = expectation(description: "capture queue reached timeout gate")
+        let insertGate = DispatchSemaphore(value: 0)
+        capture.queue.async {
+            queueStarted.fulfill()
+            insertGate.wait()
+        }
+        wait(for: [queueStarted], timeout: 1)
+
+        let completed = expectation(description: "raw event busy timeout is bounded")
+        completed.assertForOverFulfill = true
+        var insertionResult: Result<Int64, Error>?
+        let startedAt = Date()
+        let event = RawEvent(
+            id: nil,
+            timestamp: 1_760_000_002,
+            type: .appActivated,
+            bundleId: "com.chronicle.busy-timeout",
+            appName: "Bounded Writer Probe",
+            windowTitle: nil,
+            payload: nil
+        )
+        capture.insertRawEvent(event) { result in
+            insertionResult = result
+            completed.fulfill()
+        }
+
+        insertGate.signal()
+        wait(for: [completed], timeout: 2)
+        let elapsed = Date().timeIntervalSince(startedAt)
+        guard case .failure(let insertionError) = insertionResult else {
+            return XCTFail("Raw capture unexpectedly entered while the writer remained locked")
+        }
+        guard case DatabaseError.stepFailed = insertionError else {
+            return XCTFail("Expected a bounded SQLite step failure, received \(insertionError)")
+        }
+        XCTAssertGreaterThanOrEqual(elapsed, 0.08)
+        XCTAssertLessThan(elapsed, 1.5)
+        XCTAssertEqual(
+            try capture.fetchCount(sql: "PRAGMA busy_timeout;"),
+            Int(DatabaseService.busyTimeoutMillis)
+        )
+
+        try writer.execute(sql: "COMMIT;")
+        let retried = expectation(description: "raw event succeeds after writer releases")
+        retried.assertForOverFulfill = true
+        var retryResult: Result<Int64, Error>?
+        capture.insertRawEvent(event) { result in
+            retryResult = result
+            retried.fulfill()
+        }
+        wait(for: [retried], timeout: 2)
+        guard case .success(let rowID) = retryResult else {
+            return XCTFail("Raw capture connection did not recover after timeout")
+        }
+        XCTAssertGreaterThan(rowID, 0)
+        XCTAssertEqual(
+            try capture.fetchCount(sql: "PRAGMA busy_timeout;"),
+            Int(DatabaseService.busyTimeoutMillis)
+        )
+        XCTAssertEqual(
+            try capture.fetchCount(
+                sql: "SELECT COUNT(*) FROM RawEvents WHERE app_name = 'Bounded Writer Probe';"
+            ),
+            1
+        )
+    }
+
+    func testPortableArchiveRoundTripUsesPassphraseAndNewDeviceKey() throws {
+        XCTAssertThrowsError(try PortableArchivePolicy.validatedPassphrase("too short"))
+        XCTAssertThrowsError(
+            try PortableArchivePolicy.validatedPassphrase(String(repeating: "x", count: 1_025))
+        )
+        let decomposed = "A-secure-cafe\u{0301}-passphrase"
+        XCTAssertEqual(
+            try PortableArchivePolicy.validatedPassphrase(decomposed),
+            decomposed.precomposedStringWithCanonicalMapping
+        )
+
+        let root = temporaryDirectoryURL("portable-archive-round-trip")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sourceURL = root.appendingPathComponent("source.sqlite")
+        let portableURL = root.appendingPathComponent("Chronicle-Portable.chroniclearchive")
+        let restoredURL = root.appendingPathComponent("restored.sqlite")
+        let missingTableURL = root.appendingPathComponent("missing-table.chroniclearchive")
+        let missingColumnURL = root.appendingPathComponent("missing-column.chroniclearchive")
+        let legacyURL = root.appendingPathComponent("legacy.chroniclearchive")
+        let migrationOrderURL = root.appendingPathComponent("migration-order.chroniclearchive")
+        let legacyRestoredURL = root.appendingPathComponent("legacy-restored.sqlite")
+        let migrationOrderRestoredURL = root.appendingPathComponent("migration-order-restored.sqlite")
+        let passphrase = "correct horse battery staple"
+        let restoredKey = Data(repeating: 0x5C, count: 32)
+        let legacyRestoredKey = Data(repeating: 0x74, count: 32)
+        let migrationOrderRestoredKey = Data(repeating: 0x75, count: 32)
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope.testTemporary()
+
+        let source = DatabaseService.makeTestInstance(
+            databaseURL: sourceURL,
+            encryptionKey: testKey
+        )
+        try source.openDatabaseIfNeeded()
+        try source.execute(sql: "CREATE TABLE PortableProbe (value TEXT NOT NULL);")
+        try source.execute(sql: "INSERT INTO PortableProbe VALUES ('preserved across Macs');")
+        let sourceHandle = try XCTUnwrap(source.db)
+        let sourceContentIdentity = try SQLCipherDatabase.archiveContentIdentity(
+            on: sourceHandle
+        )
+
+        let exportedContentIdentity = try SQLCipherDatabase.createPortableArchive(
+            from: sourceHandle,
+            to: portableURL,
+            passphrase: passphrase,
+            createdAt: 1_700_000_000,
+            trustedRoots: trustedRoots
+        )
+        XCTAssertEqual(exportedContentIdentity, sourceContentIdentity)
+        for archiveURL in [
+            missingTableURL,
+            missingColumnURL,
+            legacyURL,
+            migrationOrderURL,
+        ] {
+            try SQLCipherDatabase.createPortableArchive(
+                from: sourceHandle,
+                to: archiveURL,
+                passphrase: passphrase,
+                trustedRoots: trustedRoots
+            )
+        }
+        XCTAssertEqual(
+            try SQLCipherDatabase.fileFormat(at: portableURL, trustedRoots: trustedRoots),
+            .encryptedOrUnknown
+        )
+        XCTAssertThrowsError(
+            try SQLCipherDatabase.openEncryptedDatabase(
+                at: portableURL,
+                keyMaterial: .passphrase("wrong passphrase"),
+                createIfMissing: false,
+                trustedRoots: trustedRoots
+            )
+        )
+
+        try SQLCipherDatabase.materializePortableArchive(
+            at: portableURL,
+            passphrase: passphrase,
+            to: restoredURL,
+            deviceKey: restoredKey,
+            trustedRoots: trustedRoots
+        )
+        close(source)
+
+        let restored = DatabaseService.makeTestInstance(
+            databaseURL: restoredURL,
+            encryptionKey: restoredKey
+        )
+        try restored.openDatabaseIfNeeded()
+        let restoredContentIdentity = try SQLCipherDatabase.archiveContentIdentity(
+            on: try XCTUnwrap(restored.db)
+        )
+        XCTAssertNotEqual(
+            restoredContentIdentity.installationID,
+            exportedContentIdentity.installationID
+        )
+        XCTAssertNotEqual(
+            restoredContentIdentity.revisionToken,
+            exportedContentIdentity.revisionToken
+        )
+        XCTAssertEqual(
+            try restored.fetchCount(
+                sql: "SELECT count(*) FROM PortableProbe WHERE value = 'preserved across Macs';"
+            ),
+            1
+        )
+        XCTAssertEqual(
+            try restored.fetchCount(
+                sql: "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'ChroniclePortableArchiveMetadata';"
+            ),
+            0
+        )
+        close(restored)
+
+        try executePortableFixtureSQL(
+            at: missingTableURL,
+            passphrase: passphrase,
+            sql: "DROP TABLE ReviewSnapshotNotes;",
+            trustedRoots: trustedRoots
+        )
+        XCTAssertThrowsError(
+            try SQLCipherDatabase.inspectPortableArchive(
+                at: missingTableURL,
+                passphrase: passphrase,
+                trustedRoots: trustedRoots
+            )
+        ) { error in
+            guard case DatabaseError.encryptionFailed(let message) = error else {
+                return XCTFail("Expected reviewed-note schema rejection, got \(error).")
+            }
+            XCTAssertEqual(
+                message,
+                "This portable archive has an incomplete reviewed-notes schema."
+            )
+        }
+
+        let legacyReviewSnapshotsShape = """
+            CREATE TABLE ReviewSnapshotsWithoutNoteCapture (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                range_start INTEGER NOT NULL,
+                range_end INTEGER NOT NULL,
+                completed_at INTEGER NOT NULL,
+                overall_note TEXT,
+                checkpoint_after INTEGER NOT NULL,
+                revision_of_id INTEGER,
+                evidence_deleted_at INTEGER,
+                CHECK (range_end > range_start),
+                CHECK (checkpoint_after >= range_end),
+                FOREIGN KEY (revision_of_id)
+                    REFERENCES ReviewSnapshotsWithoutNoteCapture(id) ON DELETE SET NULL
+            );
+            INSERT INTO ReviewSnapshotsWithoutNoteCapture (
+                id, range_start, range_end, completed_at, overall_note,
+                checkpoint_after, revision_of_id, evidence_deleted_at
+            )
+            SELECT
+                id, range_start, range_end, completed_at, overall_note,
+                checkpoint_after, revision_of_id, evidence_deleted_at
+            FROM ReviewSnapshots;
+            DROP TABLE ReviewSnapshots;
+            ALTER TABLE ReviewSnapshotsWithoutNoteCapture RENAME TO ReviewSnapshots;
+            """
+
+        try executePortableFixtureSQL(
+            at: missingColumnURL,
+            passphrase: passphrase,
+            sql: """
+                PRAGMA foreign_keys=OFF;
+                BEGIN IMMEDIATE;
+                \(legacyReviewSnapshotsShape)
+                COMMIT;
+                PRAGMA foreign_keys=ON;
+                """,
+            trustedRoots: trustedRoots
+        )
+        XCTAssertThrowsError(
+            try SQLCipherDatabase.inspectPortableArchive(
+                at: missingColumnURL,
+                passphrase: passphrase,
+                trustedRoots: trustedRoots
+            )
+        ) { error in
+            guard case DatabaseError.encryptionFailed(let message) = error else {
+                return XCTFail("Expected reviewed-note schema rejection, got \(error).")
+            }
+            XCTAssertEqual(
+                message,
+                "This portable archive has an incomplete reviewed-notes schema."
+            )
+        }
+
+        try executePortableFixtureSQL(
+            at: legacyURL,
+            passphrase: passphrase,
+            sql: """
+                PRAGMA foreign_keys=OFF;
+                BEGIN IMMEDIATE;
+                DELETE FROM SchemaMigrations
+                WHERE name = '2026_13_review_snapshot_notes';
+                DROP TABLE ReviewSnapshotNotes;
+                \(legacyReviewSnapshotsShape)
+                COMMIT;
+                PRAGMA foreign_keys=ON;
+                """,
+            trustedRoots: trustedRoots
+        )
+        let legacyInspection = try SQLCipherDatabase.inspectPortableArchive(
+            at: legacyURL,
+            passphrase: passphrase,
+            trustedRoots: trustedRoots
+        )
+        try SQLCipherDatabase.materializePortableArchive(
+            at: legacyURL,
+            passphrase: passphrase,
+            to: legacyRestoredURL,
+            deviceKey: legacyRestoredKey,
+            expectedInspection: legacyInspection,
+            trustedRoots: trustedRoots
+        )
+
+        let legacyRestored = DatabaseService.makeTestInstance(
+            databaseURL: legacyRestoredURL,
+            encryptionKey: legacyRestoredKey
+        )
+        try legacyRestored.openDatabaseIfNeeded()
+        XCTAssertEqual(
+            try legacyRestored.fetchCount(
+                sql: """
+                SELECT COUNT(*)
+                FROM SchemaMigrations migration13
+                JOIN SchemaMigrations migration12
+                  ON migration13.name = '2026_13_review_snapshot_notes'
+                 AND migration12.name = '2026_12_archive_content_identity'
+                 AND migration12.rowid < migration13.rowid;
+                """
+            ),
+            1,
+            "A pre-migration-13 archive may already have recorded migration 12."
+        )
+        XCTAssertEqual(
+            try legacyRestored.fetchCount(
+                sql: """
+                SELECT COUNT(*) FROM pragma_table_info('ReviewSnapshots')
+                WHERE name = 'notes_capture_version';
+                """
+            ),
+            1
+        )
+        XCTAssertEqual(
+            try legacyRestored.fetchCount(
+                sql: """
+                SELECT COUNT(*) FROM sqlite_master
+                WHERE type = 'table' AND name = 'ReviewSnapshotNotes';
+                """
+            ),
+            1
+        )
+        XCTAssertEqual(
+            try legacyRestored.fetchCount(
+                sql: """
+                SELECT COUNT(*) FROM sqlite_master
+                WHERE type = 'trigger'
+                  AND tbl_name = 'ReviewSnapshotNotes'
+                  AND name LIKE 'ChronicleArchiveRevision_ReviewSnapshotNotes_%';
+                """
+            ),
+            3
+        )
+        close(legacyRestored)
+
+        try executePortableFixtureSQL(
+            at: migrationOrderURL,
+            passphrase: passphrase,
+            sql: """
+                PRAGMA foreign_keys=OFF;
+                BEGIN IMMEDIATE;
+                DELETE FROM SchemaMigrations
+                WHERE name IN (
+                    '2026_12_archive_content_identity',
+                    '2026_13_review_snapshot_notes'
+                );
+                DROP TABLE ReviewSnapshotNotes;
+                \(legacyReviewSnapshotsShape)
+                COMMIT;
+                PRAGMA foreign_keys=ON;
+                """,
+            trustedRoots: trustedRoots
+        )
+        let migrationOrderInspection = try SQLCipherDatabase.inspectPortableArchive(
+            at: migrationOrderURL,
+            passphrase: passphrase,
+            trustedRoots: trustedRoots
+        )
+        try SQLCipherDatabase.materializePortableArchive(
+            at: migrationOrderURL,
+            passphrase: passphrase,
+            to: migrationOrderRestoredURL,
+            deviceKey: migrationOrderRestoredKey,
+            expectedInspection: migrationOrderInspection,
+            trustedRoots: trustedRoots
+        )
+        let migrationOrderRestored = DatabaseService.makeTestInstance(
+            databaseURL: migrationOrderRestoredURL,
+            encryptionKey: migrationOrderRestoredKey
+        )
+        try migrationOrderRestored.openDatabaseIfNeeded()
+        XCTAssertEqual(
+            try migrationOrderRestored.fetchCount(
+                sql: """
+                SELECT COUNT(*)
+                FROM SchemaMigrations migration13
+                JOIN SchemaMigrations migration12
+                  ON migration13.name = '2026_13_review_snapshot_notes'
+                 AND migration12.name = '2026_12_archive_content_identity'
+                 AND migration13.rowid < migration12.rowid;
+                """
+            ),
+            1,
+            "Migration 13 must run first because migration 12 enumerates its new table."
+        )
+        close(migrationOrderRestored)
+    }
+
+    func testPortableArchiveCreationPublishesOnlyAfterCandidateVerification() throws {
+        let root = temporaryDirectoryURL("portable-archive-atomic-publication")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sourceURL = root.appendingPathComponent("source.sqlite")
+        let portableURL = root.appendingPathComponent("atomic.chroniclearchive")
+        let passphrase = "atomic portable archive passphrase"
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+        let source = DatabaseService.makeTestInstance(
+            databaseURL: sourceURL,
+            encryptionKey: testKey
+        )
+        defer { close(source) }
+        try source.openDatabaseIfNeeded()
+        try source.execute(
+            sql: "INSERT INTO Markers (timestamp, text) VALUES (1700000300, 'atomic');"
+        )
+
+        var observedCandidateURL: URL?
+        try SQLCipherDatabase.createPortableArchive(
+            from: try XCTUnwrap(source.db),
+            to: portableURL,
+            passphrase: passphrase,
+            afterCandidateReadyBeforeInstall: { candidateURL in
+                observedCandidateURL = candidateURL
+                XCTAssertFalse(
+                    FileManager.default.fileExists(atPath: portableURL.path),
+                    "The user-visible final name must remain absent while the candidate is built."
+                )
+                XCTAssertTrue(FileManager.default.fileExists(atPath: candidateURL.path))
+                XCTAssertGreaterThan(
+                    try XCTUnwrap(
+                        FileManager.default.attributesOfItem(atPath: candidateURL.path)[.size]
+                            as? NSNumber
+                    ).int64Value,
+                    0
+                )
+            },
+            trustedRoots: trustedRoots
+        )
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: portableURL.path))
+        XCTAssertFalse(
+            FileManager.default.fileExists(
+                atPath: try XCTUnwrap(observedCandidateURL).path
+            )
+        )
+        let inspection = try SQLCipherDatabase.inspectPortableArchive(
+            at: portableURL,
+            passphrase: passphrase,
+            trustedRoots: trustedRoots
+        )
+        XCTAssertEqual(inspection.content.noteCount, 1)
+    }
+
+    func testPortableArchiveCreationPreservesRacingDestination() throws {
+        let root = temporaryDirectoryURL("portable-archive-racing-destination")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sourceURL = root.appendingPathComponent("source.sqlite")
+        let portableURL = root.appendingPathComponent("race.chroniclearchive")
+        let externalBytes = Data("external winner".utf8)
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+        let source = DatabaseService.makeTestInstance(
+            databaseURL: sourceURL,
+            encryptionKey: testKey
+        )
+        defer { close(source) }
+        try source.openDatabaseIfNeeded()
+
+        XCTAssertThrowsError(
+            try SQLCipherDatabase.createPortableArchive(
+                from: try XCTUnwrap(source.db),
+                to: portableURL,
+                passphrase: "portable destination race passphrase",
+                afterCandidateReadyBeforeInstall: { _ in
+                    try externalBytes.write(to: portableURL, options: .withoutOverwriting)
+                },
+                trustedRoots: trustedRoots
+            )
+        ) { error in
+            XCTAssertEqual(error as? PortableArchiveError, .destinationAlreadyExists)
+        }
+        XCTAssertEqual(try Data(contentsOf: portableURL), externalBytes)
+        XCTAssertFalse(
+            try FileManager.default.contentsOfDirectory(atPath: root.path).contains {
+                $0.hasPrefix(".\(portableURL.lastPathComponent).chronicle-portable-export-")
+            }
+        )
+    }
+
+    func testPortableArchiveCreationPreservesCompleteFileAfterPostInstallFailure() throws {
+        enum ProbeFailure: Error { case afterInstall }
+
+        let root = temporaryDirectoryURL("portable-archive-post-install-failure")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sourceURL = root.appendingPathComponent("source.sqlite")
+        let portableURL = root.appendingPathComponent("durability.chroniclearchive")
+        let passphrase = "portable post install failure passphrase"
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+        let source = DatabaseService.makeTestInstance(
+            databaseURL: sourceURL,
+            encryptionKey: testKey
+        )
+        defer { close(source) }
+        try source.openDatabaseIfNeeded()
+
+        XCTAssertThrowsError(
+            try SQLCipherDatabase.createPortableArchive(
+                from: try XCTUnwrap(source.db),
+                to: portableURL,
+                passphrase: passphrase,
+                afterInstallBeforeDirectorySync: {
+                    throw ProbeFailure.afterInstall
+                },
+                trustedRoots: trustedRoots
+            )
+        ) { error in
+            XCTAssertTrue(error is ProbeFailure)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: portableURL.path))
+        _ = try SQLCipherDatabase.inspectPortableArchive(
+            at: portableURL,
+            passphrase: passphrase,
+            trustedRoots: trustedRoots
+        )
+        XCTAssertFalse(
+            try FileManager.default.contentsOfDirectory(atPath: root.path).contains {
+                $0.hasPrefix(".\(portableURL.lastPathComponent).chronicle-portable-export-")
+            }
+        )
+    }
+
+    func testArchiveContentIdentityTracksCompleteUserSchemaAndFailsClosed() throws {
+        let databaseURL = temporaryDatabaseURL("archive-content-identity")
+        defer { removeDatabaseAndArtifacts(at: databaseURL) }
+        let database = DatabaseService.makeTestInstance(databaseURL: databaseURL)
+        defer { close(database) }
+        try database.openDatabaseIfNeeded()
+        let connection = try XCTUnwrap(database.db)
+
+        XCTAssertEqual(SQLCipherDatabase.archiveContentTrackedTables.count, 16)
+        XCTAssertEqual(
+            try database.fetchCount(
+                sql: """
+                SELECT COUNT(*) FROM sqlite_master
+                WHERE type = 'table'
+                  AND name NOT LIKE 'sqlite_%'
+                  AND name NOT IN (
+                    'SchemaMigrations',
+                    '\(SQLCipherDatabase.archiveContentIdentityTable)'
+                  );
+                """
+            ),
+            SQLCipherDatabase.archiveContentTrackedTables.count
+        )
+        for table in SQLCipherDatabase.archiveContentTrackedTables {
+            XCTAssertEqual(
+                try database.fetchCount(
+                    sql: "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = '\(table)';"
+                ),
+                1,
+                "Missing tracked table \(table)."
+            )
+            XCTAssertEqual(
+                try database.fetchCount(
+                    sql: """
+                    SELECT COUNT(*) FROM sqlite_master
+                    WHERE type = 'trigger'
+                      AND tbl_name = '\(table)'
+                      AND name LIKE 'ChronicleArchiveRevision_\(table)_%';
+                    """
+                ),
+                3,
+                "Tracked table \(table) must have insert, update, and delete revision triggers."
+            )
+        }
+        XCTAssertEqual(
+            try database.fetchCount(
+                sql: "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'SchemaMigrations';"
+            ),
+            0
+        )
+
+        let initial = try SQLCipherDatabase.archiveContentIdentity(on: connection)
+        try database.execute(
+            sql: "INSERT INTO SchemaMigrations (name, applied_at) VALUES ('test_internal_only', 1);"
+        )
+        XCTAssertEqual(
+            try SQLCipherDatabase.archiveContentIdentity(on: connection),
+            initial,
+            "Internal migration bookkeeping must not mark a backup stale."
+        )
+
+        try database.execute(
+            sql: "INSERT INTO Markers (timestamp, text) VALUES (1700000000, 'identity insert');"
+        )
+        let afterInsert = try SQLCipherDatabase.archiveContentIdentity(on: connection)
+        XCTAssertEqual(afterInsert.installationID, initial.installationID)
+        XCTAssertNotEqual(afterInsert.revisionToken, initial.revisionToken)
+
+        try database.execute(
+            sql: "UPDATE Markers SET text = 'identity update' WHERE text = 'identity insert';"
+        )
+        let afterUpdate = try SQLCipherDatabase.archiveContentIdentity(on: connection)
+        XCTAssertNotEqual(afterUpdate.revisionToken, afterInsert.revisionToken)
+
+        try database.execute(sql: "DELETE FROM Markers WHERE text = 'identity update';")
+        let afterDelete = try SQLCipherDatabase.archiveContentIdentity(on: connection)
+        XCTAssertNotEqual(afterDelete.revisionToken, afterUpdate.revisionToken)
+
+        try database.execute(
+            sql: "DROP TRIGGER ChronicleArchiveRevision_Markers_insert;"
+        )
+        close(database)
+        let repaired = DatabaseService.makeTestInstance(databaseURL: databaseURL)
+        defer { close(repaired) }
+        try repaired.openDatabaseIfNeeded()
+        XCTAssertEqual(
+            try repaired.fetchCount(
+                sql: """
+                SELECT COUNT(*) FROM sqlite_master
+                WHERE type = 'trigger'
+                  AND tbl_name = 'Markers'
+                  AND name LIKE 'ChronicleArchiveRevision_Markers_%';
+                """
+            ),
+            3,
+            "Startup must repair a revision trigger lost during a table rebuild."
+        )
+        XCTAssertEqual(
+            try SQLCipherDatabase.archiveContentIdentity(
+                on: try XCTUnwrap(repaired.db)
+            ),
+            afterDelete,
+            "Repairing trigger schema must not mark unchanged content stale."
+        )
+
+        try repaired.execute(
+            sql: "DELETE FROM \(SQLCipherDatabase.archiveContentIdentityTable);"
+        )
+        XCTAssertThrowsError(
+            try repaired.execute(
+                sql: "INSERT INTO Markers (timestamp, text) VALUES (1700000001, 'must roll back');"
+            )
+        )
+        XCTAssertEqual(
+            try repaired.fetchCount(
+                sql: "SELECT COUNT(*) FROM Markers WHERE text = 'must roll back';"
+            ),
+            0
+        )
+    }
+
+    func testArchiveContentIdentityFastPathOpensWhileAnotherWriterIsHeld() throws {
+        let databaseURL = temporaryDatabaseURL("archive-content-identity-read-fast-path")
+        defer { removeDatabaseAndArtifacts(at: databaseURL) }
+
+        let seed = DatabaseService.makeTestInstance(databaseURL: databaseURL)
+        try seed.openDatabaseIfNeeded()
+        let expectedIdentity = try SQLCipherDatabase.archiveContentIdentity(
+            on: try XCTUnwrap(seed.db)
+        )
+        close(seed)
+
+        let writer = DatabaseService.makeTestInstance(databaseURL: databaseURL)
+        let reader = DatabaseService.makeTestInstance(databaseURL: databaseURL)
+        defer {
+            if let connection = writer.db {
+                sqlite3_exec(connection, "ROLLBACK;", nil, nil, nil)
+            }
+            close(reader)
+            close(writer)
+        }
+        try writer.openDatabaseIfNeeded()
+        try writer.execute(sql: "BEGIN IMMEDIATE;")
+
+        // Keep the reservation longer than the connection's normal 200 ms busy
+        // timeout. A complete identity schema must remain a read-only startup
+        // check and therefore open successfully while this transaction is held.
+        Thread.sleep(forTimeInterval: 0.3)
+        try reader.openDatabaseIfNeeded()
+
+        XCTAssertEqual(
+            try SQLCipherDatabase.archiveContentIdentity(on: try XCTUnwrap(reader.db)),
+            expectedIdentity
+        )
+        XCTAssertEqual(
+            try reader.fetchCount(
+                sql: """
+                SELECT COUNT(*)
+                FROM sqlite_master
+                WHERE type = 'trigger'
+                  AND name GLOB 'ChronicleArchiveRevision_*';
+                """
+            ),
+            SQLCipherDatabase.archiveContentTrackedTables.count * 3
+        )
+    }
+
+    func testPortableArchiveReceiptClassifiesFreshnessWithoutFileMetadata() throws {
+        let suiteName = "com.Chronicle.ChronicleTests.portable-receipt.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.removePersistentDomain(forName: suiteName)
+        let store = PortableArchiveBackupReceiptStore(defaults: defaults)
+        let now: Int64 = 1_800_000_000
+        let current = ArchiveContentIdentity(
+            installationID: String(repeating: "a", count: 32),
+            revisionToken: String(repeating: "b", count: 32)
+        )
+        let changed = ArchiveContentIdentity(
+            installationID: current.installationID,
+            revisionToken: String(repeating: "c", count: 32)
+        )
+
+        XCTAssertEqual(store.freshness(for: current, now: now), .unrecorded)
+
+        let oldVerification = now - PortableArchiveBackupReceiptStore.freshnessInterval
+        store.recordVerifiedBackup(identity: current, verifiedAt: oldVerification)
+        XCTAssertEqual(
+            store.freshness(for: current, now: now),
+            .current(verifiedAt: oldVerification),
+            "A matching backup remains current even when it is old."
+        )
+        XCTAssertEqual(
+            store.freshness(
+                for: changed,
+                now: oldVerification
+                    + PortableArchiveBackupReceiptStore.freshnessInterval - 1
+            ),
+            .changed(verifiedAt: oldVerification)
+        )
+        XCTAssertEqual(
+            store.freshness(for: changed, now: now),
+            .overdue(verifiedAt: oldVerification)
+        )
+
+        let encoded = try XCTUnwrap(
+            defaults.data(forKey: PortableArchiveBackupReceiptStore.defaultsKey)
+        )
+        let object = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: encoded) as? [String: Any]
+        )
+        XCTAssertEqual(
+            Set(object.keys),
+            Set(["version", "installationID", "revisionToken", "verifiedAt"])
+        )
+        let encodedText = String(decoding: encoded, as: UTF8.self).lowercased()
+        for forbidden in ["path", "file", "passphrase", "activity", "review", "note", "sha"] {
+            XCTAssertFalse(encodedText.contains(forbidden))
+        }
+
+        let otherInstallation = ArchiveContentIdentity(
+            installationID: String(repeating: "d", count: 32),
+            revisionToken: current.revisionToken
+        )
+        XCTAssertEqual(
+            store.freshness(for: otherInstallation, now: now),
+            .unrecorded
+        )
+
+        store.recordVerifiedBackup(identity: current, verifiedAt: now + 301)
+        XCTAssertEqual(store.freshness(for: current, now: now), .unavailable)
+        defaults.set(
+            Data("{\"version\":1,\"unexpected\":true}".utf8),
+            forKey: PortableArchiveBackupReceiptStore.defaultsKey
+        )
+        XCTAssertEqual(store.freshness(for: current, now: now), .unavailable)
+    }
+
+    func testPortableArchiveCreationRecordsSnapshotThenDetectsNewData() throws {
+        let root = temporaryDirectoryURL("portable-backup-freshness")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let portableURL = root.appendingPathComponent("verified.chroniclearchive")
+        let suiteName = "com.Chronicle.ChronicleTests.portable-create.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.removePersistentDomain(forName: suiteName)
+        let store = PortableArchiveBackupReceiptStore(defaults: defaults)
+        let database = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            databasePathScope: SQLCipherDatabase.TrustedPathScope(trustedRoots: [root]),
+            portableArchiveReceiptStore: store
+        )
+        defer { close(database) }
+        try database.openDatabaseIfNeeded()
+        try database.execute(
+            sql: "INSERT INTO Markers (timestamp, text) VALUES (1700000100, 'included');"
+        )
+
+        let completionExpectation = expectation(description: "portable archive creation")
+        var creationResult: Result<URL, Error>?
+        database.createPortableArchive(
+            at: portableURL,
+            passphrase: "portable creation freshness passphrase"
+        ) {
+            creationResult = $0
+            completionExpectation.fulfill()
+        }
+        wait(for: [completionExpectation], timeout: 10)
+        guard case .success(let savedURL)? = creationResult else {
+            return XCTFail("Portable archive creation failed: \(String(describing: creationResult))")
+        }
+        XCTAssertEqual(savedURL.standardizedFileURL, portableURL.standardizedFileURL)
+        let portable = try SQLCipherDatabase.openEncryptedDatabase(
+            at: portableURL,
+            keyMaterial: .passphrase("portable creation freshness passphrase"),
+            createIfMissing: false,
+            trustedRoots: SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+        )
+        defer { sqlite3_close(portable.handle) }
+        let exportedIdentity = try SQLCipherDatabase.archiveContentIdentity(
+            on: portable.handle
+        )
+        let currentIdentity = try SQLCipherDatabase.archiveContentIdentity(
+            on: try XCTUnwrap(database.db)
+        )
+        XCTAssertEqual(exportedIdentity, currentIdentity)
+        guard case .current(let verifiedAt) = store.freshness(for: currentIdentity) else {
+            return XCTFail("The newly verified portable archive must cover the current revision.")
+        }
+        XCTAssertGreaterThan(verifiedAt, 0)
+
+        try database.execute(
+            sql: "INSERT INTO Markers (timestamp, text) VALUES (1700000200, 'newer');"
+        )
+        let changedIdentity = try SQLCipherDatabase.archiveContentIdentity(
+            on: try XCTUnwrap(database.db)
+        )
+        guard case .changed = store.freshness(for: changedIdentity) else {
+            return XCTFail("A post-backup write must mark the verified copy as stale.")
+        }
+    }
+
+    func testPortableArchiveInspectionReturnsLeafSummaryWithoutMutatingFiles() throws {
+        let root = temporaryDirectoryURL("portable-archive-inspection")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sourceURL = root.appendingPathComponent("source.sqlite")
+        let portableURL = root.appendingPathComponent("Chronicle-Verified.chroniclearchive")
+        let passphrase = "inspection passphrase with enough length"
+        let base: Int64 = 1_730_000_000
+        let createdAt: Int64 = 1_735_689_600
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope.testTemporary()
+
+        let source = DatabaseService.makeTestInstance(
+            databaseURL: sourceURL,
+            encryptionKey: testKey
+        )
+        defer { close(source) }
+        try source.openDatabaseIfNeeded()
+        try source.execute(sql: """
+            INSERT INTO Activities (start_time, end_time, app_name, is_idle)
+            VALUES
+                (\(base + 100), \(base + 200), 'Mail', 0),
+                (\(base + 300), \(base + 400), 'Safari', 0);
+            INSERT INTO Markers (timestamp, text)
+            VALUES (\(base + 250), 'A portable note');
+            INSERT INTO MarkerSpans (start_time, end_time, text)
+            VALUES (\(base + 75), \(base + 850), 'A portable focus interval');
+            INSERT INTO RawEvents (ts, type, app_name)
+            VALUES (\(base + 25), 'app_active', 'Chronicle');
+            INSERT INTO ReviewSnapshots (
+                id, range_start, range_end, completed_at, checkpoint_after,
+                revision_of_id, notes_capture_version
+            ) VALUES
+                (1, \(base + 500), \(base + 700), \(base + 701), \(base + 700), NULL, 1),
+                (2, \(base + 500), \(base + 700), \(base + 702), \(base + 700), 1, 1);
+            INSERT INTO ReviewSnapshotNotes (
+                snapshot_id, ordinal, kind, source_id, source_start_time,
+                source_end_time, start_time, end_time, text
+            ) VALUES (
+                2, 0, 'point', 77, \(base + 600), NULL,
+                \(base + 600), NULL, 'Frozen copy of a portable note'
+            );
+            INSERT INTO WorkBlocks (
+                start_time, end_time, source, algorithm_version, inferred_title,
+                created_at, updated_at
+            ) VALUES (
+                \(base + 50), \(base + 900), 'manual', 'user', 'Portable work block',
+                \(base + 901), \(base + 901)
+            );
+            """)
+        try SQLCipherDatabase.createPortableArchive(
+            from: try XCTUnwrap(source.db),
+            to: portableURL,
+            passphrase: passphrase,
+            createdAt: createdAt,
+            trustedRoots: trustedRoots
+        )
+
+        let bytesBefore = try Data(contentsOf: portableURL)
+        let entriesBefore = try FileManager.default.contentsOfDirectory(atPath: root.path).sorted()
+        let inspection = try SQLCipherDatabase.inspectPortableArchive(
+            at: portableURL,
+            passphrase: passphrase,
+            trustedRoots: trustedRoots
+        )
+
+        XCTAssertEqual(inspection.createdAt, createdAt)
+        XCTAssertEqual(inspection.archiveFormatVersion, 1)
+        XCTAssertEqual(inspection.content.activityRecordCount, 2)
+        XCTAssertEqual(inspection.content.workBlockCount, 1)
+        XCTAssertEqual(inspection.content.completedReviewCount, 1)
+        // The immutable review copy is archive content, but it is not a third
+        // Notes-library item. The summary must not double-count one user note
+        // merely because it was confirmed by a review.
+        XCTAssertEqual(inspection.content.noteCount, 2)
+        XCTAssertEqual(inspection.content.earliestContentAt, base + 25)
+        XCTAssertEqual(inspection.content.latestContentAt, base + 900)
+        XCTAssertEqual(inspection.sourceToken.byteCount, Int64(bytesBefore.count))
+        XCTAssertEqual(
+            inspection.sourceToken.encryptedSHA256,
+            SHA256.hash(data: bytesBefore).map { String(format: "%02x", $0) }.joined()
+        )
+        XCTAssertEqual(try Data(contentsOf: portableURL), bytesBefore)
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(atPath: root.path).sorted(),
+            entriesBefore
+        )
+
+        XCTAssertThrowsError(
+            try SQLCipherDatabase.inspectPortableArchive(
+                at: portableURL,
+                passphrase: "wrong but long enough passphrase",
+                trustedRoots: trustedRoots
+            )
+        )
+        XCTAssertEqual(try Data(contentsOf: portableURL), bytesBefore)
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(atPath: root.path).sorted(),
+            entriesBefore
+        )
+
+        let cancellation = PortableArchiveInspectionCancellation()
+        cancellation.cancel()
+        XCTAssertThrowsError(
+            try SQLCipherDatabase.inspectPortableArchive(
+                at: portableURL,
+                passphrase: passphrase,
+                cancellation: cancellation,
+                trustedRoots: trustedRoots
+            )
+        ) { error in
+            XCTAssertTrue(error is CancellationError)
+        }
+        XCTAssertEqual(try Data(contentsOf: portableURL), bytesBefore)
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(atPath: root.path).sorted(),
+            entriesBefore
+        )
+
+        try source.execute(
+            sql: "INSERT INTO Markers (timestamp, text) VALUES (\(base + 800), 'Live archive remains writable');"
+        )
+        XCTAssertEqual(try source.fetchCount(sql: "SELECT COUNT(*) FROM Markers;"), 2)
+    }
+
+    func testRestoreRejectsArchiveReplacementBeforeKeyOrRuntimeMutation() throws {
+        let root = temporaryDirectoryURL("portable-archive-preview-binding")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let firstSourceURL = root.appendingPathComponent("first-source.sqlite")
+        let secondSourceURL = root.appendingPathComponent("second-source.sqlite")
+        let selectedURL = root.appendingPathComponent("selected.chroniclearchive")
+        let replacementURL = root.appendingPathComponent("replacement.chroniclearchive")
+        let localURL = root.appendingPathComponent("local.sqlite")
+        let passphrase = "preview binding passphrase"
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+
+        try createPortableRecoveryFixture(
+            sourceURL: firstSourceURL,
+            portableURL: selectedURL,
+            passphrase: passphrase,
+            value: "first archive"
+        )
+        try createPortableRecoveryFixture(
+            sourceURL: secondSourceURL,
+            portableURL: replacementURL,
+            passphrase: passphrase,
+            value: "replacement archive"
+        )
+        let inspection = try SQLCipherDatabase.inspectPortableArchive(
+            at: selectedURL,
+            passphrase: passphrase,
+            trustedRoots: trustedRoots
+        )
+        try FileManager.default.removeItem(at: selectedURL)
+        try FileManager.default.moveItem(at: replacementURL, to: selectedURL)
+
+        var keyProviderCalls = 0
+        let database = DatabaseService.makeTestInstance(
+            databaseURL: localURL,
+            databaseKeyProvider: { _ in
+                keyProviderCalls += 1
+                return self.testKey
+            },
+            databasePathScope: trustedRoots
+        )
+        defer { close(database) }
+        var runtimeShutdownNotifications = 0
+        let observer = NotificationCenter.default.addObserver(
+            forName: .chroniclePrepareForArchiveWipe,
+            object: nil,
+            queue: nil
+        ) { _ in
+            runtimeShutdownNotifications += 1
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        let result = restorePortableArchive(
+            database,
+            from: selectedURL,
+            passphrase: passphrase,
+            intent: .replaceAvailableArchive,
+            expectedInspection: inspection
+        )
+        guard case .failure(let error) = result else {
+            return XCTFail("A source replaced after preview must not be restored.")
+        }
+        XCTAssertEqual(
+            error as? PortableArchiveError,
+            .sourceChangedAfterInspection
+        )
+        XCTAssertEqual(keyProviderCalls, 0)
+        XCTAssertEqual(runtimeShutdownNotifications, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: localURL.path))
+    }
+
+    func testPortableArchiveInstallAtomicallyReplacesLiveArchive() throws {
+        let root = temporaryDirectoryURL("portable-archive-install")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let currentURL = root.appendingPathComponent("activity.sqlite")
+        let restoreSourceURL = root.appendingPathComponent("restore-source.sqlite")
+        let portableURL = root.appendingPathComponent("portable.chroniclearchive")
+        let candidateURL = root.appendingPathComponent(".activity.sqlite.restore-candidate")
+        let passphrase = "install restore passphrase"
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope.testTemporary()
+
+        let current = DatabaseService.makeTestInstance(
+            databaseURL: currentURL,
+            encryptionKey: testKey
+        )
+        try current.openDatabaseIfNeeded()
+        try current.execute(sql: "CREATE TABLE PortableInstallProbe (value TEXT NOT NULL);")
+        try current.execute(sql: "INSERT INTO PortableInstallProbe VALUES ('old archive');")
+
+        let restoreSource = DatabaseService.makeTestInstance(
+            databaseURL: restoreSourceURL,
+            encryptionKey: Data(repeating: 0x3A, count: 32)
+        )
+        try restoreSource.openDatabaseIfNeeded()
+        try restoreSource.execute(sql: "CREATE TABLE PortableInstallProbe (value TEXT NOT NULL);")
+        try restoreSource.execute(sql: "INSERT INTO PortableInstallProbe VALUES ('restored archive');")
+        try SQLCipherDatabase.createPortableArchive(
+            from: try XCTUnwrap(restoreSource.db),
+            to: portableURL,
+            passphrase: passphrase,
+            trustedRoots: trustedRoots
+        )
+        try SQLCipherDatabase.materializePortableArchive(
+            at: portableURL,
+            passphrase: passphrase,
+            to: candidateURL,
+            deviceKey: testKey,
+            trustedRoots: trustedRoots
+        )
+        close(current)
+        close(restoreSource)
+
+        do {
+            let lifecycleLock = try SQLCipherDatabase.acquireArchiveLifecycleLock(
+                for: currentURL,
+                mode: .exclusive,
+                trustedRoots: trustedRoots
+            )
+            try SQLCipherDatabase.installRestoredArchive(
+                from: candidateURL,
+                at: currentURL,
+                deviceKey: testKey,
+                lifecycleLock: lifecycleLock,
+                trustedRoots: trustedRoots
+            )
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: candidateURL.path))
+
+        let restored = DatabaseService.makeTestInstance(
+            databaseURL: currentURL,
+            encryptionKey: testKey
+        )
+        try restored.openDatabaseIfNeeded()
+        XCTAssertEqual(
+            try restored.fetchCount(
+                sql: "SELECT count(*) FROM PortableInstallProbe WHERE value = 'restored archive';"
+            ),
+            1
+        )
+        XCTAssertEqual(
+            try restored.fetchCount(
+                sql: "SELECT count(*) FROM PortableInstallProbe WHERE value = 'old archive';"
+            ),
+            0
+        )
+        close(restored)
+    }
+
+    func testAvailablePortableRestoreUsesReceiptBoundCommitAndCleansHealthyRollbackSet() throws {
+        let root = temporaryDirectoryURL("portable-available-receipt-commit")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let sourceURL = root.appendingPathComponent("restore-source.sqlite")
+        let portableURL = root.appendingPathComponent("restore.chroniclearchive")
+        let passphrase = "available receipt restore passphrase"
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+
+        try createPortableRecoveryFixture(
+            sourceURL: sourceURL,
+            portableURL: portableURL,
+            passphrase: passphrase,
+            value: "restored history"
+        )
+        let inspection = try SQLCipherDatabase.inspectPortableArchive(
+            at: portableURL,
+            passphrase: passphrase,
+            trustedRoots: trustedRoots
+        )
+        let current = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            databasePathScope: trustedRoots
+        )
+        defer { close(current) }
+        try current.openDatabaseIfNeeded()
+        try current.execute(sql: "PRAGMA wal_autocheckpoint=0;")
+        try current.execute(sql: "CREATE TABLE PortableRecoveryProbe (value TEXT NOT NULL);")
+        try current.execute(sql: "INSERT INTO PortableRecoveryProbe VALUES ('old history');")
+        XCTAssertTrue(pathEntryExists(at: URL(fileURLWithPath: databaseURL.path + "-wal")))
+        let originalIdentity = fileIdentity(at: databaseURL)
+
+        guard case .success = restorePortableArchive(
+            current,
+            from: portableURL,
+            passphrase: passphrase,
+            intent: .replaceAvailableArchive,
+            expectedInspection: inspection
+        ) else {
+            return XCTFail("A verified healthy-archive replacement should succeed.")
+        }
+
+        let installedIdentity = fileIdentity(at: databaseURL)
+        XCTAssertNotEqual(installedIdentity.inode, originalIdentity.inode)
+        XCTAssertFalse(pathEntryExists(at: URL(fileURLWithPath: databaseURL.path + "-wal")))
+        XCTAssertFalse(pathEntryExists(at: URL(fileURLWithPath: databaseURL.path + "-shm")))
+        XCTAssertFalse(pathEntryExists(at: URL(fileURLWithPath: databaseURL.path + "-journal")))
+        let hiddenEntries = try FileManager.default.contentsOfDirectory(atPath: root.path)
+            .filter { $0.hasPrefix(".activity.sqlite") }
+        XCTAssertEqual(
+            hiddenEntries.filter { $0.contains(".pre-portable-restore-") && $0.hasSuffix(".json") }.count,
+            1
+        )
+        XCTAssertTrue(hiddenEntries.contains { $0.contains("-primary") })
+        XCTAssertFalse(hiddenEntries.contains { $0.contains("portable-restore-candidate-") })
+        XCTAssertFalse(hiddenEntries.contains { $0.contains("portable-restore-staging-v1") })
+        XCTAssertTrue(try SQLCipherDatabase.hasCompletedPortableRestoreManifest(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ))
+        let installed = try SQLCipherDatabase.openEncryptedDatabase(
+            at: databaseURL,
+            key: testKey,
+            createIfMissing: false,
+            trustedRoots: trustedRoots
+        )
+        let installedContentIdentity = try SQLCipherDatabase.archiveContentIdentity(
+            on: installed.handle
+        )
+        sqlite3_close(installed.handle)
+        var postRestoreLock = current.context.archiveLifecycleLock
+        XCTAssertTrue(try SQLCipherDatabase.hasPendingHealthyPortableRestoreValidation(
+            for: databaseURL,
+            lifecycleLock: try XCTUnwrap(postRestoreLock),
+            trustedRoots: trustedRoots
+        ))
+        XCTAssertThrowsError(
+            try SQLCipherDatabase.hasPendingCompletedPortableRestoreCleanup(
+                for: databaseURL,
+                currentInstallationID: installedContentIdentity.installationID,
+                trustedRoots: trustedRoots
+            )
+        )
+
+        postRestoreLock = nil
+        close(current)
+        for launch in 0..<2 {
+            let reopened = DatabaseService.makeTestInstance(
+                databaseURL: databaseURL,
+                encryptionKey: testKey,
+                databasePathScope: trustedRoots
+            )
+            try reopened.openDatabaseIfNeeded()
+            XCTAssertEqual(
+                try reopened.fetchCount(
+                    sql: "SELECT count(*) FROM PortableRecoveryProbe WHERE value = 'restored history';"
+                ),
+                1
+            )
+            XCTAssertEqual(
+                try reopened.fetchCount(
+                    sql: "SELECT count(*) FROM PortableRecoveryProbe WHERE value = 'old history';"
+                ),
+                0
+            )
+            let reopenedIdentity = try SQLCipherDatabase.archiveContentIdentity(
+                on: try XCTUnwrap(reopened.db)
+            )
+            XCTAssertFalse(try SQLCipherDatabase.hasPendingHealthyPortableRestoreValidation(
+                for: databaseURL,
+                lifecycleLock: try XCTUnwrap(reopened.context.archiveLifecycleLock),
+                trustedRoots: trustedRoots
+            ))
+            XCTAssertFalse(try SQLCipherDatabase.hasPendingCompletedPortableRestoreCleanup(
+                for: databaseURL,
+                currentInstallationID: reopenedIdentity.installationID,
+                trustedRoots: trustedRoots
+            ))
+            if launch == 0 {
+                let cleanedEntries = try FileManager.default.contentsOfDirectory(
+                    atPath: root.path
+                ).filter { $0.hasPrefix(".activity.sqlite") }
+                XCTAssertFalse(cleanedEntries.contains { $0.contains("-primary") })
+                XCTAssertEqual(
+                    cleanedEntries.filter { $0.hasSuffix(".validation-passed.json") }.count,
+                    1
+                )
+            }
+            close(reopened)
+        }
+    }
+
+    func testPortableRestoreCancellationAtCommitKeepsLiveArchiveAndCleansStaging() throws {
+        let root = temporaryDirectoryURL("portable-restore-commit-authorization-cancel")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let sourceURL = root.appendingPathComponent("restore-source.sqlite")
+        let portableURL = root.appendingPathComponent("restore.chroniclearchive")
+        let passphrase = "restore commit authorization passphrase"
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+        try createPortableRecoveryFixture(
+            sourceURL: sourceURL,
+            portableURL: portableURL,
+            passphrase: passphrase,
+            value: "candidate history"
+        )
+
+        let current = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            databasePathScope: trustedRoots
+        )
+        defer { close(current) }
+        try current.openDatabaseIfNeeded()
+        try current.execute(sql: "CREATE TABLE PortableRecoveryProbe (value TEXT NOT NULL);")
+        try current.execute(sql: "INSERT INTO PortableRecoveryProbe VALUES ('live history');")
+        let originalIdentity = fileIdentity(at: databaseURL)
+        let completionExpectation = expectation(description: "restore commit cancellation cleanup")
+        var result: Result<Void, Error>?
+        var authorizationCount = 0
+
+        current.restorePortableArchive(
+            from: portableURL,
+            passphrase: passphrase,
+            intent: .replaceAvailableArchive,
+            authorizeCommit: { completion in
+                XCTAssertTrue(Thread.isMainThread)
+                authorizationCount += 1
+                completion(.failure(.dashboardDismissalCancelled))
+            }
+        ) {
+            result = $0
+            completionExpectation.fulfill()
+        }
+        wait(for: [completionExpectation], timeout: 10)
+
+        guard case .failure(let error) = try XCTUnwrap(result) else {
+            return XCTFail("A denied commit authorization unexpectedly installed the candidate.")
+        }
+        XCTAssertEqual(error as? PortableArchiveError, .dashboardDismissalCancelled)
+        XCTAssertEqual(authorizationCount, 1)
+        XCTAssertEqual(fileIdentity(at: databaseURL).inode, originalIdentity.inode)
+        XCTAssertEqual(
+            try current.fetchCount(
+                sql: "SELECT COUNT(*) FROM PortableRecoveryProbe WHERE value = 'live history';"
+            ),
+            1
+        )
+        let hiddenEntries = try FileManager.default.contentsOfDirectory(atPath: root.path)
+            .filter { $0.hasPrefix(".activity.sqlite") }
+        XCTAssertFalse(hiddenEntries.contains { $0.contains("portable-restore-candidate-") })
+        XCTAssertFalse(hiddenEntries.contains { $0.contains("portable-restore-staging-v1") })
+    }
+
+    func testHealthyPortableRestoreFirstOpenFailureRollsBackOriginalAndDoesNotRetryCandidate() throws {
+        let root = temporaryDirectoryURL("portable-healthy-validation-rollback")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let sourceURL = root.appendingPathComponent("restore-source.sqlite")
+        let portableURL = root.appendingPathComponent("restore.chroniclearchive")
+        let passphrase = "healthy validation rollback passphrase"
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+
+        try createPortableRecoveryFixture(
+            sourceURL: sourceURL,
+            portableURL: portableURL,
+            passphrase: passphrase,
+            value: "candidate history must not survive"
+        )
+        let inspection = try SQLCipherDatabase.inspectPortableArchive(
+            at: portableURL,
+            passphrase: passphrase,
+            trustedRoots: trustedRoots
+        )
+        let current = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            databasePathScope: trustedRoots
+        )
+        defer { close(current) }
+        try current.openDatabaseIfNeeded()
+        try current.execute(sql: "CREATE TABLE PortableRecoveryProbe (value TEXT NOT NULL);")
+        try current.execute(sql: "INSERT INTO PortableRecoveryProbe VALUES ('previous healthy history');")
+        try current.execute(sql: "PRAGMA wal_checkpoint(TRUNCATE);")
+        try current.execute(sql: "PRAGMA journal_mode=DELETE;")
+        let originalFileIdentity = fileIdentity(at: databaseURL)
+        let originalContentIdentity = try SQLCipherDatabase.archiveContentIdentity(
+            on: try XCTUnwrap(current.db)
+        )
+
+        guard case .success = restorePortableArchive(
+            current,
+            from: portableURL,
+            passphrase: passphrase,
+            intent: .replaceAvailableArchive,
+            expectedInspection: inspection
+        ) else {
+            return XCTFail("The healthy restore candidate should be installed before first-launch validation.")
+        }
+
+        let failedCandidateIdentity = fileIdentity(at: databaseURL)
+        XCTAssertNotEqual(failedCandidateIdentity.inode, originalFileIdentity.inode)
+        let installed = try SQLCipherDatabase.openEncryptedDatabase(
+            at: databaseURL,
+            key: testKey,
+            createIfMissing: false,
+            trustedRoots: trustedRoots
+        )
+        let failedCandidateContentIdentity = try SQLCipherDatabase.archiveContentIdentity(
+            on: installed.handle
+        )
+        XCTAssertEqual(sqlite3_close(installed.handle), SQLITE_OK)
+        XCTAssertNotEqual(
+            failedCandidateContentIdentity.installationID,
+            originalContentIdentity.installationID
+        )
+
+        let manifestPrefix = ".\(databaseURL.lastPathComponent).pre-portable-restore-"
+        let manifestNames = try FileManager.default.contentsOfDirectory(atPath: root.path)
+            .filter { $0.hasPrefix(manifestPrefix) && $0.hasSuffix(".json") }
+        XCTAssertEqual(manifestNames.count, 1)
+        let manifestName = try XCTUnwrap(manifestNames.first)
+        let transactionID = String(
+            manifestName
+                .dropFirst(manifestPrefix.count)
+                .dropLast(".json".count)
+        )
+        XCTAssertEqual(UUID(uuidString: transactionID)?.uuidString, transactionID)
+        let candidateURL = root.appendingPathComponent(
+            ".\(databaseURL.lastPathComponent).portable-restore-candidate-\(transactionID)"
+        )
+        let formalReceiptURL = root.appendingPathComponent(
+            ".\(databaseURL.lastPathComponent).portable-restore-receipt-\(transactionID).json"
+        )
+        let manifestURL = root.appendingPathComponent(manifestName)
+        let recoveryPrimaryURL = root.appendingPathComponent(
+            ".\(databaseURL.lastPathComponent).pre-portable-restore-\(transactionID)-primary"
+        )
+        let pendingValidationURL = root.appendingPathComponent(
+            ".\(databaseURL.lastPathComponent).portable-restore-receipt-\(transactionID).validation-pending.json"
+        )
+        let activeValidationURL = root.appendingPathComponent(
+            ".\(databaseURL.lastPathComponent).portable-restore-receipt-\(transactionID).validation-active.json"
+        )
+        let passedValidationURL = root.appendingPathComponent(
+            ".\(databaseURL.lastPathComponent).portable-restore-receipt-\(transactionID).validation-passed.json"
+        )
+        let rolledBackValidationURL = root.appendingPathComponent(
+            ".\(databaseURL.lastPathComponent).portable-restore-receipt-\(transactionID).validation-rolled-back.json"
+        )
+        let validationRollbackURL = root.appendingPathComponent(
+            ".\(databaseURL.lastPathComponent).portable-restore-receipt-\(transactionID).validation-rollback.json"
+        )
+        let staging = portableRestoreStagingURLs(for: databaseURL)
+
+        XCTAssertFalse(pathEntryExists(at: formalReceiptURL))
+        XCTAssertFalse(pathEntryExists(at: candidateURL))
+        XCTAssertTrue(pathEntryExists(at: manifestURL))
+        XCTAssertTrue(pathEntryExists(at: recoveryPrimaryURL))
+        XCTAssertTrue(pathEntryExists(at: pendingValidationURL))
+        XCTAssertFalse(pathEntryExists(at: staging.receipt))
+        XCTAssertFalse(pathEntryExists(at: staging.claim))
+        XCTAssertTrue(try SQLCipherDatabase.hasPendingHealthyPortableRestoreValidation(
+            for: databaseURL,
+            lifecycleLock: try XCTUnwrap(current.context.archiveLifecycleLock),
+            trustedRoots: trustedRoots
+        ))
+        close(current)
+
+        var validationHookCount = 0
+        let validationHook: () throws -> Void = {
+            validationHookCount += 1
+            if validationHookCount == 1 {
+                throw DatabaseError.unknown("Injected late healthy-restore validation failure.")
+            }
+            XCTFail("A terminally rolled-back candidate must never enter validation again.")
+        }
+        let recovered = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            beforeCompletedPortableRestoreValidationCommit: validationHook,
+            databasePathScope: trustedRoots
+        )
+        try recovered.openDatabaseIfNeeded()
+        XCTAssertEqual(validationHookCount, 1)
+        XCTAssertTrue(recovered.isInitialized)
+        XCTAssertEqual(fileIdentity(at: databaseURL).device, originalFileIdentity.device)
+        XCTAssertEqual(fileIdentity(at: databaseURL).inode, originalFileIdentity.inode)
+        let recoveredContentIdentity = try SQLCipherDatabase.archiveContentIdentity(
+            on: try XCTUnwrap(recovered.db)
+        )
+        XCTAssertEqual(
+            recoveredContentIdentity.installationID,
+            originalContentIdentity.installationID
+        )
+        XCTAssertNotEqual(
+            recoveredContentIdentity.installationID,
+            failedCandidateContentIdentity.installationID
+        )
+        XCTAssertEqual(
+            try recovered.fetchCount(
+                sql: "SELECT count(*) FROM PortableRecoveryProbe WHERE value = 'previous healthy history';"
+            ),
+            1
+        )
+        XCTAssertEqual(
+            try recovered.fetchCount(
+                sql: "SELECT count(*) FROM PortableRecoveryProbe WHERE value = 'candidate history must not survive';"
+            ),
+            0
+        )
+        XCTAssertFalse(pathEntryExists(at: formalReceiptURL))
+        XCTAssertFalse(pathEntryExists(at: recoveryPrimaryURL))
+        XCTAssertFalse(pathEntryExists(at: staging.receipt))
+        XCTAssertFalse(pathEntryExists(at: staging.claim))
+        XCTAssertFalse(pathEntryExists(at: pendingValidationURL))
+        XCTAssertFalse(pathEntryExists(at: activeValidationURL))
+        XCTAssertFalse(pathEntryExists(at: passedValidationURL))
+        XCTAssertTrue(pathEntryExists(at: candidateURL))
+        XCTAssertEqual(fileIdentity(at: candidateURL).device, failedCandidateIdentity.device)
+        XCTAssertEqual(fileIdentity(at: candidateURL).inode, failedCandidateIdentity.inode)
+        XCTAssertTrue(pathEntryExists(at: manifestURL))
+        XCTAssertTrue(pathEntryExists(at: rolledBackValidationURL))
+        XCTAssertTrue(pathEntryExists(at: validationRollbackURL))
+        let rolledBackEntries = try FileManager.default.contentsOfDirectory(atPath: root.path)
+        XCTAssertEqual(
+            rolledBackEntries.filter { $0.hasSuffix(".validation-rolled-back.json") }.count,
+            1
+        )
+        XCTAssertEqual(
+            rolledBackEntries.filter { $0.hasSuffix(".validation-rollback.json") }.count,
+            1
+        )
+        XCTAssertEqual(
+            rolledBackEntries.filter {
+                $0.hasPrefix(manifestPrefix) && $0.hasSuffix(".json")
+            }.count,
+            1
+        )
+        XCTAssertFalse(try SQLCipherDatabase.hasPendingHealthyPortableRestoreValidation(
+            for: databaseURL,
+            lifecycleLock: try XCTUnwrap(recovered.context.archiveLifecycleLock),
+            trustedRoots: trustedRoots
+        ))
+        XCTAssertFalse(try SQLCipherDatabase.hasPendingCompletedPortableRestoreCleanup(
+            for: databaseURL,
+            currentInstallationID: recoveredContentIdentity.installationID,
+            trustedRoots: trustedRoots
+        ))
+        XCTAssertEqual(
+            try SQLCipherDatabase.healthyPortableRestoreRollbackNoticeTransactionIDs(
+                for: databaseURL,
+                currentInstallationID: recoveredContentIdentity.installationID,
+                lifecycleLock: try XCTUnwrap(recovered.context.archiveLifecycleLock),
+                trustedRoots: trustedRoots
+            ),
+            [transactionID]
+        )
+        XCTAssertEqual(
+            recovered.context.portableRestoreRollbackNoticeTransactionIDs,
+            [transactionID]
+        )
+        let initializationOutcome = expectation(
+            description: "structured archive recovery outcome"
+        )
+        recovered.initializeIfNeeded { result in
+            switch result {
+            case .success(let outcome):
+                XCTAssertTrue(outcome.recoveredPreviousArchive)
+                XCTAssertEqual(
+                    outcome.recoveredPreviousArchiveTransactionIDs,
+                    [transactionID]
+                )
+            case .failure(let error):
+                XCTFail("Recovered archive initialization failed: \(error)")
+            }
+            initializationOutcome.fulfill()
+        }
+        wait(for: [initializationOutcome], timeout: 5)
+
+        let retainedCandidateIdentity = fileIdentity(at: candidateURL)
+        let retainedManifestIdentity = fileIdentity(at: manifestURL)
+        let retainedTerminalIdentity = fileIdentity(at: rolledBackValidationURL)
+        let retainedRollbackIdentity = fileIdentity(at: validationRollbackURL)
+        close(recovered)
+
+        for _ in 0..<2 {
+            let restarted = DatabaseService.makeTestInstance(
+                databaseURL: databaseURL,
+                encryptionKey: testKey,
+                beforeCompletedPortableRestoreValidationCommit: validationHook,
+                databasePathScope: trustedRoots
+            )
+            try restarted.openDatabaseIfNeeded()
+            XCTAssertEqual(validationHookCount, 1)
+            XCTAssertEqual(fileIdentity(at: databaseURL).device, originalFileIdentity.device)
+            XCTAssertEqual(fileIdentity(at: databaseURL).inode, originalFileIdentity.inode)
+            let restartedContentIdentity = try SQLCipherDatabase.archiveContentIdentity(
+                on: try XCTUnwrap(restarted.db)
+            )
+            XCTAssertEqual(
+                restartedContentIdentity.installationID,
+                originalContentIdentity.installationID
+            )
+            XCTAssertEqual(
+                try restarted.fetchCount(
+                    sql: "SELECT count(*) FROM PortableRecoveryProbe WHERE value = 'previous healthy history';"
+                ),
+                1
+            )
+            XCTAssertEqual(
+                try restarted.fetchCount(
+                    sql: "SELECT count(*) FROM PortableRecoveryProbe WHERE value = 'candidate history must not survive';"
+                ),
+                0
+            )
+            XCTAssertEqual(fileIdentity(at: candidateURL).device, retainedCandidateIdentity.device)
+            XCTAssertEqual(fileIdentity(at: candidateURL).inode, retainedCandidateIdentity.inode)
+            XCTAssertEqual(fileIdentity(at: manifestURL).device, retainedManifestIdentity.device)
+            XCTAssertEqual(fileIdentity(at: manifestURL).inode, retainedManifestIdentity.inode)
+            XCTAssertEqual(
+                fileIdentity(at: rolledBackValidationURL).inode,
+                retainedTerminalIdentity.inode
+            )
+            XCTAssertEqual(
+                fileIdentity(at: validationRollbackURL).inode,
+                retainedRollbackIdentity.inode
+            )
+            XCTAssertFalse(try SQLCipherDatabase.hasPendingHealthyPortableRestoreValidation(
+                for: databaseURL,
+                lifecycleLock: try XCTUnwrap(restarted.context.archiveLifecycleLock),
+                trustedRoots: trustedRoots
+            ))
+            XCTAssertEqual(
+                try SQLCipherDatabase.healthyPortableRestoreRollbackNoticeTransactionIDs(
+                    for: databaseURL,
+                    currentInstallationID: restartedContentIdentity.installationID,
+                    lifecycleLock: try XCTUnwrap(restarted.context.archiveLifecycleLock),
+                    trustedRoots: trustedRoots
+                ),
+                [transactionID]
+            )
+            XCTAssertEqual(
+                restarted.context.portableRestoreRollbackNoticeTransactionIDs,
+                [transactionID]
+            )
+            close(restarted)
+        }
+
+        do {
+            let currentGenerationLock = try SQLCipherDatabase.acquireArchiveLifecycleLock(
+                for: databaseURL,
+                mode: .shared,
+                trustedRoots: trustedRoots
+            )
+            defer { currentGenerationLock.release() }
+            XCTAssertEqual(
+                try SQLCipherDatabase.healthyPortableRestoreRollbackNoticeTransactionIDs(
+                    for: databaseURL,
+                    currentInstallationID: failedCandidateContentIdentity.installationID,
+                    lifecycleLock: currentGenerationLock,
+                    trustedRoots: trustedRoots
+                ),
+                [],
+                "The current inode alone must not authenticate a notice for another installation."
+            )
+        }
+
+        let stabilized = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            databasePathScope: trustedRoots
+        )
+        try stabilized.openDatabaseIfNeeded()
+        try stabilized.execute(sql: "PRAGMA wal_checkpoint(TRUNCATE);")
+        try stabilized.execute(sql: "PRAGMA journal_mode=DELETE;")
+        XCTAssertEqual(
+            try SQLCipherDatabase.archiveContentIdentity(
+                on: try XCTUnwrap(stabilized.db)
+            ).installationID,
+            originalContentIdentity.installationID
+        )
+        close(stabilized)
+
+        let sameInstallationCopyURL = root.appendingPathComponent(
+            "same-installation-new-inode.sqlite"
+        )
+        do {
+            let swapLock = try SQLCipherDatabase.acquireArchiveLifecycleLock(
+                for: databaseURL,
+                mode: .exclusive,
+                trustedRoots: trustedRoots
+            )
+            defer { swapLock.release() }
+            try FileManager.default.copyItem(at: databaseURL, to: sameInstallationCopyURL)
+            for suffix in ["", "-wal", "-shm", "-journal"] {
+                try? FileManager.default.removeItem(atPath: databaseURL.path + suffix)
+            }
+            try FileManager.default.moveItem(at: sameInstallationCopyURL, to: databaseURL)
+        }
+        XCTAssertNotEqual(fileIdentity(at: databaseURL).inode, originalFileIdentity.inode)
+        do {
+            let copiedGenerationLock = try SQLCipherDatabase.acquireArchiveLifecycleLock(
+                for: databaseURL,
+                mode: .shared,
+                trustedRoots: trustedRoots
+            )
+            defer { copiedGenerationLock.release() }
+            XCTAssertEqual(
+                try SQLCipherDatabase.healthyPortableRestoreRollbackNoticeTransactionIDs(
+                    for: databaseURL,
+                    currentInstallationID: originalContentIdentity.installationID,
+                    lifecycleLock: copiedGenerationLock,
+                    trustedRoots: trustedRoots
+                ),
+                [],
+                "The installation ID alone must not replay a notice on another inode."
+            )
+        }
+
+        // A terminal is durable diagnostic evidence, not a global warning.
+        // Replacing the canonical leaf with a different healthy archive
+        // generation must not replay the old recovery notice.
+        let differentArchiveURL = root.appendingPathComponent("different-generation.sqlite")
+        let differentArchive = DatabaseService.makeTestInstance(
+            databaseURL: differentArchiveURL,
+            encryptionKey: testKey,
+            databasePathScope: trustedRoots
+        )
+        try differentArchive.openDatabaseIfNeeded()
+        try differentArchive.execute(sql: "PRAGMA wal_checkpoint(TRUNCATE);")
+        try differentArchive.execute(sql: "PRAGMA journal_mode=DELETE;")
+        let differentContentIdentity = try SQLCipherDatabase.archiveContentIdentity(
+            on: try XCTUnwrap(differentArchive.db)
+        )
+        XCTAssertNotEqual(
+            differentContentIdentity.installationID,
+            originalContentIdentity.installationID
+        )
+        close(differentArchive)
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            try? FileManager.default.removeItem(atPath: databaseURL.path + suffix)
+        }
+        try FileManager.default.moveItem(at: differentArchiveURL, to: databaseURL)
+        XCTAssertNotEqual(fileIdentity(at: databaseURL).inode, originalFileIdentity.inode)
+        let differentArchiveLock = try SQLCipherDatabase.acquireArchiveLifecycleLock(
+            for: databaseURL,
+            mode: .shared,
+            trustedRoots: trustedRoots
+        )
+        defer { differentArchiveLock.release() }
+        XCTAssertEqual(
+            try SQLCipherDatabase.healthyPortableRestoreRollbackNoticeTransactionIDs(
+                for: databaseURL,
+                currentInstallationID: differentContentIdentity.installationID,
+                lifecycleLock: differentArchiveLock,
+                trustedRoots: trustedRoots
+            ),
+            []
+        )
+        let staleOutcomeDatabase = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            databasePathScope: trustedRoots
+        )
+        let staleOutcome = expectation(
+            description: "stale archive recovery terminal is excluded from initialization outcome"
+        )
+        staleOutcomeDatabase.initializeIfNeeded { result in
+            switch result {
+            case .success(let outcome):
+                XCTAssertFalse(outcome.recoveredPreviousArchive)
+                XCTAssertEqual(outcome.recoveredPreviousArchiveTransactionIDs, [])
+            case .failure(let error):
+                XCTFail("Different archive generation failed to initialize: \(error)")
+            }
+            staleOutcome.fulfill()
+        }
+        wait(for: [staleOutcome], timeout: 5)
+        close(staleOutcomeDatabase)
+    }
+
+    func testRepeatedHealthyPortableRestoresUseInstallationIdentityForCompletedAuthority() throws {
+        let root = temporaryDirectoryURL("portable-repeated-healthy-restores")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+
+        let initial = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            databasePathScope: trustedRoots
+        )
+        try initial.openDatabaseIfNeeded()
+        try initial.execute(sql: "CREATE TABLE PortableRecoveryProbe (value TEXT NOT NULL);")
+        try initial.execute(sql: "INSERT INTO PortableRecoveryProbe VALUES ('initial history');")
+        close(initial)
+
+        var installationIDs: [String] = []
+        for index in 0..<3 {
+            let sourceURL = root.appendingPathComponent("source-\(index).sqlite")
+            let portableURL = root.appendingPathComponent("restore-\(index).chroniclearchive")
+            let passphrase = "repeated healthy restore passphrase \(index)"
+            let restoredValue = "restored generation \(index)"
+            try createPortableRecoveryFixture(
+                sourceURL: sourceURL,
+                portableURL: portableURL,
+                passphrase: passphrase,
+                value: restoredValue
+            )
+            let inspection = try SQLCipherDatabase.inspectPortableArchive(
+                at: portableURL,
+                passphrase: passphrase,
+                trustedRoots: trustedRoots
+            )
+            let current = DatabaseService.makeTestInstance(
+                databaseURL: databaseURL,
+                encryptionKey: testKey,
+                databasePathScope: trustedRoots
+            )
+            try current.openDatabaseIfNeeded()
+            guard case .success = restorePortableArchive(
+                current,
+                from: portableURL,
+                passphrase: passphrase,
+                intent: .replaceAvailableArchive,
+                expectedInspection: inspection
+            ) else {
+                close(current)
+                return XCTFail("Healthy restore generation \(index) should succeed.")
+            }
+            close(current)
+
+            let validated = DatabaseService.makeTestInstance(
+                databaseURL: databaseURL,
+                encryptionKey: testKey,
+                databasePathScope: trustedRoots
+            )
+            try validated.openDatabaseIfNeeded()
+            XCTAssertEqual(
+                try validated.fetchCount(
+                    sql: "SELECT count(*) FROM PortableRecoveryProbe WHERE value = '\(restoredValue)';"
+                ),
+                1
+            )
+            let identity = try SQLCipherDatabase.archiveContentIdentity(
+                on: try XCTUnwrap(validated.db)
+            )
+            installationIDs.append(identity.installationID)
+            XCTAssertFalse(try SQLCipherDatabase.hasPendingCompletedPortableRestoreCleanup(
+                for: databaseURL,
+                currentInstallationID: identity.installationID,
+                trustedRoots: trustedRoots
+            ))
+            close(validated)
+
+            let completedManifests = try FileManager.default.contentsOfDirectory(
+                at: root,
+                includingPropertiesForKeys: nil
+            ).filter {
+                $0.lastPathComponent.hasPrefix(".activity.sqlite.pre-portable-restore-")
+                    && $0.pathExtension == "json"
+            }
+            XCTAssertEqual(completedManifests.count, index + 1)
+            XCTAssertFalse(
+                try FileManager.default.contentsOfDirectory(atPath: root.path)
+                    .contains { $0.hasPrefix(".activity.sqlite.pre-portable-restore-") && $0.hasSuffix("-primary") }
+            )
+        }
+        XCTAssertEqual(Set(installationIDs).count, 3)
+
+        // Simulate a permanently retained old manifest whose recorded inode is
+        // later reused by the current canonical file. Durable authority must
+        // still select by the encrypted installation ID, never by this inode.
+        let manifests = try FileManager.default.contentsOfDirectory(
+            at: root,
+            includingPropertiesForKeys: nil
+        ).filter {
+            $0.lastPathComponent.hasPrefix(".activity.sqlite.pre-portable-restore-")
+                && $0.pathExtension == "json"
+        }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        let staleManifest = try XCTUnwrap(manifests.first)
+        let canonicalIdentity = fileIdentity(at: databaseURL)
+        var object = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: staleManifest))
+                as? [String: Any]
+        )
+        object["candidateIdentity"] = [
+            "device": canonicalIdentity.device,
+            "inode": canonicalIdentity.inode,
+            "linkCount": UInt64(1),
+        ]
+        try writeFixtureBytes(
+            JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
+            to: staleManifest,
+            createExclusively: false
+        )
+        try SQLCipherDatabase.synchronizeFile(at: staleManifest, trustedRoots: trustedRoots)
+
+        let finalLaunch = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            databasePathScope: trustedRoots
+        )
+        try finalLaunch.openDatabaseIfNeeded()
+        XCTAssertEqual(
+            try finalLaunch.fetchCount(
+                sql: "SELECT count(*) FROM PortableRecoveryProbe WHERE value = 'restored generation 2';"
+            ),
+            1
+        )
+        XCTAssertTrue(try SQLCipherDatabase.hasCompletedPortableRestoreManifest(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ))
+        close(finalLaunch)
+
+        try writeFixtureBytes(
+            Data("damaged historical diagnostic manifest".utf8),
+            to: staleManifest,
+            createExclusively: false
+        )
+        try SQLCipherDatabase.synchronizeFile(at: staleManifest, trustedRoots: trustedRoots)
+        let corruptHistoryLaunch = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            databasePathScope: trustedRoots
+        )
+        try corruptHistoryLaunch.openDatabaseIfNeeded()
+        XCTAssertEqual(
+            try corruptHistoryLaunch.fetchCount(
+                sql: "SELECT count(*) FROM PortableRecoveryProbe WHERE value = 'restored generation 2';"
+            ),
+            1
+        )
+        XCTAssertTrue(try SQLCipherDatabase.hasCompletedPortableRestoreManifest(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ))
+        close(corruptHistoryLaunch)
+    }
+
+    func testHealthyFormalReceiptBeforeSwapConvergesAcrossTwoLaunches() throws {
+        let root = temporaryDirectoryURL("portable-healthy-formal-receipt-restart")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let sourceURL = root.appendingPathComponent("portable-source.sqlite")
+        let portableURL = root.appendingPathComponent("portable.chroniclearchive")
+        let transactionID = UUID()
+        let identifier = transactionID.uuidString
+        let candidateURL = root.appendingPathComponent(
+            ".activity.sqlite.portable-restore-candidate-\(identifier)"
+        )
+        let receiptURL = root.appendingPathComponent(
+            ".activity.sqlite.portable-restore-receipt-\(identifier).json"
+        )
+        let manifestURL = root.appendingPathComponent(
+            ".activity.sqlite.pre-portable-restore-\(identifier).json"
+        )
+        let passphrase = "healthy formal receipt restart passphrase"
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+
+        try createPortableRecoveryFixture(
+            sourceURL: sourceURL,
+            portableURL: portableURL,
+            passphrase: passphrase,
+            value: "restored after receipt restart"
+        )
+        let original = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            databasePathScope: trustedRoots
+        )
+        try original.openDatabaseIfNeeded()
+        try original.execute(sql: "CREATE TABLE PortableRecoveryProbe (value TEXT NOT NULL);")
+        try original.execute(sql: "INSERT INTO PortableRecoveryProbe VALUES ('healthy original');")
+        try original.execute(sql: "PRAGMA wal_checkpoint(TRUNCATE);")
+        try original.execute(sql: "PRAGMA journal_mode=DELETE;")
+        close(original)
+        let originalIdentity = fileIdentity(at: databaseURL)
+
+        let digest = SHA256.hash(data: testKey)
+            .map { String(format: "%02x", $0) }
+            .joined()
+        let keyDescriptor = PortableRestoreKeyDescriptor(
+            transactionID: identifier,
+            mode: .reusePrimary,
+            targetKeySHA256: digest,
+            observedPrimaryKeySHA256: digest,
+            observedPrimaryKeyLength: testKey.count,
+            pendingAccount: nil,
+            previousAccount: nil
+        )
+        let keyTransaction = PortableRestoreKeyTransaction(
+            descriptor: keyDescriptor,
+            targetKey: testKey
+        )
+        let candidateContent: SQLCipherDatabase.PortableRestoreCandidateContent
+        do {
+            let sharedLock = try SQLCipherDatabase.acquireArchiveLifecycleLock(
+                for: databaseURL,
+                mode: .shared,
+                trustedRoots: trustedRoots
+            )
+            let plan = try SQLCipherDatabase.beginUnavailablePortableRestoreStaging(
+                at: databaseURL,
+                keyTransaction: keyTransaction,
+                lifecycleLock: sharedLock,
+                trustedRoots: trustedRoots
+            )
+            let staged = try SQLCipherDatabase.bindUnavailablePortableRestoreStagingCandidate(
+                plan,
+                for: databaseURL,
+                lifecycleLock: sharedLock,
+                trustedRoots: trustedRoots
+            )
+            candidateContent = try SQLCipherDatabase.materializePortableArchive(
+                at: portableURL,
+                passphrase: passphrase,
+                to: staged.candidateURL,
+                deviceKey: testKey,
+                restoreTransactionID: transactionID,
+                expectedCandidateIdentity: staged.candidateIdentity,
+                expectedCandidateSeedSHA256: staged.candidateSeedSHA256,
+                trustedRoots: trustedRoots
+            )
+        }
+        do {
+            let exclusiveLock = try SQLCipherDatabase.acquireArchiveLifecycleLock(
+                for: databaseURL,
+                mode: .exclusive,
+                trustedRoots: trustedRoots
+            )
+            try SQLCipherDatabase.prepareUnavailablePortableRestore(
+                from: candidateURL,
+                at: databaseURL,
+                transactionID: transactionID,
+                keyPlan: keyDescriptor,
+                origin: .knownHealthyReplacement,
+                deviceKey: testKey,
+                expectedCandidateContent: candidateContent,
+                lifecycleLock: exclusiveLock,
+                trustedRoots: trustedRoots
+            )
+        }
+        XCTAssertTrue(pathEntryExists(at: receiptURL))
+        XCTAssertTrue(pathEntryExists(at: candidateURL))
+        XCTAssertEqual(fileIdentity(at: databaseURL).inode, originalIdentity.inode)
+
+        let firstLaunch = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            databasePathScope: trustedRoots
+        )
+        try firstLaunch.openDatabaseIfNeeded()
+        XCTAssertEqual(
+            try firstLaunch.fetchCount(
+                sql: "SELECT count(*) FROM PortableRecoveryProbe WHERE value = 'restored after receipt restart';"
+            ),
+            1
+        )
+        let firstIdentity = try SQLCipherDatabase.archiveContentIdentity(
+            on: try XCTUnwrap(firstLaunch.db)
+        )
+        let firstFileIdentity = fileIdentity(at: databaseURL)
+        XCTAssertFalse(pathEntryExists(at: receiptURL))
+        XCTAssertFalse(pathEntryExists(at: candidateURL))
+        XCTAssertTrue(pathEntryExists(at: manifestURL))
+        XCTAssertFalse(try SQLCipherDatabase.hasPendingCompletedPortableRestoreCleanup(
+            for: databaseURL,
+            currentInstallationID: firstIdentity.installationID,
+            trustedRoots: trustedRoots
+        ))
+        close(firstLaunch)
+
+        let secondLaunch = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            databasePathScope: trustedRoots
+        )
+        try secondLaunch.openDatabaseIfNeeded()
+        let secondIdentity = try SQLCipherDatabase.archiveContentIdentity(
+            on: try XCTUnwrap(secondLaunch.db)
+        )
+        XCTAssertEqual(secondIdentity.installationID, firstIdentity.installationID)
+        XCTAssertEqual(fileIdentity(at: databaseURL).inode, firstFileIdentity.inode)
+        XCTAssertEqual(
+            try secondLaunch.fetchCount(
+                sql: "SELECT count(*) FROM PortableRecoveryProbe WHERE value = 'healthy original';"
+            ),
+            0
+        )
+        close(secondLaunch)
+    }
+
+    func testValidatedHealthyCleanupDefersWhenAnotherProcessHoldsSharedLock() throws {
+        let root = temporaryDirectoryURL("portable-healthy-cleanup-contention")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let sourceURL = root.appendingPathComponent("source.sqlite")
+        let portableURL = root.appendingPathComponent("restore.chroniclearchive")
+        let passphrase = "healthy cleanup lock contention passphrase"
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+
+        try createPortableRecoveryFixture(
+            sourceURL: sourceURL,
+            portableURL: portableURL,
+            passphrase: passphrase,
+            value: "restored despite deferred cleanup"
+        )
+        let inspection = try SQLCipherDatabase.inspectPortableArchive(
+            at: portableURL,
+            passphrase: passphrase,
+            trustedRoots: trustedRoots
+        )
+        let current = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            databasePathScope: trustedRoots
+        )
+        try current.openDatabaseIfNeeded()
+        try current.execute(sql: "CREATE TABLE PortableRecoveryProbe (value TEXT NOT NULL);")
+        try current.execute(sql: "INSERT INTO PortableRecoveryProbe VALUES ('old history');")
+        guard case .success = restorePortableArchive(
+            current,
+            from: portableURL,
+            passphrase: passphrase,
+            intent: .replaceAvailableArchive,
+            expectedInspection: inspection
+        ) else {
+            close(current)
+            return XCTFail("The healthy replacement should reach its completed manifest.")
+        }
+        close(current)
+
+        do {
+            let validationLock = try SQLCipherDatabase.acquireArchiveLifecycleLock(
+                for: databaseURL,
+                mode: .exclusive,
+                trustedRoots: trustedRoots
+            )
+            defer { validationLock.release() }
+            let validationStart = try SQLCipherDatabase.beginHealthyPortableRestoreValidation(
+                for: databaseURL,
+                deviceKey: testKey,
+                lifecycleLock: validationLock,
+                trustedRoots: trustedRoots
+            )
+            guard case .validate(let validationLease) = validationStart else {
+                return XCTFail("The installed healthy candidate should require first-open validation.")
+            }
+            let installed = try SQLCipherDatabase.openEncryptedDatabase(
+                at: databaseURL,
+                key: testKey,
+                createIfMissing: false,
+                trustedRoots: trustedRoots
+            )
+            let installedIdentity = try SQLCipherDatabase.archiveContentIdentity(
+                on: installed.handle
+            )
+            XCTAssertEqual(sqlite3_close(installed.handle), SQLITE_OK)
+            try SQLCipherDatabase.completeHealthyPortableRestoreValidation(
+                validationLease,
+                for: databaseURL,
+                currentInstallationID: installedIdentity.installationID,
+                lifecycleLock: validationLock,
+                trustedRoots: trustedRoots
+            )
+        }
+        let peerSharedLock = try SQLCipherDatabase.acquireArchiveLifecycleLock(
+            for: databaseURL,
+            mode: .shared,
+            trustedRoots: trustedRoots
+        )
+        XCTAssertFalse(try SQLCipherDatabase.hasPendingHealthyPortableRestoreValidation(
+            for: databaseURL,
+            lifecycleLock: peerSharedLock,
+            trustedRoots: trustedRoots
+        ))
+        let contendedLaunch = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            databasePathScope: trustedRoots
+        )
+        try contendedLaunch.openDatabaseIfNeeded()
+        XCTAssertEqual(
+            try contendedLaunch.fetchCount(
+                sql: "SELECT count(*) FROM PortableRecoveryProbe WHERE value = 'restored despite deferred cleanup';"
+            ),
+            1
+        )
+        let contendedIdentity = try SQLCipherDatabase.archiveContentIdentity(
+            on: try XCTUnwrap(contendedLaunch.db)
+        )
+        XCTAssertTrue(try SQLCipherDatabase.hasPendingCompletedPortableRestoreCleanup(
+            for: databaseURL,
+            currentInstallationID: contendedIdentity.installationID,
+            trustedRoots: trustedRoots
+        ))
+        XCTAssertTrue(
+            try FileManager.default.contentsOfDirectory(atPath: root.path)
+                .contains { $0.hasPrefix(".activity.sqlite.pre-portable-restore-") && $0.hasSuffix("-primary") }
+        )
+        close(contendedLaunch)
+        peerSharedLock.release()
+
+        let retryLaunch = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            databasePathScope: trustedRoots
+        )
+        try retryLaunch.openDatabaseIfNeeded()
+        let retryIdentity = try SQLCipherDatabase.archiveContentIdentity(
+            on: try XCTUnwrap(retryLaunch.db)
+        )
+        XCTAssertFalse(try SQLCipherDatabase.hasPendingCompletedPortableRestoreCleanup(
+            for: databaseURL,
+            currentInstallationID: retryIdentity.installationID,
+            trustedRoots: trustedRoots
+        ))
+        XCTAssertFalse(
+            try FileManager.default.contentsOfDirectory(atPath: root.path)
+                .contains { $0.hasPrefix(".activity.sqlite.pre-portable-restore-") && $0.hasSuffix("-primary") }
+        )
+        close(retryLaunch)
+    }
+
+    func testAvailablePortableRestoreRejectsSameInodeMarkedLogicalCandidateTampering() throws {
+        let root = temporaryDirectoryURL("portable-available-candidate-substitution")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let sourceURL = root.appendingPathComponent("restore-source.sqlite")
+        let portableURL = root.appendingPathComponent("restore.chroniclearchive")
+        let passphrase = "candidate substitution passphrase"
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+
+        try createPortableRecoveryFixture(
+            sourceURL: sourceURL,
+            portableURL: portableURL,
+            passphrase: passphrase,
+            value: "approved restored history"
+        )
+        let inspection = try SQLCipherDatabase.inspectPortableArchive(
+            at: portableURL,
+            passphrase: passphrase,
+            trustedRoots: trustedRoots
+        )
+        let current = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            databasePathScope: trustedRoots
+        )
+        defer { close(current) }
+        try current.openDatabaseIfNeeded()
+        try current.execute(sql: "CREATE TABLE CandidateSubstitutionProbe (value TEXT NOT NULL);")
+        try current.execute(sql: "INSERT INTO CandidateSubstitutionProbe VALUES ('original');")
+        try current.execute(sql: "PRAGMA wal_checkpoint(TRUNCATE);")
+        try current.execute(sql: "PRAGMA journal_mode=DELETE;")
+        let originalIdentity = fileIdentity(at: databaseURL)
+        let originalBytes = try Data(contentsOf: databaseURL)
+
+        var observerError: Error?
+        var substitutedIdentity: (before: UInt64, after: UInt64)?
+        var substitutedInstallationID: (before: String, after: String)?
+        let candidateKey = testKey
+        let observer = NotificationCenter.default.addObserver(
+            forName: .chroniclePrepareForArchiveWipe,
+            object: nil,
+            queue: nil
+        ) { _ in
+            do {
+                let prefix = ".activity.sqlite.portable-restore-candidate-"
+                let candidates = try FileManager.default.contentsOfDirectory(
+                    at: root,
+                    includingPropertiesForKeys: nil
+                ).filter { url in
+                    let name = url.lastPathComponent
+                    guard name.hasPrefix(prefix) else { return false }
+                    let suffix = String(name.dropFirst(prefix.count))
+                    return UUID(uuidString: suffix)?.uuidString == suffix
+                }
+                guard candidates.count == 1, let candidateURL = candidates.first else {
+                    throw DatabaseError.unknown("Expected one strict restore candidate before commit.")
+                }
+                guard let beforeIdentity = try SQLCipherDatabase.inspectPathState(
+                    at: candidateURL,
+                    trustedRoots: trustedRoots
+                ).identity else {
+                    throw DatabaseError.unknown("The restore candidate disappeared before tampering.")
+                }
+                let opened = try SQLCipherDatabase.openEncryptedDatabase(
+                    at: candidateURL,
+                    key: candidateKey,
+                    createIfMissing: false,
+                    trustedRoots: trustedRoots
+                )
+                let beforeContent = try SQLCipherDatabase.archiveContentIdentity(
+                    on: opened.handle
+                )
+                let updateResult = sqlite3_exec(
+                    opened.handle,
+                    "UPDATE PortableRecoveryProbe SET value = 'tampered but still transaction-marked';",
+                    nil,
+                    nil,
+                    nil
+                )
+                guard updateResult == SQLITE_OK,
+                      sqlite3_exec(
+                        opened.handle,
+                        "PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode=DELETE;",
+                        nil,
+                        nil,
+                        nil
+                      ) == SQLITE_OK else {
+                    sqlite3_close(opened.handle)
+                    throw DatabaseError.unknown("Could not tamper with the marked candidate fixture.")
+                }
+                let afterContent = try SQLCipherDatabase.archiveContentIdentity(
+                    on: opened.handle
+                )
+                guard sqlite3_close(opened.handle) == SQLITE_OK,
+                      let afterIdentity = try SQLCipherDatabase.inspectPathState(
+                        at: candidateURL,
+                        trustedRoots: trustedRoots
+                      ).identity else {
+                    throw DatabaseError.unknown("Could not close the tampered candidate fixture.")
+                }
+                substitutedIdentity = (beforeIdentity.inode, afterIdentity.inode)
+                substitutedInstallationID = (
+                    beforeContent.installationID,
+                    afterContent.installationID
+                )
+            } catch {
+                observerError = error
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        let result = restorePortableArchive(
+            current,
+            from: portableURL,
+            passphrase: passphrase,
+            intent: .replaceAvailableArchive,
+            expectedInspection: inspection
+        )
+        XCTAssertNil(observerError)
+        XCTAssertEqual(substitutedIdentity?.before, substitutedIdentity?.after)
+        XCTAssertEqual(
+            substitutedInstallationID?.before,
+            substitutedInstallationID?.after
+        )
+        guard case .failure(let error) = result else {
+            return XCTFail("A same-inode candidate substitution must not be installed.")
+        }
+        XCTAssertEqual(error as? PortableArchiveError, .restoreRequiresRestart)
+        let finalIdentity = fileIdentity(at: databaseURL)
+        XCTAssertEqual(finalIdentity.device, originalIdentity.device)
+        XCTAssertEqual(finalIdentity.inode, originalIdentity.inode)
+        XCTAssertEqual(try Data(contentsOf: databaseURL), originalBytes)
+        XCTAssertFalse(try SQLCipherDatabase.hasCompletedPortableRestoreManifest(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ))
+    }
+
+    func testPortableMaterializationRejectsSameInodeSourceMutationAfterPreview() throws {
+        let root = temporaryDirectoryURL("portable-source-snapshot-binding")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let firstSourceURL = root.appendingPathComponent("first-source.sqlite")
+        let secondSourceURL = root.appendingPathComponent("second-source.sqlite")
+        let selectedURL = root.appendingPathComponent("selected.chroniclearchive")
+        let replacementURL = root.appendingPathComponent("replacement.chroniclearchive")
+        let candidateURL = root.appendingPathComponent("candidate.sqlite")
+        let passphrase = "source snapshot binding passphrase"
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+
+        try createPortableRecoveryFixture(
+            sourceURL: firstSourceURL,
+            portableURL: selectedURL,
+            passphrase: passphrase,
+            value: "approved snapshot"
+        )
+        try createPortableRecoveryFixture(
+            sourceURL: secondSourceURL,
+            portableURL: replacementURL,
+            passphrase: passphrase,
+            value: "same inode replacement"
+        )
+        let inspection = try SQLCipherDatabase.inspectPortableArchive(
+            at: selectedURL,
+            passphrase: passphrase,
+            trustedRoots: trustedRoots
+        )
+        let selectedIdentity = fileIdentity(at: selectedURL)
+        let replacementBytes = try Data(contentsOf: replacementURL)
+
+        XCTAssertThrowsError(
+            try SQLCipherDatabase.materializePortableArchive(
+                at: selectedURL,
+                passphrase: passphrase,
+                to: candidateURL,
+                deviceKey: testKey,
+                expectedSourceIdentity: inspection.sourceToken.identity,
+                expectedInspection: inspection,
+                beforeSourceBackup: {
+                    try self.writeFixtureBytes(
+                        replacementBytes,
+                        to: selectedURL,
+                        createExclusively: false
+                    )
+                },
+                trustedRoots: trustedRoots
+            )
+        )
+        let mutatedIdentity = fileIdentity(at: selectedURL)
+        XCTAssertEqual(mutatedIdentity.device, selectedIdentity.device)
+        XCTAssertEqual(mutatedIdentity.inode, selectedIdentity.inode)
+        XCTAssertFalse(pathEntryExists(at: candidateURL))
+    }
+
+    func testReusablePortableRestoreStagingRollsBackUnderRetainedSharedLock() throws {
+        let root = temporaryDirectoryURL("portable-reuse-shared-rollback")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+        let database = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            databasePathScope: trustedRoots
+        )
+        defer { close(database) }
+        try database.openDatabaseIfNeeded()
+        let transactionID = UUID()
+        let digest = SHA256.hash(data: testKey).map { String(format: "%02x", $0) }.joined()
+        let transaction = PortableRestoreKeyTransaction(
+            descriptor: PortableRestoreKeyDescriptor(
+                transactionID: transactionID.uuidString,
+                mode: .reusePrimary,
+                targetKeySHA256: digest,
+                observedPrimaryKeySHA256: digest,
+                observedPrimaryKeyLength: testKey.count,
+                pendingAccount: nil,
+                previousAccount: nil
+            ),
+            targetKey: testKey
+        )
+        let lifecycleLock = try XCTUnwrap(database.context.archiveLifecycleLock)
+        XCTAssertEqual(lifecycleLock.mode, .shared)
+        let plan = try SQLCipherDatabase.beginUnavailablePortableRestoreStaging(
+            at: databaseURL,
+            keyTransaction: transaction,
+            lifecycleLock: lifecycleLock,
+            trustedRoots: trustedRoots
+        )
+        let candidate = try SQLCipherDatabase.bindUnavailablePortableRestoreStagingCandidate(
+            plan,
+            for: databaseURL,
+            lifecycleLock: lifecycleLock,
+            trustedRoots: trustedRoots
+        )
+        XCTAssertTrue(pathEntryExists(at: candidate.candidateURL))
+
+        XCTAssertEqual(
+            try SQLCipherDatabase.rollbackUnavailablePortableRestoreStagingFiles(
+                for: databaseURL,
+                expectedKeyPlan: transaction.descriptor,
+                lifecycleLock: lifecycleLock,
+                trustedRoots: trustedRoots
+            ),
+            transaction.descriptor
+        )
+        try SQLCipherDatabase.finalizeUnavailablePortableRestoreStagingRollback(
+            for: databaseURL,
+            transactionID: transaction.descriptor.transactionID,
+            lifecycleLock: lifecycleLock,
+            trustedRoots: trustedRoots
+        )
+        XCTAssertFalse(pathEntryExists(at: candidate.candidateURL))
+        XCTAssertFalse(try SQLCipherDatabase.hasPortableRestoreStagingArtifacts(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ))
+        try database.execute(
+            sql: "INSERT INTO Markers (timestamp, text) VALUES (1700000999, 'still writable');"
+        )
+        XCTAssertEqual(
+            try database.fetchCount(sql: "SELECT count(*) FROM Markers WHERE text = 'still writable';"),
+            1
+        )
+        XCTAssertEqual(database.context.archiveLifecycleLock?.mode, .shared)
+    }
+
+    func testPortableRestoreCandidateCleanupRemovesOnlyVerifiedDeviceArchive() throws {
+        let root = temporaryDirectoryURL("portable-candidate-cleanup")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let portableURL = root.appendingPathComponent("portable.chroniclearchive")
+        let verifiedCandidateURL = root.appendingPathComponent(
+            ".activity.sqlite.portable-restore-candidate-\(UUID().uuidString)"
+        )
+        let unknownCandidateURL = root.appendingPathComponent(
+            ".activity.sqlite.portable-restore-candidate-\(UUID().uuidString)"
+        )
+        let passphrase = "candidate cleanup passphrase"
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope.testTemporary()
+
+        let database = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey
+        )
+        try database.openDatabaseIfNeeded()
+        try SQLCipherDatabase.createPortableArchive(
+            from: try XCTUnwrap(database.db),
+            to: portableURL,
+            passphrase: passphrase,
+            trustedRoots: trustedRoots
+        )
+        try SQLCipherDatabase.materializePortableArchive(
+            at: portableURL,
+            passphrase: passphrase,
+            to: verifiedCandidateURL,
+            deviceKey: testKey,
+            trustedRoots: trustedRoots
+        )
+        try Data("interrupted restore".utf8).write(to: unknownCandidateURL)
+        close(database)
+
+        let residuals = try SQLCipherDatabase.removeVerifiedPortableRestoreCandidates(
+            for: databaseURL,
+            deviceKey: testKey,
+            trustedRoots: trustedRoots
+        )
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: verifiedCandidateURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: unknownCandidateURL.path))
+        XCTAssertEqual(residuals.map(\.standardizedFileURL), [unknownCandidateURL.standardizedFileURL])
+    }
+
+    func testUnavailablePortableRestoreReplacesWrongKeyArchiveAndReopensWithExistingKey() throws {
+        let root = temporaryDirectoryURL("portable-unavailable-wrong-key")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let sourceURL = root.appendingPathComponent("portable-source.sqlite")
+        let portableURL = root.appendingPathComponent("portable.chroniclearchive")
+        let passphrase = "wrong key recovery passphrase"
+        let wrongArchiveKey = Data(repeating: 0x19, count: 32)
+
+        try createPortableRecoveryFixture(
+            sourceURL: sourceURL,
+            portableURL: portableURL,
+            passphrase: passphrase,
+            value: "restored after wrong key"
+        )
+        let unavailable = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: wrongArchiveKey
+        )
+        try unavailable.openDatabaseIfNeeded()
+        try unavailable.execute(
+            sql: "CREATE TABLE UnavailableArchiveProbe (value TEXT NOT NULL);"
+        )
+        try unavailable.execute(
+            sql: "INSERT INTO UnavailableArchiveProbe VALUES ('unreadable old archive');"
+        )
+        close(unavailable)
+
+        let recovering = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey
+        )
+        XCTAssertThrowsError(try recovering.openDatabaseIfNeeded())
+
+        let result = restorePortableArchive(
+            recovering,
+            from: portableURL,
+            passphrase: passphrase,
+            intent: .recoverUnavailableArchive
+        )
+        guard case .success = result else {
+            return XCTFail("Wrong-key archive recovery failed: \(result)")
+        }
+        close(recovering)
+
+        let restarted = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey
+        )
+        try restarted.openDatabaseIfNeeded()
+        XCTAssertEqual(
+            try restarted.fetchCount(
+                sql: "SELECT count(*) FROM PortableRecoveryProbe WHERE value = 'restored after wrong key';"
+            ),
+            1
+        )
+        XCTAssertEqual(
+            try restarted.fetchCount(
+                sql: "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'UnavailableArchiveProbe';"
+            ),
+            0
+        )
+        close(restarted)
+    }
+
+    func testUnavailablePortableRestoreCreatesMissingKeyOnceAndRestartReusesIt() throws {
+        let root = temporaryDirectoryURL("portable-unavailable-missing-key")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let sourceURL = root.appendingPathComponent("portable-source.sqlite")
+        let portableURL = root.appendingPathComponent("portable.chroniclearchive")
+        let passphrase = "missing key recovery passphrase"
+        let missingArchiveKey = Data(repeating: 0x24, count: 32)
+        let restoredKey = Data(repeating: 0x6D, count: 32)
+        let keyManager = InMemoryMissingPortableRestoreKeyManager(targetKey: restoredKey)
+
+        try createPortableRecoveryFixture(
+            sourceURL: sourceURL,
+            portableURL: portableURL,
+            passphrase: passphrase,
+            value: "restored after missing key"
+        )
+        let unavailable = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: missingArchiveKey
+        )
+        try unavailable.openDatabaseIfNeeded()
+        try unavailable.execute(
+            sql: "CREATE TABLE MissingKeyArchiveProbe (value TEXT NOT NULL);"
+        )
+        close(unavailable)
+
+        let recovering = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            databaseKeyProvider: { try keyManager.databaseKey(createIfMissing: $0) },
+            portableRestoreKeyManager: keyManager
+        )
+        XCTAssertThrowsError(try recovering.openDatabaseIfNeeded())
+        XCTAssertEqual(keyManager.metrics.prepareCount, 0)
+
+        let result = restorePortableArchive(
+            recovering,
+            from: portableURL,
+            passphrase: passphrase,
+            intent: .recoverUnavailableArchive
+        )
+        guard case .success = result else {
+            return XCTFail("Missing-key archive recovery failed: \(result)")
+        }
+        XCTAssertEqual(
+            keyManager.metrics,
+            .init(
+                prepareCount: 1,
+                activateCount: 1,
+                resumeCount: 0,
+                finalizeCount: 1,
+                cancelCount: 0,
+                hasPrimaryKey: true
+            )
+        )
+        XCTAssertEqual(try keyManager.databaseKey(createIfMissing: false), restoredKey)
+        close(recovering)
+
+        let restarted = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            databaseKeyProvider: { try keyManager.databaseKey(createIfMissing: $0) },
+            portableRestoreKeyManager: keyManager
+        )
+        try restarted.openDatabaseIfNeeded()
+        XCTAssertEqual(
+            try restarted.fetchCount(
+                sql: "SELECT count(*) FROM PortableRecoveryProbe WHERE value = 'restored after missing key';"
+            ),
+            1
+        )
+        XCTAssertEqual(keyManager.metrics.prepareCount, 1)
+        XCTAssertEqual(keyManager.metrics.activateCount, 1)
+        XCTAssertEqual(keyManager.metrics.finalizeCount, 1)
+        close(restarted)
+    }
+
+    func testUnavailablePortableRestoreRejectsWipeMarkerPublishedAfterFailedOpenBeforeAnyMutation() throws {
+        let root = temporaryDirectoryURL("portable-unavailable-fresh-wipe-marker")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let sourceURL = root.appendingPathComponent("portable-source.sqlite")
+        let portableURL = root.appendingPathComponent("portable.chroniclearchive")
+        let passphrase = "fresh wipe authority recovery gate"
+        let originalArchiveKey = Data(repeating: 0x2A, count: 32)
+        let keyManager = InMemoryMissingPortableRestoreKeyManager(
+            targetKey: Data(repeating: 0x6E, count: 32)
+        )
+        let wipeControlStore = InMemoryArchiveWipeControlStore()
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+
+        try createPortableRecoveryFixture(
+            sourceURL: sourceURL,
+            portableURL: portableURL,
+            passphrase: passphrase,
+            value: "wipe marker must prevent installation"
+        )
+        let unavailable = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: originalArchiveKey,
+            databasePathScope: trustedRoots
+        )
+        try unavailable.openDatabaseIfNeeded()
+        try unavailable.execute(
+            sql: "CREATE TABLE FreshWipeAuthorityProbe (value TEXT NOT NULL);"
+        )
+        try unavailable.execute(
+            sql: "INSERT INTO FreshWipeAuthorityProbe VALUES ('original archive survives');"
+        )
+        close(unavailable)
+
+        let recovering = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            databaseKeyProvider: { try keyManager.databaseKey(createIfMissing: $0) },
+            portableRestoreKeyManager: keyManager,
+            archiveWipeControlStore: wipeControlStore,
+            databasePathScope: trustedRoots
+        )
+        defer { close(recovering) }
+        XCTAssertThrowsError(
+            try recovering.prepareArchiveForLocalStateInitialization(
+                stableMarkerData: nil
+            )
+        )
+        XCTAssertNil(try wipeControlStore.loadArchiveWipeMarker())
+        XCTAssertNil(recovering.context.archiveLifecycleLock)
+
+        let entriesBefore = try FileManager.default.contentsOfDirectory(
+            at: root,
+            includingPropertiesForKeys: nil
+        ).sorted { $0.lastPathComponent < $1.lastPathComponent }
+        let snapshots = try fileStateSnapshots(at: entriesBefore)
+        let marker = Data("wipe became authoritative after startup failed".utf8)
+        try wipeControlStore.installArchiveWipeMarker(marker)
+        let shutdownExpectation = expectation(
+            forNotification: .chroniclePrepareForArchiveWipe,
+            object: nil
+        )
+        shutdownExpectation.isInverted = true
+
+        let result = restorePortableArchive(
+            recovering,
+            from: portableURL,
+            passphrase: passphrase,
+            intent: .recoverUnavailableArchive
+        )
+        guard case .failure(let error) = result else {
+            return XCTFail("Unavailable recovery ignored newly authoritative wipe state.")
+        }
+        guard let databaseError = error as? DatabaseError,
+              case .archiveAccessDisabledAfterWipe = databaseError else {
+            return XCTFail("Unexpected fresh wipe-authority error: \(error)")
+        }
+        wait(for: [shutdownExpectation], timeout: 0.2)
+
+        XCTAssertEqual(try wipeControlStore.loadArchiveWipeMarker(), marker)
+        XCTAssertNil(recovering.context.archiveLifecycleLock)
+        XCTAssertFalse(recovering.context.archiveAccessDisabledAfterWipe)
+        let exclusiveAfterRejection = try SQLCipherDatabase.acquireArchiveLifecycleLock(
+            for: databaseURL,
+            mode: .exclusive,
+            trustedRoots: trustedRoots
+        )
+        XCTAssertEqual(exclusiveAfterRejection.mode, .exclusive)
+        XCTAssertNoThrow(try SQLCipherDatabase.validateArchiveLifecycleLock(
+            exclusiveAfterRejection,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ))
+        exclusiveAfterRejection.release()
+        XCTAssertEqual(
+            keyManager.metrics,
+            .init(
+                prepareCount: 0,
+                activateCount: 0,
+                resumeCount: 0,
+                finalizeCount: 0,
+                cancelCount: 0,
+                hasPrimaryKey: false
+            )
+        )
+        XCTAssertEqual(keyManager.persistedTransactionCount, 0)
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(
+                at: root,
+                includingPropertiesForKeys: nil
+            ).map(\.lastPathComponent).sorted(),
+            entriesBefore.map(\.lastPathComponent)
+        )
+        try assertFileStateSnapshotsUnchanged(snapshots)
+        XCTAssertFalse(try SQLCipherDatabase.hasPortableRestoreStagingArtifacts(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ))
+    }
+
+    func testUnavailablePortableRestorePreparationSharedLockBlocksConcurrentWipe() throws {
+        let root = temporaryDirectoryURL("portable-prepare-blocks-wipe")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let sourceURL = root.appendingPathComponent("portable-source.sqlite")
+        let portableURL = root.appendingPathComponent("portable.chroniclearchive")
+        let passphrase = "prepare lock blocks concurrent wipe"
+        let originalArchiveKey = Data(repeating: 0x31, count: 32)
+        let restoredKey = Data(repeating: 0x73, count: 32)
+        let prepareEntered = DispatchSemaphore(value: 0)
+        let releasePrepare = DispatchSemaphore(value: 0)
+        var prepareWasReleased = false
+        let keyManager = InMemoryMissingPortableRestoreKeyManager(
+            targetKey: restoredKey,
+            prepareHook: {
+                prepareEntered.signal()
+                _ = releasePrepare.wait(timeout: .now() + 10)
+            }
+        )
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+
+        try createPortableRecoveryFixture(
+            sourceURL: sourceURL,
+            portableURL: portableURL,
+            passphrase: passphrase,
+            value: "restored after blocked wipe"
+        )
+        let unavailable = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: originalArchiveKey,
+            databasePathScope: trustedRoots
+        )
+        try unavailable.openDatabaseIfNeeded()
+        try unavailable.execute(
+            sql: "CREATE TABLE PrepareLockOriginalProbe (value TEXT NOT NULL);"
+        )
+        try unavailable.execute(
+            sql: "INSERT INTO PrepareLockOriginalProbe VALUES ('must survive blocked wipe');"
+        )
+        close(unavailable)
+        let originalIdentity = fileIdentity(at: databaseURL)
+        let originalBytes = try Data(contentsOf: databaseURL)
+
+        let recovering = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            databaseKeyProvider: { try keyManager.databaseKey(createIfMissing: $0) },
+            portableRestoreKeyManager: keyManager,
+            databasePathScope: trustedRoots
+        )
+        var keyDeletionCount = 0
+        var localStateWipeCount = 0
+        let wiping = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: originalArchiveKey,
+            databaseKeyDeleter: { keyDeletionCount += 1 },
+            localStateWiper: { localStateWipeCount += 1 },
+            databasePathScope: trustedRoots
+        )
+        defer {
+            if !prepareWasReleased {
+                releasePrepare.signal()
+            }
+            close(recovering)
+            close(wiping)
+        }
+
+        let restoreCompletion = expectation(description: "blocked portable restore completes")
+        let restoreResult = MigrationResultBox()
+        recovering.restorePortableArchive(
+            from: portableURL,
+            passphrase: passphrase,
+            intent: .recoverUnavailableArchive
+        ) {
+            restoreResult.store($0)
+            restoreCompletion.fulfill()
+        }
+        guard prepareEntered.wait(timeout: .now() + 10) == .success else {
+            return XCTFail("Portable recovery never entered the blocked key-prepare phase.")
+        }
+
+        let wipeResult = wipe(wiping)
+        guard case .failure(let wipeError) = wipeResult else {
+            return XCTFail("Wipe reported success while recovery retained its preparation lock.")
+        }
+        guard let databaseError = wipeError as? DatabaseError,
+              case .archiveInUse = databaseError else {
+            return XCTFail("Concurrent wipe failed for an unexpected reason: \(wipeError)")
+        }
+        XCTAssertEqual(keyDeletionCount, 0)
+        XCTAssertEqual(localStateWipeCount, 0)
+        XCTAssertEqual(fileIdentity(at: databaseURL).device, originalIdentity.device)
+        XCTAssertEqual(fileIdentity(at: databaseURL).inode, originalIdentity.inode)
+        XCTAssertEqual(try Data(contentsOf: databaseURL), originalBytes)
+        XCTAssertEqual(keyManager.metrics.prepareCount, 0)
+
+        releasePrepare.signal()
+        prepareWasReleased = true
+        wait(for: [restoreCompletion], timeout: 10)
+        guard case .success? = restoreResult.load() else {
+            return XCTFail("Portable recovery did not continue after the blocked wipe released.")
+        }
+        XCTAssertEqual(keyDeletionCount, 0)
+        XCTAssertEqual(keyManager.metrics.prepareCount, 1)
+        XCTAssertEqual(keyManager.metrics.activateCount, 1)
+        close(recovering)
+
+        let restarted = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            databaseKeyProvider: { try keyManager.databaseKey(createIfMissing: $0) },
+            portableRestoreKeyManager: keyManager,
+            databasePathScope: trustedRoots
+        )
+        try restarted.openDatabaseIfNeeded()
+        XCTAssertEqual(
+            try restarted.fetchCount(
+                sql: "SELECT count(*) FROM PortableRecoveryProbe WHERE value = 'restored after blocked wipe';"
+            ),
+            1
+        )
+        close(restarted)
+    }
+
+    func testUnavailablePortableRestoreDurablyBindsStageAndCandidateBeforePersistingKey() throws {
+        let root = temporaryDirectoryURL("portable-stage-before-key-persist")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let sourceURL = root.appendingPathComponent("portable-source.sqlite")
+        let portableURL = root.appendingPathComponent("portable.chroniclearchive")
+        let passphrase = "durable staging precedes key persistence"
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+        let stagingURLs = portableRestoreStagingURLs(for: databaseURL)
+
+        try createPortableRecoveryFixture(
+            sourceURL: sourceURL,
+            portableURL: portableURL,
+            passphrase: passphrase,
+            value: "restored after durable staging"
+        )
+        let unavailable = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: Data(repeating: 0x34, count: 32),
+            databasePathScope: trustedRoots
+        )
+        try unavailable.openDatabaseIfNeeded()
+        try unavailable.execute(
+            sql: "CREATE TABLE DurableStagingOriginalProbe (value TEXT NOT NULL);"
+        )
+        close(unavailable)
+
+        let keyManager = InMemoryMissingPortableRestoreKeyManager(
+            targetKey: Data(repeating: 0x74, count: 32),
+            persistHook: { transaction in
+                let candidateURL = root.appendingPathComponent(
+                    ".\(databaseURL.lastPathComponent).portable-restore-candidate-\(transaction.descriptor.transactionID)"
+                )
+                XCTAssertTrue(self.pathEntryExists(at: stagingURLs.receipt))
+                XCTAssertTrue(self.pathEntryExists(at: stagingURLs.claim))
+                XCTAssertTrue(self.pathEntryExists(at: candidateURL))
+                XCTAssertEqual(try Data(contentsOf: candidateURL).count, 32)
+
+                let stageObject = try XCTUnwrap(
+                    JSONSerialization.jsonObject(
+                        with: Data(contentsOf: stagingURLs.receipt)
+                    ) as? [String: Any]
+                )
+                let claimObject = try XCTUnwrap(
+                    JSONSerialization.jsonObject(
+                        with: Data(contentsOf: stagingURLs.claim)
+                    ) as? [String: Any]
+                )
+                XCTAssertEqual(
+                    stageObject["transactionID"] as? String,
+                    transaction.descriptor.transactionID
+                )
+                XCTAssertEqual(
+                    claimObject["transactionID"] as? String,
+                    transaction.descriptor.transactionID
+                )
+                let claimedIdentity = try XCTUnwrap(
+                    claimObject["candidateIdentity"] as? [String: Any]
+                )
+                let candidateMetadata = self.fileMetadata(at: candidateURL)
+                XCTAssertEqual(
+                    (claimedIdentity["device"] as? NSNumber)?.uint64Value,
+                    candidateMetadata.device
+                )
+                XCTAssertEqual(
+                    (claimedIdentity["inode"] as? NSNumber)?.uint64Value,
+                    candidateMetadata.inode
+                )
+                XCTAssertEqual(candidateMetadata.linkCount, 1)
+                XCTAssertEqual(candidateMetadata.mode & 0o777, 0o600)
+                XCTAssertEqual(self.fileMetadata(at: stagingURLs.receipt).mode & 0o777, 0o600)
+                XCTAssertEqual(self.fileMetadata(at: stagingURLs.claim).mode & 0o777, 0o600)
+            }
+        )
+        let recovering = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            databaseKeyProvider: { try keyManager.databaseKey(createIfMissing: $0) },
+            portableRestoreKeyManager: keyManager,
+            databasePathScope: trustedRoots
+        )
+        XCTAssertThrowsError(try recovering.openDatabaseIfNeeded())
+
+        guard case .success = restorePortableArchive(
+            recovering,
+            from: portableURL,
+            passphrase: passphrase,
+            intent: .recoverUnavailableArchive
+        ) else {
+            return XCTFail("Portable recovery did not cross the durable staging boundary.")
+        }
+        XCTAssertEqual(keyManager.persistedTransactionCount, 1)
+        XCTAssertEqual(keyManager.metrics.activateCount, 1)
+        XCTAssertEqual(keyManager.metrics.cancelCount, 0)
+        XCTAssertFalse(try SQLCipherDatabase.hasPortableRestoreStagingArtifacts(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ))
+        close(recovering)
+    }
+
+    func testStagingOnlyRestartRollsBackCandidateAndPendingKeyWithoutActivationAndIsIdempotent() throws {
+        let root = temporaryDirectoryURL("portable-stage-restart-rollback")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let originalKey = Data(repeating: 0x35, count: 32)
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+        let keyManager = InMemoryMissingPortableRestoreKeyManager(
+            targetKey: Data(repeating: 0x75, count: 32)
+        )
+
+        let unavailable = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: originalKey,
+            databasePathScope: trustedRoots
+        )
+        try unavailable.openDatabaseIfNeeded()
+        try unavailable.execute(
+            sql: "CREATE TABLE StagingRollbackOriginalProbe (value TEXT NOT NULL);"
+        )
+        try unavailable.execute(
+            sql: "INSERT INTO StagingRollbackOriginalProbe VALUES ('live archive is immutable');"
+        )
+        close(unavailable)
+        let liveSnapshots = try fileStateSnapshots(
+            at: [databaseURL] + ["-wal", "-shm", "-journal"].map {
+                URL(fileURLWithPath: databaseURL.path + $0)
+            }
+        )
+
+        let staged = try stageUnavailablePortableRestore(
+            at: databaseURL,
+            keyManager: keyManager,
+            trustedRoots: trustedRoots
+        )
+        let stagingURLs = portableRestoreStagingURLs(for: databaseURL)
+        XCTAssertTrue(pathEntryExists(at: staged.candidate.candidateURL))
+        XCTAssertTrue(keyManager.hasStagedTransaction(
+            staged.transaction.descriptor.transactionID
+        ))
+
+        let firstRestart = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            databaseKeyProvider: { try keyManager.databaseKey(createIfMissing: $0) },
+            portableRestoreKeyManager: keyManager,
+            databasePathScope: trustedRoots
+        )
+        XCTAssertThrowsError(try firstRestart.openDatabaseIfNeeded())
+        XCTAssertFalse(pathEntryExists(at: staged.candidate.candidateURL))
+        XCTAssertFalse(pathEntryExists(at: stagingURLs.receipt))
+        XCTAssertFalse(pathEntryExists(at: stagingURLs.claim))
+        XCTAssertFalse(keyManager.hasStagedTransaction(
+            staged.transaction.descriptor.transactionID
+        ))
+        XCTAssertEqual(keyManager.metrics.activateCount, 0)
+        XCTAssertEqual(keyManager.metrics.resumeCount, 0)
+        XCTAssertEqual(keyManager.metrics.finalizeCount, 0)
+        XCTAssertEqual(keyManager.metrics.cancelCount, 1)
+        XCTAssertFalse(keyManager.metrics.hasPrimaryKey)
+        try assertFileStateSnapshotsUnchanged(liveSnapshots)
+        close(firstRestart)
+
+        let metricsAfterRollback = keyManager.metrics
+        let secondRestart = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            databaseKeyProvider: { try keyManager.databaseKey(createIfMissing: $0) },
+            portableRestoreKeyManager: keyManager,
+            databasePathScope: trustedRoots
+        )
+        XCTAssertThrowsError(try secondRestart.openDatabaseIfNeeded())
+        XCTAssertEqual(keyManager.metrics, metricsAfterRollback)
+        XCTAssertFalse(try SQLCipherDatabase.hasPortableRestoreStagingArtifacts(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ))
+        try assertFileStateSnapshotsUnchanged(liveSnapshots)
+        close(secondRestart)
+    }
+
+    func testStagingRollbackRemovesStrictControlWriteTemporariesAndAbandonedQuarantine() throws {
+        let root = temporaryDirectoryURL("portable-stage-control-temp-cleanup")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+        let keyManager = InMemoryMissingPortableRestoreKeyManager(
+            targetKey: Data(repeating: 0x7B, count: 32)
+        )
+        let unavailable = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: Data(repeating: 0x3B, count: 32),
+            databasePathScope: trustedRoots
+        )
+        try unavailable.openDatabaseIfNeeded()
+        close(unavailable)
+
+        let staged = try stageUnavailablePortableRestore(
+            at: databaseURL,
+            keyManager: keyManager,
+            trustedRoots: trustedRoots
+        )
+        let stagingURLs = portableRestoreStagingURLs(for: databaseURL)
+        let temporaryURLs = [
+            root.appendingPathComponent(
+                "\(stagingURLs.claim.lastPathComponent).write-\(UUID().uuidString)"
+            ),
+            root.appendingPathComponent(
+                ".\(databaseURL.lastPathComponent).portable-restore-receipt-\(staged.transaction.descriptor.transactionID).json.write-\(UUID().uuidString)"
+            ),
+            root.appendingPathComponent(
+                ".\(databaseURL.lastPathComponent).portable-restore-staging-v1.abandoned-control-delete-\(UUID().uuidString)"
+            ),
+        ]
+        for temporaryURL in temporaryURLs {
+            try Data("interrupted non-authority control write".utf8).write(
+                to: temporaryURL
+            )
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0o600],
+                ofItemAtPath: temporaryURL.path
+            )
+        }
+
+        let lifecycleLock = try SQLCipherDatabase.acquireArchiveLifecycleLock(
+            for: databaseURL,
+            mode: .exclusive,
+            trustedRoots: trustedRoots
+        )
+        let descriptor = try XCTUnwrap(
+            try SQLCipherDatabase.rollbackUnavailablePortableRestoreStagingFiles(
+                for: databaseURL,
+                expectedKeyPlan: staged.transaction.descriptor,
+                lifecycleLock: lifecycleLock,
+                trustedRoots: trustedRoots
+            )
+        )
+        try keyManager.cancelStagedPortableRestoreKey(descriptor)
+        try SQLCipherDatabase.finalizeUnavailablePortableRestoreStagingRollback(
+            for: databaseURL,
+            transactionID: descriptor.transactionID,
+            lifecycleLock: lifecycleLock,
+            trustedRoots: trustedRoots
+        )
+
+        XCTAssertTrue(temporaryURLs.allSatisfy { !pathEntryExists(at: $0) })
+        XCTAssertFalse(pathEntryExists(at: staged.candidate.candidateURL))
+        XCTAssertFalse(pathEntryExists(at: stagingURLs.receipt))
+        XCTAssertFalse(pathEntryExists(at: stagingURLs.claim))
+        XCTAssertFalse(keyManager.hasStagedTransaction(descriptor.transactionID))
+        XCTAssertEqual(keyManager.metrics.cancelCount, 1)
+        XCTAssertEqual(keyManager.metrics.activateCount, 0)
+    }
+
+    func testStagingRollbackRemovesTempOnlyCrashStateWithoutCanonicalAuthority() throws {
+        let root = temporaryDirectoryURL("portable-stage-temp-only-cleanup")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+        let stagingURLs = portableRestoreStagingURLs(for: databaseURL)
+        let temporaryURLs = [
+            root.appendingPathComponent(
+                "\(stagingURLs.receipt.lastPathComponent).write-\(UUID().uuidString)"
+            ),
+            root.appendingPathComponent(
+                ".\(databaseURL.lastPathComponent).portable-restore-receipt-\(UUID().uuidString).json.write-\(UUID().uuidString)"
+            ),
+            root.appendingPathComponent(
+                ".\(databaseURL.lastPathComponent).portable-restore-staging-v1.abandoned-control-delete-\(UUID().uuidString)"
+            ),
+        ]
+        for temporaryURL in temporaryURLs {
+            try Data("partial control bytes".utf8).write(to: temporaryURL)
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0o600],
+                ofItemAtPath: temporaryURL.path
+            )
+        }
+        XCTAssertTrue(try SQLCipherDatabase.hasPortableRestoreStagingArtifacts(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ))
+
+        let lifecycleLock = try SQLCipherDatabase.acquireArchiveLifecycleLock(
+            for: databaseURL,
+            mode: .exclusive,
+            trustedRoots: trustedRoots
+        )
+        XCTAssertNil(
+            try SQLCipherDatabase.rollbackUnavailablePortableRestoreStagingFiles(
+                for: databaseURL,
+                lifecycleLock: lifecycleLock,
+                trustedRoots: trustedRoots
+            )
+        )
+        XCTAssertTrue(temporaryURLs.allSatisfy { !pathEntryExists(at: $0) })
+        XCTAssertFalse(try SQLCipherDatabase.hasPortableRestoreStagingArtifacts(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ))
+    }
+
+    func testStagingRollbackRejectsAnotherPreparersExpectedKeyPlanBeforeDeletingAnything() throws {
+        let root = temporaryDirectoryURL("portable-stage-owner-mismatch")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+        let owner = InMemoryMissingPortableRestoreKeyManager(
+            targetKey: Data(repeating: 0x76, count: 32)
+        )
+        let other = InMemoryMissingPortableRestoreKeyManager(
+            targetKey: Data(repeating: 0x77, count: 32)
+        )
+        let unavailable = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: Data(repeating: 0x36, count: 32),
+            databasePathScope: trustedRoots
+        )
+        try unavailable.openDatabaseIfNeeded()
+        try unavailable.execute(
+            sql: "CREATE TABLE StagingOwnerOriginalProbe (value TEXT NOT NULL);"
+        )
+        close(unavailable)
+
+        let staged = try stageUnavailablePortableRestore(
+            at: databaseURL,
+            keyManager: owner,
+            trustedRoots: trustedRoots
+        )
+        let otherTransaction = try other.planPortableRestoreKey(transactionID: UUID())
+        let stagingURLs = portableRestoreStagingURLs(for: databaseURL)
+        let snapshots = try fileStateSnapshots(
+            at: [
+                databaseURL,
+                stagingURLs.receipt,
+                stagingURLs.claim,
+                staged.candidate.candidateURL,
+            ]
+        )
+
+        let lifecycleLock = try SQLCipherDatabase.acquireArchiveLifecycleLock(
+            for: databaseURL,
+            mode: .exclusive,
+            trustedRoots: trustedRoots
+        )
+        XCTAssertThrowsError(
+            try SQLCipherDatabase.rollbackUnavailablePortableRestoreStagingFiles(
+                for: databaseURL,
+                expectedKeyPlan: otherTransaction.descriptor,
+                lifecycleLock: lifecycleLock,
+                trustedRoots: trustedRoots
+            )
+        )
+        try assertFileStateSnapshotsUnchanged(snapshots)
+        XCTAssertTrue(owner.hasStagedTransaction(
+            staged.transaction.descriptor.transactionID
+        ))
+        XCTAssertEqual(owner.metrics.cancelCount, 0)
+        XCTAssertEqual(owner.metrics.activateCount, 0)
+    }
+
+    func testStagingRestartFailsClosedWhenClaimedCandidateInodeIsReplaced() throws {
+        let root = temporaryDirectoryURL("portable-stage-candidate-replacement")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+        let keyManager = InMemoryMissingPortableRestoreKeyManager(
+            targetKey: Data(repeating: 0x78, count: 32)
+        )
+        let unavailable = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: Data(repeating: 0x38, count: 32),
+            databasePathScope: trustedRoots
+        )
+        try unavailable.openDatabaseIfNeeded()
+        try unavailable.execute(
+            sql: "CREATE TABLE StagingReplacementOriginalProbe (value TEXT NOT NULL);"
+        )
+        close(unavailable)
+        let liveSnapshots = try fileStateSnapshots(at: [databaseURL])
+
+        let staged = try stageUnavailablePortableRestore(
+            at: databaseURL,
+            keyManager: keyManager,
+            trustedRoots: trustedRoots
+        )
+        let parkedCandidate = root.appendingPathComponent("parked-owned-candidate")
+        try FileManager.default.moveItem(
+            at: staged.candidate.candidateURL,
+            to: parkedCandidate
+        )
+        try Data("unowned replacement candidate".utf8).write(
+            to: staged.candidate.candidateURL
+        )
+        let stagingURLs = portableRestoreStagingURLs(for: databaseURL)
+        let recoverySnapshots = try fileStateSnapshots(
+            at: [
+                stagingURLs.receipt,
+                stagingURLs.claim,
+                staged.candidate.candidateURL,
+                parkedCandidate,
+            ]
+        )
+
+        for _ in 0..<2 {
+            let restarted = DatabaseService.makeTestInstance(
+                databaseURL: databaseURL,
+                databaseKeyProvider: { try keyManager.databaseKey(createIfMissing: $0) },
+                portableRestoreKeyManager: keyManager,
+                databasePathScope: trustedRoots
+            )
+            XCTAssertThrowsError(try restarted.openDatabaseIfNeeded())
+            close(restarted)
+            try assertFileStateSnapshotsUnchanged(liveSnapshots)
+            try assertFileStateSnapshotsUnchanged(recoverySnapshots)
+        }
+        XCTAssertTrue(keyManager.hasStagedTransaction(
+            staged.transaction.descriptor.transactionID
+        ))
+        XCTAssertEqual(keyManager.metrics.cancelCount, 0)
+        XCTAssertEqual(keyManager.metrics.activateCount, 0)
+    }
+
+    func testStagingRestartFailsClosedWhenClaimedCandidateHasAnySidecar() throws {
+        let root = temporaryDirectoryURL("portable-stage-candidate-sidecars")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+        let keyManager = InMemoryMissingPortableRestoreKeyManager(
+            targetKey: Data(repeating: 0x79, count: 32)
+        )
+        let unavailable = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: Data(repeating: 0x39, count: 32),
+            databasePathScope: trustedRoots
+        )
+        try unavailable.openDatabaseIfNeeded()
+        try unavailable.execute(
+            sql: "CREATE TABLE StagingSidecarOriginalProbe (value TEXT NOT NULL);"
+        )
+        close(unavailable)
+        let liveSnapshots = try fileStateSnapshots(at: [databaseURL])
+
+        let staged = try stageUnavailablePortableRestore(
+            at: databaseURL,
+            keyManager: keyManager,
+            trustedRoots: trustedRoots
+        )
+        let sidecars = ["-wal", "-shm", "-journal"].map {
+            URL(fileURLWithPath: staged.candidate.candidateURL.path + $0)
+        }
+        for sidecar in sidecars {
+            try Data("unverified staged sidecar".utf8).write(to: sidecar)
+        }
+        let stagingURLs = portableRestoreStagingURLs(for: databaseURL)
+        let recoverySnapshots = try fileStateSnapshots(
+            at: [
+                stagingURLs.receipt,
+                stagingURLs.claim,
+                staged.candidate.candidateURL,
+            ] + sidecars
+        )
+
+        for _ in 0..<2 {
+            let restarted = DatabaseService.makeTestInstance(
+                databaseURL: databaseURL,
+                databaseKeyProvider: { try keyManager.databaseKey(createIfMissing: $0) },
+                portableRestoreKeyManager: keyManager,
+                databasePathScope: trustedRoots
+            )
+            XCTAssertThrowsError(try restarted.openDatabaseIfNeeded())
+            close(restarted)
+            try assertFileStateSnapshotsUnchanged(liveSnapshots)
+            try assertFileStateSnapshotsUnchanged(recoverySnapshots)
+        }
+        XCTAssertTrue(keyManager.hasStagedTransaction(
+            staged.transaction.descriptor.transactionID
+        ))
+        XCTAssertEqual(keyManager.metrics.cancelCount, 0)
+        XCTAssertEqual(keyManager.metrics.activateCount, 0)
+    }
+
+    func testStagingReconciliationExclusiveLockBlocksConcurrentWipe() throws {
+        let root = temporaryDirectoryURL("portable-stage-reconcile-blocks-wipe")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let originalKey = Data(repeating: 0x3A, count: 32)
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+        let cancelEntered = DispatchSemaphore(value: 0)
+        let releaseCancel = DispatchSemaphore(value: 0)
+        var cancelWasReleased = false
+        let keyManager = InMemoryMissingPortableRestoreKeyManager(
+            targetKey: Data(repeating: 0x7A, count: 32),
+            cancelHook: { _ in
+                cancelEntered.signal()
+                guard releaseCancel.wait(timeout: .now() + 10) == .success else {
+                    throw DatabaseError.archiveInUse
+                }
+            }
+        )
+        let unavailable = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: originalKey,
+            databasePathScope: trustedRoots
+        )
+        try unavailable.openDatabaseIfNeeded()
+        try unavailable.execute(
+            sql: "CREATE TABLE StagingLockOriginalProbe (value TEXT NOT NULL);"
+        )
+        try unavailable.execute(
+            sql: "INSERT INTO StagingLockOriginalProbe VALUES ('wipe must not remove me');"
+        )
+        close(unavailable)
+        let liveSnapshots = try fileStateSnapshots(at: [databaseURL])
+
+        let staged = try stageUnavailablePortableRestore(
+            at: databaseURL,
+            keyManager: keyManager,
+            trustedRoots: trustedRoots
+        )
+        let stagingURLs = portableRestoreStagingURLs(for: databaseURL)
+        let restarting = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            databaseKeyProvider: { try keyManager.databaseKey(createIfMissing: $0) },
+            portableRestoreKeyManager: keyManager,
+            databasePathScope: trustedRoots
+        )
+        var keyDeletionCount = 0
+        var localStateWipeCount = 0
+        let wiping = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: originalKey,
+            databaseKeyDeleter: { keyDeletionCount += 1 },
+            localStateWiper: { localStateWipeCount += 1 },
+            databasePathScope: trustedRoots,
+            wipeBusyTimeoutMillis: 25
+        )
+        defer {
+            if !cancelWasReleased {
+                releaseCancel.signal()
+            }
+            close(restarting)
+            close(wiping)
+        }
+
+        let openFinished = expectation(description: "staging reconciliation finishes")
+        let openResult = MigrationResultBox()
+        DispatchQueue.global(qos: .userInitiated).async {
+            openResult.store(Result { try restarting.openDatabaseIfNeeded() })
+            openFinished.fulfill()
+        }
+        guard cancelEntered.wait(timeout: .now() + 10) == .success else {
+            releaseCancel.signal()
+            cancelWasReleased = true
+            return XCTFail("Startup did not reach staged-key cancellation.")
+        }
+
+        let wipeResult = wipe(wiping)
+        guard case .failure(let wipeError) = wipeResult else {
+            return XCTFail("Wipe succeeded while staging reconciliation held exclusivity.")
+        }
+        guard let databaseError = wipeError as? DatabaseError,
+              case .archiveInUse = databaseError else {
+            return XCTFail("Concurrent wipe failed for an unexpected reason: \(wipeError)")
+        }
+        XCTAssertEqual(keyDeletionCount, 0)
+        XCTAssertEqual(localStateWipeCount, 0)
+        XCTAssertTrue(pathEntryExists(at: stagingURLs.receipt))
+        XCTAssertTrue(pathEntryExists(at: stagingURLs.claim))
+        XCTAssertFalse(pathEntryExists(at: staged.candidate.candidateURL))
+        XCTAssertTrue(keyManager.hasStagedTransaction(
+            staged.transaction.descriptor.transactionID
+        ))
+        try assertFileStateSnapshotsUnchanged(liveSnapshots)
+
+        releaseCancel.signal()
+        cancelWasReleased = true
+        wait(for: [openFinished], timeout: 10)
+        guard case .failure? = openResult.load() else {
+            return XCTFail("The unavailable archive unexpectedly opened after staging rollback.")
+        }
+        XCTAssertFalse(pathEntryExists(at: stagingURLs.receipt))
+        XCTAssertFalse(pathEntryExists(at: stagingURLs.claim))
+        XCTAssertFalse(keyManager.hasStagedTransaction(
+            staged.transaction.descriptor.transactionID
+        ))
+        XCTAssertEqual(keyManager.metrics.cancelCount, 1)
+        XCTAssertEqual(keyManager.metrics.activateCount, 0)
+        try assertFileStateSnapshotsUnchanged(liveSnapshots)
+    }
+
+    func testPendingPortableRestoreFinalizeFailureReleasesExclusiveLockForAnotherRestart() throws {
+        let root = temporaryDirectoryURL("portable-finalize-retry-lock-release")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let sourceURL = root.appendingPathComponent("portable-source.sqlite")
+        let portableURL = root.appendingPathComponent("portable.chroniclearchive")
+        let passphrase = "finalize retry lock release passphrase"
+        let keyManager = InMemoryMissingPortableRestoreKeyManager(
+            targetKey: Data(repeating: 0x7D, count: 32),
+            finalizeFailuresRemaining: 2
+        )
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+
+        try createPortableRecoveryFixture(
+            sourceURL: sourceURL,
+            portableURL: portableURL,
+            passphrase: passphrase,
+            value: "restored after finalize retry"
+        )
+        let unavailable = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: Data(repeating: 0x2E, count: 32),
+            databasePathScope: trustedRoots
+        )
+        try unavailable.openDatabaseIfNeeded()
+        close(unavailable)
+
+        let recovering = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            databaseKeyProvider: { try keyManager.databaseKey(createIfMissing: $0) },
+            portableRestoreKeyManager: keyManager,
+            databasePathScope: trustedRoots
+        )
+        guard case .failure = restorePortableArchive(
+            recovering,
+            from: portableURL,
+            passphrase: passphrase,
+            intent: .recoverUnavailableArchive
+        ) else {
+            return XCTFail("The injected first finalize failure must pause recovery.")
+        }
+        XCTAssertTrue(try SQLCipherDatabase.hasPendingPortableRestoreReceipt(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ))
+        close(recovering)
+
+        let firstRestart = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            databaseKeyProvider: { try keyManager.databaseKey(createIfMissing: $0) },
+            portableRestoreKeyManager: keyManager,
+            databasePathScope: trustedRoots
+        )
+        XCTAssertThrowsError(try firstRestart.openDatabaseIfNeeded())
+        XCTAssertNil(firstRestart.context.archiveLifecycleLock)
+
+        let secondRestart = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            databaseKeyProvider: { try keyManager.databaseKey(createIfMissing: $0) },
+            portableRestoreKeyManager: keyManager,
+            databasePathScope: trustedRoots
+        )
+        try secondRestart.openDatabaseIfNeeded()
+        XCTAssertEqual(
+            try secondRestart.fetchCount(
+                sql: "SELECT count(*) FROM PortableRecoveryProbe WHERE value = 'restored after finalize retry';"
+            ),
+            1
+        )
+        XCTAssertFalse(try SQLCipherDatabase.hasPendingPortableRestoreReceipt(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ))
+        XCTAssertEqual(keyManager.metrics.finalizeCount, 3)
+        XCTAssertEqual(keyManager.metrics.resumeCount, 2)
+        close(firstRestart)
+        close(secondRestart)
+    }
+
+    func testUnavailablePortableRestoreWrongPassphraseDoesNotPrepareKeyOrMutateArchive() throws {
+        let root = temporaryDirectoryURL("portable-unavailable-wrong-passphrase")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let sourceURL = root.appendingPathComponent("portable-source.sqlite")
+        let portableURL = root.appendingPathComponent("portable.chroniclearchive")
+        let correctPassphrase = "correct unavailable recovery passphrase"
+        let originalArchiveKey = Data(repeating: 0x37, count: 32)
+        let keyManager = InMemoryMissingPortableRestoreKeyManager(
+            targetKey: Data(repeating: 0x72, count: 32)
+        )
+
+        try createPortableRecoveryFixture(
+            sourceURL: sourceURL,
+            portableURL: portableURL,
+            passphrase: correctPassphrase,
+            value: "must not be installed"
+        )
+        let unavailable = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: originalArchiveKey
+        )
+        try unavailable.openDatabaseIfNeeded()
+        try unavailable.execute(
+            sql: "CREATE TABLE WrongPassphraseProbe (value TEXT NOT NULL);"
+        )
+        try unavailable.execute(
+            sql: "INSERT INTO WrongPassphraseProbe VALUES ('original archive survives');"
+        )
+        close(unavailable)
+
+        let recovering = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            databaseKeyProvider: { try keyManager.databaseKey(createIfMissing: $0) },
+            portableRestoreKeyManager: keyManager
+        )
+        XCTAssertThrowsError(try recovering.openDatabaseIfNeeded())
+        let entriesBefore = try FileManager.default.contentsOfDirectory(
+            at: root,
+            includingPropertiesForKeys: nil
+        ).sorted { $0.lastPathComponent < $1.lastPathComponent }
+        let snapshots = try fileStateSnapshots(at: entriesBefore)
+        let shutdownExpectation = expectation(
+            forNotification: .chroniclePrepareForArchiveWipe,
+            object: nil
+        )
+        shutdownExpectation.isInverted = true
+
+        let result = restorePortableArchive(
+            recovering,
+            from: portableURL,
+            passphrase: "incorrect unavailable recovery passphrase",
+            intent: .recoverUnavailableArchive
+        )
+        guard case .failure = result else {
+            return XCTFail("A wrong portable passphrase must fail recovery.")
+        }
+        wait(for: [shutdownExpectation], timeout: 0.2)
+
+        XCTAssertFalse(recovering.context.archiveAccessDisabledAfterWipe)
+        XCTAssertEqual(
+            keyManager.metrics,
+            .init(
+                prepareCount: 0,
+                activateCount: 0,
+                resumeCount: 0,
+                finalizeCount: 0,
+                cancelCount: 0,
+                hasPrimaryKey: false
+            )
+        )
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(
+                at: root,
+                includingPropertiesForKeys: nil
+            ).map(\.lastPathComponent).sorted(),
+            entriesBefore.map(\.lastPathComponent)
+        )
+        try assertFileStateSnapshotsUnchanged(snapshots)
+        close(recovering)
+
+        let original = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: originalArchiveKey
+        )
+        try original.openDatabaseIfNeeded()
+        XCTAssertEqual(
+            try original.fetchCount(
+                sql: "SELECT count(*) FROM WrongPassphraseProbe WHERE value = 'original archive survives';"
+            ),
+            1
+        )
+        close(original)
+    }
+
+    func testUnavailablePortableRestoreRetainsCanonicalSidecarsAtRecoveryNames() throws {
+        let root = temporaryDirectoryURL("portable-unavailable-sidecars")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let sourceURL = root.appendingPathComponent("portable-source.sqlite")
+        let portableURL = root.appendingPathComponent("portable.chroniclearchive")
+        let passphrase = "sidecar retention recovery passphrase"
+        let originalArchiveKey = Data(repeating: 0x48, count: 32)
+        let sidecarContents: [String: Data] = [
+            "wal": Data("unverified WAL recovery bytes".utf8),
+            "shm": Data("unverified SHM recovery bytes".utf8),
+            "journal": Data("unverified journal recovery bytes".utf8),
+        ]
+
+        try createPortableRecoveryFixture(
+            sourceURL: sourceURL,
+            portableURL: portableURL,
+            passphrase: passphrase,
+            value: "restored with sidecars retained"
+        )
+        let unavailable = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: originalArchiveKey
+        )
+        try unavailable.openDatabaseIfNeeded()
+        try unavailable.execute(
+            sql: "CREATE TABLE SidecarArchiveProbe (value TEXT NOT NULL);"
+        )
+        close(unavailable)
+        for (role, contents) in sidecarContents {
+            try contents.write(to: URL(fileURLWithPath: databaseURL.path + "-\(role)"))
+        }
+
+        let recovering = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey
+        )
+        let result = restorePortableArchive(
+            recovering,
+            from: portableURL,
+            passphrase: passphrase,
+            intent: .recoverUnavailableArchive
+        )
+        guard case .success = result else {
+            return XCTFail("Sidecar-preserving recovery failed: \(result)")
+        }
+        let entries = try FileManager.default.contentsOfDirectory(
+            at: root,
+            includingPropertiesForKeys: nil
+        )
+        let recoveryPrefix = ".\(databaseURL.lastPathComponent).pre-portable-restore-"
+        for (role, expectedContents) in sidecarContents {
+            XCTAssertFalse(pathEntryExists(at: URL(fileURLWithPath: databaseURL.path + "-\(role)")))
+            let retained = entries.filter {
+                $0.lastPathComponent.hasPrefix(recoveryPrefix)
+                    && $0.lastPathComponent.hasSuffix("-\(role)")
+            }
+            XCTAssertEqual(retained.count, 1, "Expected one retained \(role) artifact.")
+            if let retainedURL = retained.first {
+                XCTAssertEqual(try Data(contentsOf: retainedURL), expectedContents)
+            }
+        }
+        close(recovering)
+
+        let restarted = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey
+        )
+        try restarted.openDatabaseIfNeeded()
+        XCTAssertEqual(
+            try restarted.fetchCount(
+                sql: "SELECT count(*) FROM PortableRecoveryProbe WHERE value = 'restored with sidecars retained';"
+            ),
+            1
+        )
+        close(restarted)
+    }
+
+    func testInstalledPortableRestoreHotMarkerDropJournalRecoversOnRestartWithoutRebindingCanonicalInode() throws {
+        let root = temporaryDirectoryURL("portable-installed-hot-journal")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let sourceURL = root.appendingPathComponent("portable-source.sqlite")
+        let portableURL = root.appendingPathComponent("portable.chroniclearchive")
+        let transactionID = UUID()
+        let transactionIdentifier = transactionID.uuidString
+        let candidateURL = root.appendingPathComponent(
+            ".\(databaseURL.lastPathComponent).portable-restore-candidate-\(transactionIdentifier)"
+        )
+        let receiptURL = root.appendingPathComponent(
+            ".\(databaseURL.lastPathComponent).portable-restore-receipt-\(transactionIdentifier).json"
+        )
+        let manifestURL = root.appendingPathComponent(
+            ".\(databaseURL.lastPathComponent).pre-portable-restore-\(transactionIdentifier).json"
+        )
+        let passphrase = "hot journal restart recovery passphrase"
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+
+        try createPortableRecoveryFixture(
+            sourceURL: sourceURL,
+            portableURL: portableURL,
+            passphrase: passphrase,
+            value: "restored after hot journal recovery"
+        )
+        let unavailable = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: Data(repeating: 0x81, count: 32),
+            databasePathScope: trustedRoots
+        )
+        try unavailable.openDatabaseIfNeeded()
+        try unavailable.execute(
+            sql: "CREATE TABLE HotJournalOriginalProbe (value TEXT NOT NULL);"
+        )
+        close(unavailable)
+
+        let keyDigest = SHA256.hash(data: testKey)
+            .map { String(format: "%02x", $0) }
+            .joined()
+        let keyDescriptor = PortableRestoreKeyDescriptor(
+            transactionID: transactionIdentifier,
+            mode: .reusePrimary,
+            targetKeySHA256: keyDigest,
+            observedPrimaryKeySHA256: keyDigest,
+            observedPrimaryKeyLength: testKey.count,
+            pendingAccount: nil,
+            previousAccount: nil
+        )
+        let keyTransaction = PortableRestoreKeyTransaction(
+            descriptor: keyDescriptor,
+            targetKey: testKey
+        )
+        var stagedCandidateContent: SQLCipherDatabase.PortableRestoreCandidateContent?
+        do {
+            let preparationLock = try SQLCipherDatabase.acquireArchiveLifecycleLock(
+                for: databaseURL,
+                mode: .shared,
+                trustedRoots: trustedRoots
+            )
+            let stagingPlan = try SQLCipherDatabase.beginUnavailablePortableRestoreStaging(
+                at: databaseURL,
+                keyTransaction: keyTransaction,
+                lifecycleLock: preparationLock,
+                trustedRoots: trustedRoots
+            )
+            let stagingCandidate = try SQLCipherDatabase
+                .bindUnavailablePortableRestoreStagingCandidate(
+                    stagingPlan,
+                    for: databaseURL,
+                    lifecycleLock: preparationLock,
+                    trustedRoots: trustedRoots
+                )
+            XCTAssertEqual(stagingCandidate.candidateURL, candidateURL)
+            let candidateContent = try SQLCipherDatabase.materializePortableArchive(
+                at: portableURL,
+                passphrase: passphrase,
+                to: stagingCandidate.candidateURL,
+                deviceKey: testKey,
+                restoreTransactionID: transactionID,
+                expectedCandidateIdentity: stagingCandidate.candidateIdentity,
+                expectedCandidateSeedSHA256: stagingCandidate.candidateSeedSHA256,
+                trustedRoots: trustedRoots
+            )
+            stagedCandidateContent = candidateContent
+        }
+        do {
+            let lifecycleLock = try SQLCipherDatabase.acquireArchiveLifecycleLock(
+                for: databaseURL,
+                mode: .exclusive,
+                trustedRoots: trustedRoots
+            )
+            try SQLCipherDatabase.prepareUnavailablePortableRestore(
+                from: candidateURL,
+                at: databaseURL,
+                transactionID: transactionID,
+                keyPlan: keyDescriptor,
+                deviceKey: testKey,
+                expectedCandidateContent: try XCTUnwrap(stagedCandidateContent),
+                lifecycleLock: lifecycleLock,
+                trustedRoots: trustedRoots
+            )
+            try SQLCipherDatabase.installPendingPortableRestore(
+                for: databaseURL,
+                deviceKey: testKey,
+                lifecycleLock: lifecycleLock,
+                trustedRoots: trustedRoots
+            )
+        }
+
+        XCTAssertTrue(pathEntryExists(at: receiptURL))
+        XCTAssertFalse(pathEntryExists(at: candidateURL))
+        XCTAssertTrue(try SQLCipherDatabase.hasPendingPortableRestoreReceipt(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ))
+        let installedIdentity = fileIdentity(at: databaseURL)
+        try createHotPortableRestoreMarkerDropJournal(
+            at: databaseURL,
+            deviceKey: testKey
+        )
+        XCTAssertEqual(fileIdentity(at: databaseURL).device, installedIdentity.device)
+        XCTAssertEqual(fileIdentity(at: databaseURL).inode, installedIdentity.inode)
+        XCTAssertTrue(pathEntryExists(at: URL(fileURLWithPath: databaseURL.path + "-journal")))
+
+        let restarted = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            databasePathScope: trustedRoots
+        )
+        try restarted.openDatabaseIfNeeded()
+        XCTAssertEqual(
+            try restarted.fetchCount(
+                sql: "SELECT count(*) FROM PortableRecoveryProbe WHERE value = 'restored after hot journal recovery';"
+            ),
+            1
+        )
+        XCTAssertEqual(
+            try restarted.fetchCount(
+                sql: "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'ChroniclePortableRestoreTransaction';"
+            ),
+            0
+        )
+        XCTAssertEqual(fileIdentity(at: databaseURL).device, installedIdentity.device)
+        XCTAssertEqual(fileIdentity(at: databaseURL).inode, installedIdentity.inode)
+        XCTAssertFalse(pathEntryExists(at: receiptURL))
+        XCTAssertTrue(pathEntryExists(at: manifestURL))
+        XCTAssertFalse(pathEntryExists(at: URL(fileURLWithPath: databaseURL.path + "-journal")))
+        XCTAssertFalse(try SQLCipherDatabase.hasPendingPortableRestoreReceipt(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ))
+        XCTAssertTrue(try SQLCipherDatabase.hasCompletedPortableRestoreManifest(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ))
+        close(restarted)
+    }
+
+    func testFinalizePendingPortableRestoreKeepsFormalReceiptPendingUntilStagingCleanupSucceeds() throws {
+        let root = temporaryDirectoryURL("portable-finalize-staging-order")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let sourceURL = root.appendingPathComponent("portable-source.sqlite")
+        let portableURL = root.appendingPathComponent("portable.chroniclearchive")
+        let transactionID = UUID()
+        let transactionIdentifier = transactionID.uuidString
+        let candidateURL = root.appendingPathComponent(
+            ".\(databaseURL.lastPathComponent).portable-restore-candidate-\(transactionIdentifier)"
+        )
+        let receiptURL = root.appendingPathComponent(
+            ".\(databaseURL.lastPathComponent).portable-restore-receipt-\(transactionIdentifier).json"
+        )
+        let manifestURL = root.appendingPathComponent(
+            ".\(databaseURL.lastPathComponent).pre-portable-restore-\(transactionIdentifier).json"
+        )
+        let stagingURLs = portableRestoreStagingURLs(for: databaseURL)
+        let stagingWriteTemporaryURL = root.appendingPathComponent(
+            "\(stagingURLs.receipt.lastPathComponent).write-\(UUID().uuidString)"
+        )
+        let passphrase = "staging cleanup ordering recovery passphrase"
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+
+        try createPortableRecoveryFixture(
+            sourceURL: sourceURL,
+            portableURL: portableURL,
+            passphrase: passphrase,
+            value: "restored after ordered staging cleanup"
+        )
+        let unavailable = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: Data(repeating: 0x82, count: 32),
+            databasePathScope: trustedRoots
+        )
+        try unavailable.openDatabaseIfNeeded()
+        try unavailable.execute(
+            sql: "CREATE TABLE FinalizationOrderOriginalProbe (value TEXT NOT NULL);"
+        )
+        close(unavailable)
+
+        let keyDigest = SHA256.hash(data: testKey)
+            .map { String(format: "%02x", $0) }
+            .joined()
+        let keyDescriptor = PortableRestoreKeyDescriptor(
+            transactionID: transactionIdentifier,
+            mode: .reusePrimary,
+            targetKeySHA256: keyDigest,
+            observedPrimaryKeySHA256: keyDigest,
+            observedPrimaryKeyLength: testKey.count,
+            pendingAccount: nil,
+            previousAccount: nil
+        )
+        let keyTransaction = PortableRestoreKeyTransaction(
+            descriptor: keyDescriptor,
+            targetKey: testKey
+        )
+        var stagedCandidateContent: SQLCipherDatabase.PortableRestoreCandidateContent?
+        do {
+            let preparationLock = try SQLCipherDatabase.acquireArchiveLifecycleLock(
+                for: databaseURL,
+                mode: .shared,
+                trustedRoots: trustedRoots
+            )
+            let stagingPlan = try SQLCipherDatabase.beginUnavailablePortableRestoreStaging(
+                at: databaseURL,
+                keyTransaction: keyTransaction,
+                lifecycleLock: preparationLock,
+                trustedRoots: trustedRoots
+            )
+            let stagingCandidate = try SQLCipherDatabase
+                .bindUnavailablePortableRestoreStagingCandidate(
+                    stagingPlan,
+                    for: databaseURL,
+                    lifecycleLock: preparationLock,
+                    trustedRoots: trustedRoots
+                )
+            XCTAssertEqual(stagingCandidate.candidateURL, candidateURL)
+            let candidateContent = try SQLCipherDatabase.materializePortableArchive(
+                at: portableURL,
+                passphrase: passphrase,
+                to: stagingCandidate.candidateURL,
+                deviceKey: testKey,
+                restoreTransactionID: transactionID,
+                expectedCandidateIdentity: stagingCandidate.candidateIdentity,
+                expectedCandidateSeedSHA256: stagingCandidate.candidateSeedSHA256,
+                trustedRoots: trustedRoots
+            )
+            stagedCandidateContent = candidateContent
+        }
+        do {
+            let lifecycleLock = try SQLCipherDatabase.acquireArchiveLifecycleLock(
+                for: databaseURL,
+                mode: .exclusive,
+                trustedRoots: trustedRoots
+            )
+            try SQLCipherDatabase.prepareUnavailablePortableRestore(
+                from: candidateURL,
+                at: databaseURL,
+                transactionID: transactionID,
+                keyPlan: keyDescriptor,
+                deviceKey: testKey,
+                expectedCandidateContent: try XCTUnwrap(stagedCandidateContent),
+                lifecycleLock: lifecycleLock,
+                trustedRoots: trustedRoots
+            )
+            try SQLCipherDatabase.installPendingPortableRestore(
+                for: databaseURL,
+                deviceKey: testKey,
+                lifecycleLock: lifecycleLock,
+                trustedRoots: trustedRoots
+            )
+        }
+
+        XCTAssertTrue(pathEntryExists(at: receiptURL))
+        XCTAssertFalse(pathEntryExists(at: manifestURL))
+        XCTAssertFalse(pathEntryExists(at: candidateURL))
+        XCTAssertTrue(pathEntryExists(at: stagingURLs.receipt))
+        XCTAssertTrue(pathEntryExists(at: stagingURLs.claim))
+        try Data("interrupted staging control write".utf8).write(
+            to: stagingWriteTemporaryURL
+        )
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o640],
+            ofItemAtPath: stagingWriteTemporaryURL.path
+        )
+
+        do {
+            let lifecycleLock = try SQLCipherDatabase.acquireArchiveLifecycleLock(
+                for: databaseURL,
+                mode: .exclusive,
+                trustedRoots: trustedRoots
+            )
+            XCTAssertThrowsError(
+                try SQLCipherDatabase.finalizePendingPortableRestore(
+                    for: databaseURL,
+                    deviceKey: testKey,
+                    lifecycleLock: lifecycleLock,
+                    trustedRoots: trustedRoots
+                )
+            )
+        }
+
+        XCTAssertTrue(pathEntryExists(at: receiptURL))
+        XCTAssertFalse(pathEntryExists(at: manifestURL))
+        XCTAssertTrue(pathEntryExists(at: stagingURLs.receipt))
+        XCTAssertTrue(pathEntryExists(at: stagingURLs.claim))
+        XCTAssertTrue(pathEntryExists(at: stagingWriteTemporaryURL))
+        XCTAssertTrue(try SQLCipherDatabase.hasPendingPortableRestoreReceipt(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ))
+        XCTAssertFalse(try SQLCipherDatabase.hasCompletedPortableRestoreManifest(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ))
+
+        try FileManager.default.removeItem(at: stagingWriteTemporaryURL)
+        do {
+            let lifecycleLock = try SQLCipherDatabase.acquireArchiveLifecycleLock(
+                for: databaseURL,
+                mode: .exclusive,
+                trustedRoots: trustedRoots
+            )
+            try SQLCipherDatabase.finalizePendingPortableRestore(
+                for: databaseURL,
+                deviceKey: testKey,
+                lifecycleLock: lifecycleLock,
+                trustedRoots: trustedRoots
+            )
+        }
+
+        XCTAssertFalse(pathEntryExists(at: receiptURL))
+        XCTAssertTrue(pathEntryExists(at: manifestURL))
+        XCTAssertFalse(pathEntryExists(at: stagingURLs.receipt))
+        XCTAssertFalse(pathEntryExists(at: stagingURLs.claim))
+        XCTAssertFalse(try SQLCipherDatabase.hasPortableRestoreStagingArtifacts(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ))
+        XCTAssertFalse(try SQLCipherDatabase.hasPendingPortableRestoreReceipt(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ))
+        XCTAssertTrue(try SQLCipherDatabase.hasCompletedPortableRestoreManifest(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ))
+
+        let restarted = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            databasePathScope: trustedRoots
+        )
+        try restarted.openDatabaseIfNeeded()
+        XCTAssertEqual(
+            try restarted.fetchCount(
+                sql: "SELECT count(*) FROM PortableRecoveryProbe WHERE value = 'restored after ordered staging cleanup';"
+            ),
+            1
+        )
+        close(restarted)
     }
 
     func testEncryptedDatabaseOpenRejectsFinalComponentSymlinkAndPreservesTarget() throws {
@@ -747,6 +4906,96 @@ final class SQLCipherDatabaseTests: XCTestCase {
         )
         XCTAssertFalse(database.isInitialized)
         XCTAssertNil(database.db)
+    }
+
+    func testFirstRunCreationFailureKeepsCanonicalMissingAndRetryable() throws {
+        enum FirstRunProbeFailure: Error { case beforeSQLiteOpen }
+
+        let root = temporaryDirectoryURL("first-run-staged-creation-retry")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+        var shouldFail = true
+        var providerArguments: [Bool] = []
+        let database = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            databaseKeyProvider: { createIfMissing in
+                providerArguments.append(createIfMissing)
+                return self.testKey
+            },
+            beforeInitialDatabaseCandidateSQLiteOpen: {
+                if shouldFail {
+                    shouldFail = false
+                    throw FirstRunProbeFailure.beforeSQLiteOpen
+                }
+            },
+            databasePathScope: trustedRoots
+        )
+
+        XCTAssertThrowsError(try database.openDatabaseIfNeeded()) { error in
+            XCTAssertTrue(error is FirstRunProbeFailure)
+        }
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: databaseURL.path),
+            "A failed first-run seed must never occupy the canonical archive name."
+        )
+        XCTAssertFalse(
+            try FileManager.default.contentsOfDirectory(atPath: root.path).contains {
+                $0.hasPrefix(".\(databaseURL.lastPathComponent).initial-create-")
+            },
+            "A synchronous failure should remove only its identity-bound staging leaf."
+        )
+        XCTAssertNil(database.db)
+        XCTAssertFalse(database.isInitialized)
+
+        try database.openDatabaseIfNeeded()
+        XCTAssertTrue(database.isInitialized)
+        XCTAssertEqual(
+            try SQLCipherDatabase.fileFormat(at: databaseURL, trustedRoots: trustedRoots),
+            .encryptedOrUnknown
+        )
+        XCTAssertEqual(providerArguments, [true, true])
+        close(database)
+
+        var relaunchProviderArguments: [Bool] = []
+        let relaunched = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            databaseKeyProvider: { createIfMissing in
+                relaunchProviderArguments.append(createIfMissing)
+                return self.testKey
+            },
+            databasePathScope: trustedRoots
+        )
+        defer { close(relaunched) }
+        try relaunched.openDatabaseIfNeeded()
+        XCTAssertTrue(relaunched.isInitialized)
+        XCTAssertEqual(relaunchProviderArguments, [false])
+    }
+
+    func testFirstRunRelaunchIgnoresUnownedInterruptedStagingLeaf() throws {
+        let root = temporaryDirectoryURL("first-run-interrupted-staging-relaunch")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let abandonedURL = root.appendingPathComponent(
+            ".\(databaseURL.lastPathComponent).initial-create-abandoned"
+        )
+        let abandonedBytes = Data()
+        try abandonedBytes.write(to: abandonedURL, options: .withoutOverwriting)
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+        let database = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            databasePathScope: trustedRoots
+        )
+        defer { close(database) }
+
+        try database.openDatabaseIfNeeded()
+        XCTAssertTrue(database.isInitialized)
+        XCTAssertEqual(
+            try SQLCipherDatabase.fileFormat(at: databaseURL, trustedRoots: trustedRoots),
+            .encryptedOrUnknown
+        )
+        XCTAssertEqual(try Data(contentsOf: abandonedURL), abandonedBytes)
     }
 
     func testOpenRejectsSameKeyEncryptedLeafReplacementDuringKeyLookup() throws {
@@ -3297,6 +7546,199 @@ final class SQLCipherDatabaseTests: XCTestCase {
         )
     }
 
+    func testAsyncArchiveStartupPreparationDoesNotOfferRecoveryForOrphanLocalWipeIntent() throws {
+        let root = temporaryDirectoryURL("archive-startup-orphan-wipe-intent")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+        let wipeControlStore = InMemoryArchiveWipeControlStore()
+        let wipePlan = try SQLCipherDatabase.makeArchiveWipeIntentPlan(
+            for: databaseURL,
+            databaseURLs: [databaseURL],
+            trustedRoots: trustedRoots
+        )
+        try SQLCipherDatabase.ensureArchiveWipeIntent(
+            for: databaseURL,
+            plan: wipePlan,
+            trustedRoots: trustedRoots
+        )
+        XCTAssertNil(try wipeControlStore.loadArchiveWipeMarker())
+        XCTAssertTrue(try SQLCipherDatabase.hasArchiveWipeIntent(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ))
+
+        let database = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            archiveWipeControlStore: wipeControlStore,
+            databasePathScope: trustedRoots
+        )
+        defer { close(database) }
+
+        let result = try awaitArchiveStartupPreparation(
+            database,
+            stableMarkerData: nil
+        )
+        guard case .failure(let failure) = result else {
+            return XCTFail("An orphan local wipe intent must fail startup preparation.")
+        }
+        XCTAssertEqual(
+            failure,
+            ArchiveStartupPreparationFailure(portableArchiveRecoveryOffered: false)
+        )
+        XCTAssertNil(database.db)
+        XCTAssertFalse(database.isInitialized)
+        XCTAssertNil(database.context.archiveLifecycleLock)
+        XCTAssertNil(try wipeControlStore.loadArchiveWipeMarker())
+        XCTAssertTrue(try SQLCipherDatabase.hasArchiveWipeIntent(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ))
+    }
+
+    func testAsyncArchiveStartupPreparationDoesNotOfferRecoveryDuringLifecycleLockContention() throws {
+        let root = temporaryDirectoryURL("archive-startup-lock-contention")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+        let wipeControlStore = InMemoryArchiveWipeControlStore()
+        let exclusiveLock = try SQLCipherDatabase.acquireArchiveLifecycleLock(
+            for: databaseURL,
+            mode: .exclusive,
+            trustedRoots: trustedRoots
+        )
+        defer { exclusiveLock.release() }
+
+        let database = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            archiveWipeControlStore: wipeControlStore,
+            databasePathScope: trustedRoots
+        )
+        defer { close(database) }
+
+        let result = try awaitArchiveStartupPreparation(
+            database,
+            stableMarkerData: nil
+        )
+        guard case .failure(let failure) = result else {
+            return XCTFail("An exclusive lifecycle lock must prevent startup preparation.")
+        }
+        XCTAssertEqual(
+            failure,
+            ArchiveStartupPreparationFailure(portableArchiveRecoveryOffered: false)
+        )
+        XCTAssertNil(database.db)
+        XCTAssertFalse(database.isInitialized)
+        XCTAssertNil(database.context.archiveLifecycleLock)
+        XCTAssertNoThrow(try SQLCipherDatabase.validateArchiveLifecycleLock(
+            exclusiveLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ))
+    }
+
+    func testAsyncArchiveStartupPreparationOffersRecoveryForCleanMissingKeyFailure() throws {
+        let root = temporaryDirectoryURL("archive-startup-clean-missing-key")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+        let wipeControlStore = InMemoryArchiveWipeControlStore()
+        let original = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: Data(repeating: 0x4D, count: 32),
+            archiveWipeControlStore: wipeControlStore,
+            databasePathScope: trustedRoots
+        )
+        try original.openDatabaseIfNeeded()
+        try original.execute(sql: "CREATE TABLE MissingKeyStartupProbe (value TEXT NOT NULL);")
+        close(original)
+
+        let database = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            databaseKeyProvider: { _ in throw DatabaseKeyStoreError.missingKey },
+            archiveWipeControlStore: wipeControlStore,
+            databasePathScope: trustedRoots
+        )
+        defer { close(database) }
+
+        let result = try awaitArchiveStartupPreparation(
+            database,
+            stableMarkerData: nil
+        )
+        guard case .failure(let failure) = result else {
+            return XCTFail("A missing archive key must fail startup preparation.")
+        }
+        XCTAssertEqual(
+            failure,
+            ArchiveStartupPreparationFailure(portableArchiveRecoveryOffered: true)
+        )
+        XCTAssertNil(database.db)
+        XCTAssertFalse(database.isInitialized)
+        XCTAssertNil(database.context.archiveLifecycleLock)
+        XCTAssertNil(try wipeControlStore.loadArchiveWipeMarker())
+        XCTAssertFalse(try SQLCipherDatabase.hasArchiveWipeIntent(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ))
+    }
+
+    func testArchiveStartupPreparationRetainsFinalSharedLeaseBeforeLocalStateFactory() throws {
+        let root = temporaryDirectoryURL("archive-startup-shared-lease")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+        let wipeControlStore = InMemoryArchiveWipeControlStore()
+        let database = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            archiveWipeControlStore: wipeControlStore,
+            databasePathScope: trustedRoots
+        )
+        defer { close(database) }
+
+        var localStateFactoryCount = 0
+        let disposition = AppRuntime.resolveArchiveStartup(
+            isIsolatedRuntime: false,
+            loadStableMarker: { try wipeControlStore.loadArchiveWipeMarker() },
+            prepareArchive: { markerData in
+                try database.prepareArchiveForLocalStateInitialization(
+                    stableMarkerData: markerData
+                )
+            }
+        )
+        if disposition.permitsLocalStateInitialization {
+            localStateFactoryCount += 1
+        }
+
+        XCTAssertEqual(disposition, .ready)
+        XCTAssertEqual(localStateFactoryCount, 1)
+        XCTAssertTrue(database.isInitialized)
+        XCTAssertNotNil(database.db)
+        let retainedLock = try XCTUnwrap(database.context.archiveLifecycleLock)
+        XCTAssertEqual(retainedLock.mode, .shared)
+        XCTAssertNoThrow(try SQLCipherDatabase.validateArchiveLifecycleLock(
+            retainedLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ))
+
+        var competingWriteFreezeCount = 0
+        let competingWipe = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            archiveWipeControlStore: wipeControlStore,
+            localStateWriteFreezer: { competingWriteFreezeCount += 1 },
+            databasePathScope: SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+        )
+        defer { close(competingWipe) }
+        XCTAssertThrowsError(try competingWipe.performPersistedDatabaseWipe()) { error in
+            guard case DatabaseError.archiveInUse = error else {
+                return XCTFail("Unexpected competing wipe error: \(error)")
+            }
+        }
+        XCTAssertEqual(competingWriteFreezeCount, 1)
+        XCTAssertNil(try wipeControlStore.loadArchiveWipeMarker())
+        XCTAssertTrue(pathEntryExists(at: databaseURL))
+    }
+
     func testWipeRemovesCurrentLegacySidecarsAndMigrationArtifactsBeforeDeletingKey() throws {
         let root = temporaryDirectoryURL("wipe-all")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -3370,6 +7812,709 @@ final class SQLCipherDatabaseTests: XCTestCase {
         try restarted.openDatabaseIfNeeded()
         XCTAssertEqual(try restarted.fetchCount(sql: "SELECT COUNT(*) FROM Markers;"), 0)
         close(restarted)
+    }
+
+    func testInterruptedWipeResumesBeforeArchiveInitialization() throws {
+        enum WipeProbeFailure: Error { case beforeFirstRemoval }
+
+        let root = temporaryDirectoryURL("persisted-wipe-resume")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+        let wipeControlStore = InMemoryArchiveWipeControlStore()
+        var initialKeyDeletionCount = 0
+        let interrupted = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            databaseKeyDeleter: { initialKeyDeletionCount += 1 },
+            archiveWipeControlStore: wipeControlStore,
+            databasePathScope: trustedRoots,
+            wipeBeforeFirstRemoval: {
+                throw WipeProbeFailure.beforeFirstRemoval
+            }
+        )
+        try interrupted.openDatabaseIfNeeded()
+        try interrupted.execute(
+            sql: "INSERT INTO Markers (timestamp, text) VALUES (1700000400, 'wipe me');"
+        )
+
+        guard case .failure(let failure) = wipe(interrupted) else {
+            return XCTFail("The injected pre-removal wipe failure unexpectedly succeeded.")
+        }
+        XCTAssertTrue(failure is WipeProbeFailure)
+        XCTAssertEqual(initialKeyDeletionCount, 0)
+        XCTAssertTrue(pathEntryExists(at: databaseURL))
+        XCTAssertTrue(
+            try FileManager.default.contentsOfDirectory(atPath: root.path).contains {
+                $0 == ".\(databaseURL.lastPathComponent).chronicle-wipe-intent-v1.json"
+            }
+        )
+        let localReceiptURL = root.appendingPathComponent(
+            ".\(databaseURL.lastPathComponent).chronicle-wipe-intent-v1.json"
+        )
+        XCTAssertEqual(
+            try Data(contentsOf: localReceiptURL),
+            try XCTUnwrap(wipeControlStore.loadArchiveWipeMarker())
+        )
+        close(interrupted)
+
+        var resumedLocalStateWipeCount = 0
+        var resumedKeyDeletionCount = 0
+        let resumedOperationCoordinator = ArchiveCriticalOperationCoordinator()
+        let relaunched = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            databaseKeyDeleter: { resumedKeyDeletionCount += 1 },
+            archiveWipeControlStore: wipeControlStore,
+            archiveCriticalOperationCoordinator: resumedOperationCoordinator,
+            localStateWiper: { resumedLocalStateWipeCount += 1 },
+            databasePathScope: SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+        )
+        defer { close(relaunched) }
+        XCTAssertThrowsError(try relaunched.openDatabaseIfNeeded()) { error in
+            guard case DatabaseError.archiveAccessDisabledAfterWipe = error else {
+                return XCTFail("Unexpected resumed-wipe result: \(error)")
+            }
+        }
+        XCTAssertTrue(relaunched.completedInterruptedWipe)
+        XCTAssertEqual(resumedLocalStateWipeCount, 1)
+        XCTAssertEqual(resumedKeyDeletionCount, 1)
+        XCTAssertTrue(resumedOperationCoordinator.requiresUnconditionalTermination)
+        XCTAssertFalse(ArchiveCriticalOperationCoordinator.shared.requiresUnconditionalTermination)
+        XCTAssertFalse(pathEntryExists(at: databaseURL))
+        XCTAssertFalse(
+            try FileManager.default.contentsOfDirectory(atPath: root.path).contains {
+                $0 == ".\(databaseURL.lastPathComponent).chronicle-wipe-intent-v1.json"
+            }
+        )
+        XCTAssertNil(try wipeControlStore.loadArchiveWipeMarker())
+
+        // The failure completion is also the public retry boundary. A caller
+        // must be able to submit the idempotent retry synchronously, without a
+        // run-loop turn that merely gives the old wipe lease time to retire.
+        let retryRoot = temporaryDirectoryURL("persisted-wipe-sync-retry")
+        defer { try? FileManager.default.removeItem(at: retryRoot) }
+        let retryDatabaseURL = retryRoot.appendingPathComponent("activity.sqlite")
+        let retryCoordinator = ArchiveCriticalOperationCoordinator()
+        let retryControlStore = InMemoryArchiveWipeControlStore()
+        var shouldFailFirstRetryAttempt = true
+        let retrying = DatabaseService.makeTestInstance(
+            databaseURL: retryDatabaseURL,
+            encryptionKey: testKey,
+            archiveWipeControlStore: retryControlStore,
+            archiveCriticalOperationCoordinator: retryCoordinator,
+            databasePathScope: SQLCipherDatabase.TrustedPathScope(trustedRoots: [retryRoot]),
+            wipeBeforeFirstRemoval: {
+                guard shouldFailFirstRetryAttempt else { return }
+                shouldFailFirstRetryAttempt = false
+                throw WipeProbeFailure.beforeFirstRemoval
+            }
+        )
+        defer { close(retrying) }
+        try retrying.openDatabaseIfNeeded()
+        try retrying.execute(
+            sql: "INSERT INTO Markers (timestamp, text) VALUES (1700000450, 'retry me');"
+        )
+
+        let synchronousRetryCompleted = expectation(
+            description: "wipe retry submitted from failure completion"
+        )
+        synchronousRetryCompleted.assertForOverFulfill = true
+        let retryStateLock = NSLock()
+        var firstAttemptWasInjectedFailure = false
+        var synchronousRetryResult: Result<Void, Error>?
+        retrying.wipeDatabase { firstResult in
+            if case .failure(let error) = firstResult {
+                retryStateLock.lock()
+                firstAttemptWasInjectedFailure = error is WipeProbeFailure
+                retryStateLock.unlock()
+            }
+            XCTAssertFalse(
+                retryCoordinator.isRunning,
+                "A wipe completion must observe its attempt lease as retired."
+            )
+            retrying.wipeDatabase { retryResult in
+                retryStateLock.lock()
+                synchronousRetryResult = retryResult
+                retryStateLock.unlock()
+                synchronousRetryCompleted.fulfill()
+            }
+        }
+        wait(for: [synchronousRetryCompleted], timeout: 5)
+        retryStateLock.lock()
+        let observedInjectedFailure = firstAttemptWasInjectedFailure
+        let observedRetryResult = synchronousRetryResult
+        retryStateLock.unlock()
+        XCTAssertTrue(observedInjectedFailure)
+        XCTAssertNoThrow(try XCTUnwrap(observedRetryResult).get())
+        XCTAssertFalse(retryCoordinator.isRunning)
+        XCTAssertFalse(pathEntryExists(at: retryDatabaseURL))
+    }
+
+    func testInterruptedWipeAfterStableMarkerBeforeLocalReceiptResumesOnRelaunch() throws {
+        enum WipeProbeFailure: Error { case beforeLocalReceipt }
+
+        let root = temporaryDirectoryURL("wipe-resume-marker-only")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let receiptURL = root.appendingPathComponent(
+            ".\(databaseURL.lastPathComponent).chronicle-wipe-intent-v1.json"
+        )
+        let wipeControlStore = InMemoryArchiveWipeControlStore()
+        var initialKeyDeletionCount = 0
+        let interrupted = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            databaseKeyDeleter: { initialKeyDeletionCount += 1 },
+            archiveWipeControlStore: wipeControlStore,
+            databasePathScope: SQLCipherDatabase.TrustedPathScope(trustedRoots: [root]),
+            beforeArchiveWipeLocalIntentInstall: {
+                throw WipeProbeFailure.beforeLocalReceipt
+            }
+        )
+        try interrupted.openDatabaseIfNeeded()
+        try interrupted.execute(
+            sql: "INSERT INTO Markers (timestamp, text) VALUES (1700000550, 'marker only');"
+        )
+
+        guard case .failure(let failure) = wipe(interrupted) else {
+            return XCTFail("The marker/local-receipt interruption unexpectedly succeeded.")
+        }
+        XCTAssertTrue(failure is WipeProbeFailure)
+        XCTAssertNotNil(try wipeControlStore.loadArchiveWipeMarker())
+        XCTAssertFalse(pathEntryExists(at: receiptURL))
+        XCTAssertTrue(pathEntryExists(at: databaseURL))
+        XCTAssertEqual(initialKeyDeletionCount, 0)
+        close(interrupted)
+
+        var resumedKeyDeletionCount = 0
+        var resumedLocalStateWipeCount = 0
+        var preOpenCount = 0
+        let relaunched = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            databaseKeyDeleter: { resumedKeyDeletionCount += 1 },
+            archiveWipeControlStore: wipeControlStore,
+            localStateWiper: { resumedLocalStateWipeCount += 1 },
+            preOpenPreparation: { preOpenCount += 1 },
+            databasePathScope: SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+        )
+        defer { close(relaunched) }
+        XCTAssertThrowsError(try relaunched.openDatabaseIfNeeded()) { error in
+            guard case DatabaseError.archiveAccessDisabledAfterWipe = error else {
+                return XCTFail("Unexpected marker-only resume result: \(error)")
+            }
+        }
+
+        XCTAssertTrue(relaunched.completedInterruptedWipe)
+        XCTAssertEqual(resumedKeyDeletionCount, 1)
+        XCTAssertEqual(resumedLocalStateWipeCount, 1)
+        XCTAssertEqual(preOpenCount, 0)
+        XCTAssertFalse(pathEntryExists(at: databaseURL))
+        XCTAssertFalse(pathEntryExists(at: receiptURL))
+        XCTAssertNil(try wipeControlStore.loadArchiveWipeMarker())
+    }
+
+    func testInterruptedWipeRelaunchRejectsReplacedSecondaryParentBeforeCreatingReplacementLock() throws {
+        enum WipeProbeFailure: Error { case beforeFirstRemoval }
+
+        let root = temporaryDirectoryURL("wipe-resume-replaced-secondary")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let currentParent = root.appendingPathComponent("current", isDirectory: true)
+        let legacyParent = root.appendingPathComponent("legacy", isDirectory: true)
+        let parkedLegacyParent = root.appendingPathComponent("parked-legacy", isDirectory: true)
+        let databaseURL = currentParent.appendingPathComponent("activity.sqlite")
+        let legacyURL = legacyParent.appendingPathComponent("activity.sqlite")
+        let replacementSentinel = legacyParent.appendingPathComponent("replacement.txt")
+        let replacementLock = legacyParent.appendingPathComponent(
+            ".\(legacyURL.lastPathComponent).archive-lifecycle.lock"
+        )
+        try FileManager.default.createDirectory(
+            at: currentParent,
+            withIntermediateDirectories: true
+        )
+        try FileManager.default.createDirectory(
+            at: legacyParent,
+            withIntermediateDirectories: true
+        )
+        try createPlaintextProbe(at: legacyURL)
+
+        let wipeControlStore = InMemoryArchiveWipeControlStore()
+        let interrupted = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            wipeDatabaseURLs: [databaseURL, legacyURL],
+            archiveWipeControlStore: wipeControlStore,
+            databasePathScope: SQLCipherDatabase.TrustedPathScope(trustedRoots: [root]),
+            wipeBeforeFirstRemoval: {
+                throw WipeProbeFailure.beforeFirstRemoval
+            }
+        )
+        try interrupted.openDatabaseIfNeeded()
+        try interrupted.execute(
+            sql: "INSERT INTO Markers (timestamp, text) VALUES (1700000600, 'preserve current');"
+        )
+        guard case .failure(let failure) = wipe(interrupted) else {
+            return XCTFail("The injected wipe interruption unexpectedly succeeded.")
+        }
+        XCTAssertTrue(failure is WipeProbeFailure)
+        XCTAssertNotNil(try wipeControlStore.loadArchiveWipeMarker())
+        close(interrupted)
+
+        try FileManager.default.moveItem(at: legacyParent, to: parkedLegacyParent)
+        try FileManager.default.createDirectory(
+            at: legacyParent,
+            withIntermediateDirectories: true
+        )
+        try Data("replacement namespace must survive".utf8).write(
+            to: replacementSentinel
+        )
+        XCTAssertFalse(pathEntryExists(at: replacementLock))
+
+        var preOpenCount = 0
+        var localStateWipeCount = 0
+        var keyDeletionCount = 0
+        let relaunched = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            wipeDatabaseURLs: [databaseURL, legacyURL],
+            databaseKeyDeleter: { keyDeletionCount += 1 },
+            archiveWipeControlStore: wipeControlStore,
+            localStateWiper: { localStateWipeCount += 1 },
+            preOpenPreparation: { preOpenCount += 1 },
+            databasePathScope: SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+        )
+        defer { close(relaunched) }
+        XCTAssertThrowsError(try relaunched.openDatabaseIfNeeded())
+
+        XCTAssertEqual(preOpenCount, 0)
+        XCTAssertEqual(localStateWipeCount, 0)
+        XCTAssertEqual(keyDeletionCount, 0)
+        XCTAssertFalse(pathEntryExists(at: replacementLock))
+        XCTAssertEqual(
+            try String(contentsOf: replacementSentinel, encoding: .utf8),
+            "replacement namespace must survive"
+        )
+        XCTAssertTrue(pathEntryExists(at: databaseURL))
+        XCTAssertTrue(
+            pathEntryExists(
+                at: parkedLegacyParent.appendingPathComponent("activity.sqlite")
+            )
+        )
+        XCTAssertNotNil(try wipeControlStore.loadArchiveWipeMarker())
+    }
+
+    func testInterruptedWipeRelaunchRejectsRenamedCanonicalParentBeforeRecreatingIt() throws {
+        enum WipeProbeFailure: Error { case beforeFirstRemoval }
+
+        let root = temporaryDirectoryURL("wipe-resume-renamed-canonical")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let canonicalParent = root.appendingPathComponent("current", isDirectory: true)
+        let parkedParent = root.appendingPathComponent("parked-current", isDirectory: true)
+        let databaseURL = canonicalParent.appendingPathComponent("activity.sqlite")
+        let parkedDatabaseURL = parkedParent.appendingPathComponent("activity.sqlite")
+        let parkedReceiptURL = parkedParent.appendingPathComponent(
+            ".\(databaseURL.lastPathComponent).chronicle-wipe-intent-v1.json"
+        )
+        try FileManager.default.createDirectory(
+            at: canonicalParent,
+            withIntermediateDirectories: true
+        )
+
+        let wipeControlStore = InMemoryArchiveWipeControlStore()
+        let interrupted = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            archiveWipeControlStore: wipeControlStore,
+            databasePathScope: SQLCipherDatabase.TrustedPathScope(trustedRoots: [root]),
+            wipeBeforeFirstRemoval: {
+                throw WipeProbeFailure.beforeFirstRemoval
+            }
+        )
+        try interrupted.openDatabaseIfNeeded()
+        guard case .failure = wipe(interrupted) else {
+            return XCTFail("The injected wipe interruption unexpectedly succeeded.")
+        }
+        close(interrupted)
+
+        try FileManager.default.moveItem(at: canonicalParent, to: parkedParent)
+        XCTAssertFalse(pathEntryExists(at: canonicalParent))
+
+        var keyProviderCount = 0
+        var keyDeletionCount = 0
+        var localStateWipeCount = 0
+        var localStateWriteFreezeCount = 0
+        var preOpenCount = 0
+        let relaunched = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            databaseKeyProvider: { _ in
+                keyProviderCount += 1
+                return self.testKey
+            },
+            databaseKeyDeleter: { keyDeletionCount += 1 },
+            archiveWipeControlStore: wipeControlStore,
+            localStateWiper: { localStateWipeCount += 1 },
+            localStateWriteFreezer: { localStateWriteFreezeCount += 1 },
+            preOpenPreparation: { preOpenCount += 1 },
+            databasePathScope: SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+        )
+        defer { close(relaunched) }
+        XCTAssertThrowsError(try relaunched.openDatabaseIfNeeded())
+
+        XCTAssertFalse(pathEntryExists(at: canonicalParent))
+        XCTAssertTrue(pathEntryExists(at: parkedDatabaseURL))
+        XCTAssertTrue(pathEntryExists(at: parkedReceiptURL))
+        XCTAssertEqual(keyProviderCount, 0)
+        XCTAssertEqual(keyDeletionCount, 0)
+        XCTAssertEqual(localStateWipeCount, 0)
+        XCTAssertEqual(localStateWriteFreezeCount, 0)
+        XCTAssertEqual(preOpenCount, 0)
+        XCTAssertNotNil(try wipeControlStore.loadArchiveWipeMarker())
+    }
+
+    func testInterruptedWipeRelaunchPreservesArchiveWhenStableAndLocalReceiptsDiffer() throws {
+        enum WipeProbeFailure: Error { case beforeFirstRemoval }
+
+        let root = temporaryDirectoryURL("wipe-resume-receipt-mismatch")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let receiptURL = root.appendingPathComponent(
+            ".\(databaseURL.lastPathComponent).chronicle-wipe-intent-v1.json"
+        )
+        let wipeControlStore = InMemoryArchiveWipeControlStore()
+        let interrupted = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            archiveWipeControlStore: wipeControlStore,
+            databasePathScope: SQLCipherDatabase.TrustedPathScope(trustedRoots: [root]),
+            wipeBeforeFirstRemoval: {
+                throw WipeProbeFailure.beforeFirstRemoval
+            }
+        )
+        try interrupted.openDatabaseIfNeeded()
+        try interrupted.execute(
+            sql: "INSERT INTO Markers (timestamp, text) VALUES (1700000700, 'receipt mismatch');"
+        )
+        guard case .failure = wipe(interrupted) else {
+            return XCTFail("The injected wipe interruption unexpectedly succeeded.")
+        }
+        close(interrupted)
+
+        let markerData = try XCTUnwrap(wipeControlStore.loadArchiveWipeMarker())
+        var mismatchedLocalData = markerData
+        mismatchedLocalData.append(0x0A)
+        try mismatchedLocalData.write(to: receiptURL, options: .atomic)
+
+        var keyDeletionCount = 0
+        var localStateWipeCount = 0
+        var localStateWriteFreezeCount = 0
+        var preOpenCount = 0
+        let relaunched = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            databaseKeyDeleter: { keyDeletionCount += 1 },
+            archiveWipeControlStore: wipeControlStore,
+            localStateWiper: { localStateWipeCount += 1 },
+            localStateWriteFreezer: { localStateWriteFreezeCount += 1 },
+            preOpenPreparation: { preOpenCount += 1 },
+            databasePathScope: SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+        )
+        defer { close(relaunched) }
+        XCTAssertThrowsError(try relaunched.openDatabaseIfNeeded())
+
+        XCTAssertTrue(pathEntryExists(at: databaseURL))
+        XCTAssertEqual(try Data(contentsOf: receiptURL), mismatchedLocalData)
+        XCTAssertEqual(try wipeControlStore.loadArchiveWipeMarker(), markerData)
+        XCTAssertEqual(keyDeletionCount, 0)
+        XCTAssertEqual(localStateWipeCount, 0)
+        XCTAssertEqual(localStateWriteFreezeCount, 0)
+        XCTAssertEqual(preOpenCount, 0)
+    }
+
+    func testWipeSucceedsWhenConfiguredLegacyParentIsAbsent() throws {
+        let root = temporaryDirectoryURL("wipe-absent-legacy-parent")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let currentParent = root.appendingPathComponent("current", isDirectory: true)
+        let databaseURL = currentParent.appendingPathComponent("activity.sqlite")
+        let legacyParent = root
+            .appendingPathComponent("missing-legacy", isDirectory: true)
+            .appendingPathComponent("Application Support", isDirectory: true)
+        let legacyURL = legacyParent.appendingPathComponent("activity.sqlite")
+        try FileManager.default.createDirectory(
+            at: currentParent,
+            withIntermediateDirectories: true
+        )
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+        var keyDeletionCount = 0
+        let database = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            wipeDatabaseURLs: [databaseURL, legacyURL],
+            databaseKeyDeleter: { keyDeletionCount += 1 },
+            databasePathScope: trustedRoots
+        )
+        defer { close(database) }
+        try database.openDatabaseIfNeeded()
+
+        guard case .success = wipe(database) else {
+            return XCTFail("Wipe should treat an absent legacy parent as an explicit safe state.")
+        }
+        XCTAssertEqual(keyDeletionCount, 1)
+        XCTAssertFalse(pathEntryExists(at: databaseURL))
+        XCTAssertFalse(pathEntryExists(at: legacyParent))
+    }
+
+    func testWipeRejectsNamedParentThatDiffersFromRetainedDirectoryBeforeIntent() throws {
+        let root = temporaryDirectoryURL("wipe-retained-parent-replacement")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let currentParent = root.appendingPathComponent("current", isDirectory: true)
+        let legacyParent = root.appendingPathComponent("legacy", isDirectory: true)
+        let parkedLegacyParent = root.appendingPathComponent("parked-legacy", isDirectory: true)
+        let databaseURL = currentParent.appendingPathComponent("activity.sqlite")
+        let legacyURL = legacyParent.appendingPathComponent("activity.sqlite")
+        let replacementURL = legacyParent.appendingPathComponent("activity.sqlite")
+        let replacementBytes = Data("replacement namespace must survive".utf8)
+        try FileManager.default.createDirectory(
+            at: currentParent,
+            withIntermediateDirectories: true
+        )
+        try FileManager.default.createDirectory(
+            at: legacyParent,
+            withIntermediateDirectories: true
+        )
+        try createPlaintextProbe(at: legacyURL)
+
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+        var keyDeletionCount = 0
+        let database = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            wipeDatabaseURLs: [databaseURL, legacyURL],
+            databaseKeyDeleter: { keyDeletionCount += 1 },
+            databasePathScope: trustedRoots
+        )
+        try database.openDatabaseIfNeeded()
+        try database.execute(
+            sql: "INSERT INTO Markers (timestamp, text) VALUES (1700000500, 'preserve me');"
+        )
+
+        // Model a prior migration/archive lookup that retained the original
+        // legacy parent inode, then a same-user namespace replacement before
+        // destructive intent is captured.
+        let cachedLegacyLock = try SQLCipherDatabase.acquireArchiveLifecycleLock(
+            for: legacyURL,
+            mode: .shared,
+            trustedRoots: trustedRoots
+        )
+        cachedLegacyLock.release()
+        try FileManager.default.moveItem(at: legacyParent, to: parkedLegacyParent)
+        try FileManager.default.createDirectory(
+            at: legacyParent,
+            withIntermediateDirectories: true
+        )
+        try replacementBytes.write(to: replacementURL)
+
+        guard case .failure = wipe(database) else {
+            return XCTFail("Wipe must reject a freshly named parent that differs from its retained inode.")
+        }
+        XCTAssertEqual(keyDeletionCount, 0)
+        XCTAssertTrue(pathEntryExists(at: databaseURL))
+        XCTAssertTrue(pathEntryExists(at: parkedLegacyParent.appendingPathComponent("activity.sqlite")))
+        XCTAssertEqual(try Data(contentsOf: replacementURL), replacementBytes)
+        XCTAssertFalse(
+            try FileManager.default.contentsOfDirectory(atPath: currentParent.path).contains {
+                $0 == ".\(databaseURL.lastPathComponent).chronicle-wipe-intent-v1.json"
+            }
+        )
+        close(database)
+
+        // With no durable intent installed, relaunch must open the original
+        // archive normally and must not mutate either legacy namespace.
+        let relaunched = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            wipeDatabaseURLs: [databaseURL, legacyURL],
+            databaseKeyDeleter: { keyDeletionCount += 1 },
+            databasePathScope: SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+        )
+        defer { close(relaunched) }
+        try relaunched.openDatabaseIfNeeded()
+        XCTAssertEqual(
+            try relaunched.fetchCount(sql: "SELECT COUNT(*) FROM Markers WHERE text = 'preserve me';"),
+            1
+        )
+        XCTAssertEqual(keyDeletionCount, 0)
+        XCTAssertTrue(pathEntryExists(at: parkedLegacyParent.appendingPathComponent("activity.sqlite")))
+        XCTAssertEqual(try Data(contentsOf: replacementURL), replacementBytes)
+    }
+
+    func testInterruptedWipeRejectsReplacedSecondaryParent() throws {
+        let root = temporaryDirectoryURL("wipe-secondary-parent-replacement")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let currentParent = root.appendingPathComponent("current", isDirectory: true)
+        let legacyParent = root.appendingPathComponent("legacy", isDirectory: true)
+        let parkedLegacyParent = root.appendingPathComponent("parked-legacy", isDirectory: true)
+        let databaseURL = currentParent.appendingPathComponent("activity.sqlite")
+        let legacyURL = legacyParent.appendingPathComponent("activity.sqlite")
+        let replacementURL = legacyParent.appendingPathComponent("activity.sqlite")
+        let replacementBytes = Data("replacement namespace must survive".utf8)
+        try FileManager.default.createDirectory(
+            at: currentParent,
+            withIntermediateDirectories: true
+        )
+        try FileManager.default.createDirectory(
+            at: legacyParent,
+            withIntermediateDirectories: true
+        )
+        try createPlaintextProbe(at: legacyURL)
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+        var keyDeletionCount = 0
+        let database = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            wipeDatabaseURLs: [databaseURL, legacyURL],
+            databaseKeyDeleter: { keyDeletionCount += 1 },
+            databasePathScope: trustedRoots,
+            wipeBeforeFirstRemoval: {
+                try FileManager.default.moveItem(at: legacyParent, to: parkedLegacyParent)
+                try FileManager.default.createDirectory(
+                    at: legacyParent,
+                    withIntermediateDirectories: true
+                )
+                try replacementBytes.write(to: replacementURL)
+            }
+        )
+        defer { close(database) }
+        try database.openDatabaseIfNeeded()
+
+        guard case .failure = wipe(database) else {
+            return XCTFail("Wipe must stop when a receipt-bound secondary parent is replaced.")
+        }
+        XCTAssertEqual(keyDeletionCount, 0)
+        XCTAssertEqual(try Data(contentsOf: replacementURL), replacementBytes)
+        XCTAssertTrue(pathEntryExists(at: databaseURL))
+        XCTAssertTrue(pathEntryExists(at: parkedLegacyParent.appendingPathComponent("activity.sqlite")))
+        XCTAssertTrue(
+            try FileManager.default.contentsOfDirectory(atPath: currentParent.path).contains {
+                $0 == ".\(databaseURL.lastPathComponent).chronicle-wipe-intent-v1.json"
+            }
+        )
+    }
+
+    func testWipeRemovesStrictInitialCandidateAndIntentWriteCrashRemnants() throws {
+        let root = temporaryDirectoryURL("wipe-owned-transient-remnants")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let candidateID = UUID().uuidString
+        let candidateURL = root.appendingPathComponent(
+            ".\(databaseURL.lastPathComponent).initial-create-\(candidateID)"
+        )
+        let candidateSidecars = ["-wal", "-shm", "-journal"].map {
+            URL(fileURLWithPath: candidateURL.path + $0)
+        }
+        let intentWriteURL = root.appendingPathComponent(
+            ".\(databaseURL.lastPathComponent).chronicle-wipe-intent-v1.json.write-\(UUID().uuidString)"
+        )
+        let malformedLookalike = root.appendingPathComponent(
+            ".\(databaseURL.lastPathComponent).initial-create-not-a-uuid"
+        )
+        let ownedRemnants = [candidateURL] + candidateSidecars + [intentWriteURL]
+        for url in ownedRemnants {
+            try Data("owned crash remnant".utf8).write(to: url)
+        }
+        try Data("unowned lookalike".utf8).write(to: malformedLookalike)
+        let trustedRoots = SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+        let database = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            databasePathScope: trustedRoots
+        )
+        defer { close(database) }
+        try database.openDatabaseIfNeeded()
+
+        guard case .success = wipe(database) else {
+            return XCTFail("Wipe should remove its strict UUID-bound crash remnants.")
+        }
+        XCTAssertTrue(ownedRemnants.allSatisfy { !pathEntryExists(at: $0) })
+        XCTAssertEqual(
+            try String(contentsOf: malformedLookalike, encoding: .utf8),
+            "unowned lookalike"
+        )
+    }
+
+    func testWipeClaimsStrictPortableRestoreReceiptWriteTemporaryButPreservesMalformedLookalikes() throws {
+        let root = temporaryDirectoryURL("wipe-portable-receipt-write-temporary")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("activity.sqlite")
+        let transactionID = UUID().uuidString
+        let writeID = UUID().uuidString
+        let validWriteURL = root.appendingPathComponent(
+            ".\(databaseURL.lastPathComponent).portable-restore-receipt-\(transactionID).json.write-\(writeID)"
+        )
+        let validRecoveryURLs = ["wal", "shm", "journal"].map { role in
+            root.appendingPathComponent(
+                ".\(databaseURL.lastPathComponent).pre-portable-restore-\(transactionID)-\(role)"
+            )
+        }
+        let validCandidateSidecarURLs = ["wal", "shm", "journal"].map { role in
+            root.appendingPathComponent(
+                ".\(databaseURL.lastPathComponent).portable-restore-candidate-\(transactionID)-\(role)"
+            )
+        }
+        let claimedURLs = [validWriteURL] + validRecoveryURLs + validCandidateSidecarURLs
+        let malformedNames = [
+            ".activity.sqlite.portable-restore-receipt-not-a-uuid.json.write-\(writeID)",
+            ".activity.sqlite.portable-restore-receipt-\(transactionID).json.write-not-a-uuid",
+            ".activity.sqlite.portable-restore-receipt-\(transactionID).json.write-\(writeID).extra",
+            "..activity.sqlite.portable-restore-receipt-\(transactionID).json.write-\(writeID)",
+            ".activity.sqlite.pre-portable-restore-not-a-uuid-wal",
+            ".activity.sqlite.pre-portable-restore-\(transactionID)-sidecar",
+            ".activity.sqlite.pre-portable-restore-\(transactionID)-wal.extra",
+            "..activity.sqlite.pre-portable-restore-\(transactionID)-wal",
+            ".activity.sqlite.portable-restore-candidate-not-a-uuid-wal",
+            ".activity.sqlite.portable-restore-candidate-\(transactionID)-sidecar",
+            ".activity.sqlite.portable-restore-candidate-\(transactionID)-wal.extra",
+            "..activity.sqlite.portable-restore-candidate-\(transactionID)-wal",
+        ]
+        let malformedURLs = malformedNames.map { root.appendingPathComponent($0) }
+        var keyDeletionCount = 0
+        let database = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            encryptionKey: testKey,
+            databaseKeyDeleter: {
+                XCTAssertFalse(self.pathEntryExists(at: databaseURL))
+                XCTAssertTrue(claimedURLs.allSatisfy { !self.pathEntryExists(at: $0) })
+                XCTAssertTrue(malformedURLs.allSatisfy { self.pathEntryExists(at: $0) })
+                keyDeletionCount += 1
+            },
+            databasePathScope: SQLCipherDatabase.TrustedPathScope(trustedRoots: [root])
+        )
+        try database.openDatabaseIfNeeded()
+        try database.execute(
+            sql: "CREATE TABLE PortableReceiptWriteWipeProbe (value TEXT NOT NULL);"
+        )
+        close(database)
+        for claimedURL in claimedURLs {
+            try Data("recognized portable recovery artifact".utf8).write(to: claimedURL)
+        }
+        for malformedURL in malformedURLs {
+            try Data("unowned lookalike must survive".utf8).write(to: malformedURL)
+        }
+
+        let result = wipe(database)
+        if case .failure(let error) = result {
+            return XCTFail("Wipe failed to remove the strict portable receipt temporary: \(error)")
+        }
+        XCTAssertEqual(keyDeletionCount, 1)
+        XCTAssertTrue(claimedURLs.allSatisfy { !pathEntryExists(at: $0) })
+        for malformedURL in malformedURLs {
+            XCTAssertTrue(pathEntryExists(at: malformedURL), malformedURL.lastPathComponent)
+            XCTAssertEqual(
+                try String(contentsOf: malformedURL, encoding: .utf8),
+                "unowned lookalike must survive"
+            )
+        }
+        close(database)
     }
 
     func testWipeRejectsWhileAnotherArchiveServiceIsOpenAndPreservesArchiveAndKey() throws {
@@ -4749,6 +9894,292 @@ final class SQLCipherDatabaseTests: XCTestCase {
         return url
     }
 
+    private func createPortableRecoveryFixture(
+        sourceURL: URL,
+        portableURL: URL,
+        passphrase: String,
+        value: String
+    ) throws {
+        let source = DatabaseService.makeTestInstance(
+            databaseURL: sourceURL,
+            encryptionKey: Data(repeating: 0x53, count: 32)
+        )
+        defer {
+            close(source)
+            removeDatabaseAndArtifacts(at: sourceURL)
+        }
+        try source.openDatabaseIfNeeded()
+        try source.execute(
+            sql: "CREATE TABLE PortableRecoveryProbe (value TEXT NOT NULL);"
+        )
+        let escapedValue = value.replacingOccurrences(of: "'", with: "''")
+        try source.execute(
+            sql: "INSERT INTO PortableRecoveryProbe VALUES ('\(escapedValue)');"
+        )
+        try SQLCipherDatabase.createPortableArchive(
+            from: try XCTUnwrap(source.db),
+            to: portableURL,
+            passphrase: passphrase,
+            trustedRoots: .testTemporary()
+        )
+    }
+
+    private func executePortableFixtureSQL(
+        at archiveURL: URL,
+        passphrase: String,
+        sql: String,
+        trustedRoots: SQLCipherDatabase.TrustedPathScope
+    ) throws {
+        let opened = try SQLCipherDatabase.openEncryptedDatabase(
+            at: archiveURL,
+            keyMaterial: .passphrase(passphrase),
+            createIfMissing: false,
+            trustedRoots: trustedRoots
+        )
+        defer { sqlite3_close(opened.handle) }
+
+        let result = sqlite3_exec(opened.handle, sql, nil, nil, nil)
+        guard result == SQLITE_OK else {
+            let detail = String(cString: sqlite3_errmsg(opened.handle))
+            throw DatabaseError.executeFailed(detail, sql: sql)
+        }
+    }
+
+    private func stageUnavailablePortableRestore(
+        at databaseURL: URL,
+        keyManager: InMemoryMissingPortableRestoreKeyManager,
+        trustedRoots: SQLCipherDatabase.TrustedPathScope,
+        transactionID: UUID = UUID()
+    ) throws -> (
+        transaction: PortableRestoreKeyTransaction,
+        plan: SQLCipherDatabase.PortableRestoreStagingPlan,
+        candidate: SQLCipherDatabase.PortableRestoreStagingCandidate
+    ) {
+        let transaction = try keyManager.planPortableRestoreKey(
+            transactionID: transactionID
+        )
+        let lifecycleLock = try SQLCipherDatabase.acquireArchiveLifecycleLock(
+            for: databaseURL,
+            mode: .shared,
+            trustedRoots: trustedRoots
+        )
+        let plan = try SQLCipherDatabase.beginUnavailablePortableRestoreStaging(
+            at: databaseURL,
+            keyTransaction: transaction,
+            lifecycleLock: lifecycleLock,
+            trustedRoots: trustedRoots
+        )
+        let candidate = try SQLCipherDatabase.bindUnavailablePortableRestoreStagingCandidate(
+            plan,
+            for: databaseURL,
+            lifecycleLock: lifecycleLock,
+            trustedRoots: trustedRoots
+        )
+        try keyManager.persistPlannedPortableRestoreKey(transaction)
+        return (transaction, plan, candidate)
+    }
+
+    private func portableRestoreStagingURLs(
+        for databaseURL: URL
+    ) -> (receipt: URL, claim: URL) {
+        let directory = databaseURL.deletingLastPathComponent()
+        let prefix = ".\(databaseURL.lastPathComponent).portable-restore-staging-v1"
+        return (
+            directory.appendingPathComponent("\(prefix).json"),
+            directory.appendingPathComponent("\(prefix).candidate.json")
+        )
+    }
+
+    private func restorePortableArchive(
+        _ database: DatabaseService,
+        from sourceURL: URL,
+        passphrase: String,
+        intent: PortableRestoreIntent,
+        expectedInspection: PortableArchiveInspection? = nil
+    ) -> Result<Void, Error> {
+        let completionExpectation = expectation(description: "portable archive restore")
+        var result: Result<Void, Error>?
+        database.restorePortableArchive(
+            from: sourceURL,
+            passphrase: passphrase,
+            intent: intent,
+            expectedInspection: expectedInspection
+        ) {
+            result = $0
+            completionExpectation.fulfill()
+        }
+        wait(for: [completionExpectation], timeout: 10)
+        return result ?? .failure(
+            DatabaseError.unknown("Portable archive restore did not complete.")
+        )
+    }
+
+    private func awaitArchiveStartupPreparation(
+        _ database: DatabaseService,
+        stableMarkerData: Data?,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws -> Result<ArchiveStartupPreparationResult, ArchiveStartupPreparationFailure> {
+        let completionExpectation = expectation(
+            description: "async archive startup preparation"
+        )
+        completionExpectation.assertForOverFulfill = true
+        var result: Result<
+            ArchiveStartupPreparationResult,
+            ArchiveStartupPreparationFailure
+        >?
+        database.prepareArchiveForLocalStateInitialization(
+            stableMarkerData: stableMarkerData
+        ) {
+            result = $0
+            completionExpectation.fulfill()
+        }
+        wait(for: [completionExpectation], timeout: 10)
+        return try XCTUnwrap(
+            result,
+            "Archive startup preparation did not complete.",
+            file: file,
+            line: line
+        )
+    }
+
+    private func createHotPortableRestoreMarkerDropJournal(
+        at databaseURL: URL,
+        deviceKey: Data
+    ) throws {
+        let journalURL = URL(fileURLWithPath: databaseURL.path + "-journal")
+        let opened = try SQLCipherDatabase.openEncryptedDatabase(
+            at: databaseURL,
+            key: deviceKey,
+            createIfMissing: false
+        )
+        var connectionIsClosed = false
+        var transactionIsOpen = false
+        defer {
+            if transactionIsOpen {
+                sqlite3_exec(opened.handle, "ROLLBACK;", nil, nil, nil)
+            }
+            if !connectionIsClosed {
+                sqlite3_close(opened.handle)
+            }
+        }
+
+        let beginResult = sqlite3_exec(
+            opened.handle,
+            """
+            PRAGMA journal_mode=DELETE;
+            BEGIN IMMEDIATE;
+            DROP TABLE ChroniclePortableRestoreTransaction;
+            """,
+            nil,
+            nil,
+            nil
+        )
+        guard beginResult == SQLITE_OK else {
+            throw DatabaseError.executeFailed(
+                "Could not begin the marker-drop crash fixture.",
+                sql: "DROP TABLE ChroniclePortableRestoreTransaction"
+            )
+        }
+        transactionIsOpen = true
+        guard sqlite3_db_cacheflush(opened.handle) == SQLITE_OK else {
+            throw DatabaseError.executeFailed(
+                "Could not flush the marker-drop crash fixture.",
+                sql: "sqlite3_db_cacheflush"
+            )
+        }
+        let dirtyPrimaryBytes = try Data(contentsOf: databaseURL)
+        let hotJournalBytes = try Data(contentsOf: journalURL)
+        guard hotJournalBytes.count > 512 else {
+            throw DatabaseError.unknown(
+                "The marker-drop crash fixture did not create a complete rollback journal."
+            )
+        }
+
+        guard sqlite3_exec(opened.handle, "ROLLBACK;", nil, nil, nil) == SQLITE_OK else {
+            throw DatabaseError.executeFailed(
+                "Could not roll back before materializing the crash fixture.",
+                sql: "ROLLBACK"
+            )
+        }
+        transactionIsOpen = false
+        guard sqlite3_close(opened.handle) == SQLITE_OK else {
+            throw DatabaseError.openFailed(
+                "Could not close the marker-drop fixture connection."
+            )
+        }
+        connectionIsClosed = true
+        let rolledBackPrimaryBytes = try Data(contentsOf: databaseURL)
+        guard dirtyPrimaryBytes != rolledBackPrimaryBytes else {
+            throw DatabaseError.unknown(
+                "The marker-drop crash fixture did not flush changed primary pages."
+            )
+        }
+        if pathEntryExists(at: journalURL) {
+            try FileManager.default.removeItem(at: journalURL)
+        }
+        try writeFixtureBytes(
+            dirtyPrimaryBytes,
+            to: databaseURL,
+            createExclusively: false
+        )
+        try writeFixtureBytes(
+            hotJournalBytes,
+            to: journalURL,
+            createExclusively: true
+        )
+        try SQLCipherDatabase.synchronizeFile(at: databaseURL)
+        try SQLCipherDatabase.synchronizeFile(at: journalURL)
+        try SQLCipherDatabase.synchronizeDirectory(
+            at: databaseURL.deletingLastPathComponent()
+        )
+    }
+
+    private func writeFixtureBytes(
+        _ data: Data,
+        to url: URL,
+        createExclusively: Bool
+    ) throws {
+        let flags = O_WRONLY | O_NOFOLLOW | O_CLOEXEC
+            | (createExclusively ? O_CREAT | O_EXCL : O_TRUNC)
+        let descriptor = url.withUnsafeFileSystemRepresentation { path -> Int32 in
+            guard let path else { return -1 }
+            if createExclusively {
+                return Darwin.open(path, flags, mode_t(S_IRUSR | S_IWUSR))
+            }
+            return Darwin.open(path, flags)
+        }
+        guard descriptor >= 0 else {
+            throw DatabaseError.unknown(
+                "Could not open the crash-fixture file without following links."
+            )
+        }
+        defer { Darwin.close(descriptor) }
+
+        try data.withUnsafeBytes { bytes in
+            guard let baseAddress = bytes.baseAddress else { return }
+            var offset = 0
+            while offset < bytes.count {
+                let written = Darwin.write(
+                    descriptor,
+                    baseAddress.advanced(by: offset),
+                    bytes.count - offset
+                )
+                guard written > 0 else {
+                    throw DatabaseError.unknown(
+                        "Could not write the complete crash-fixture file."
+                    )
+                }
+                offset += written
+            }
+        }
+        guard Darwin.fsync(descriptor) == 0 else {
+            throw DatabaseError.unknown(
+                "Could not synchronize the crash-fixture file."
+            )
+        }
+    }
+
     private func createPlaintextProbe(at databaseURL: URL) throws {
         try FileManager.default.createDirectory(
             at: databaseURL.deletingLastPathComponent(),
@@ -5015,6 +10446,197 @@ final class SQLCipherDatabaseTests: XCTestCase {
                 ".\(databaseURL.lastPathComponent).archive-lifecycle.lock"
             )
         )
+    }
+}
+
+private final class InMemoryMissingPortableRestoreKeyManager:
+    PortableRestoreKeyManaging,
+    @unchecked Sendable
+{
+    struct Metrics: Equatable {
+        let prepareCount: Int
+        let activateCount: Int
+        let resumeCount: Int
+        let finalizeCount: Int
+        let cancelCount: Int
+        let hasPrimaryKey: Bool
+    }
+
+    private let lock = NSLock()
+    private let targetKey: Data
+    private let prepareHook: (() -> Void)?
+    private let persistHook: ((PortableRestoreKeyTransaction) throws -> Void)?
+    private let cancelHook: ((PortableRestoreKeyDescriptor) throws -> Void)?
+    private var finalizeFailuresRemaining: Int
+    private var primaryKey: Data?
+    private var stagedTransactions: [String: PortableRestoreKeyTransaction] = [:]
+    private var prepareCount = 0
+    private var persistCount = 0
+    private var activateCount = 0
+    private var resumeCount = 0
+    private var finalizeCount = 0
+    private var cancelCount = 0
+
+    init(
+        targetKey: Data,
+        finalizeFailuresRemaining: Int = 0,
+        prepareHook: (() -> Void)? = nil,
+        persistHook: ((PortableRestoreKeyTransaction) throws -> Void)? = nil,
+        cancelHook: ((PortableRestoreKeyDescriptor) throws -> Void)? = nil
+    ) {
+        self.targetKey = targetKey
+        self.finalizeFailuresRemaining = finalizeFailuresRemaining
+        self.prepareHook = prepareHook
+        self.persistHook = persistHook
+        self.cancelHook = cancelHook
+    }
+
+    var metrics: Metrics {
+        lock.lock()
+        defer { lock.unlock() }
+        return Metrics(
+            prepareCount: prepareCount,
+            activateCount: activateCount,
+            resumeCount: resumeCount,
+            finalizeCount: finalizeCount,
+            cancelCount: cancelCount,
+            hasPrimaryKey: primaryKey != nil
+        )
+    }
+
+    var persistedTransactionCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return persistCount
+    }
+
+    func hasStagedTransaction(_ transactionID: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return stagedTransactions[transactionID] != nil
+    }
+
+    func databaseKey(createIfMissing _: Bool) throws -> Data {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let primaryKey else {
+            throw DatabaseKeyStoreError.missingKey
+        }
+        return primaryKey
+    }
+
+    func planPortableRestoreKey(
+        transactionID: UUID
+    ) throws -> PortableRestoreKeyTransaction {
+        prepareHook?()
+        lock.lock()
+        defer { lock.unlock() }
+        guard primaryKey == nil, targetKey.count == 32 else {
+            throw DatabaseKeyStoreError.portableRestoreStateChanged
+        }
+        prepareCount += 1
+        let identifier = transactionID.uuidString
+        let transaction = PortableRestoreKeyTransaction(
+            descriptor: PortableRestoreKeyDescriptor(
+                transactionID: identifier,
+                mode: .replaceMissing,
+                targetKeySHA256: Self.digest(targetKey),
+                observedPrimaryKeySHA256: nil,
+                observedPrimaryKeyLength: nil,
+                pendingAccount: "activity.sqlite.portable-restore.pending.\(identifier)",
+                previousAccount: nil
+            ),
+            targetKey: targetKey
+        )
+        return transaction
+    }
+
+    func persistPlannedPortableRestoreKey(
+        _ transaction: PortableRestoreKeyTransaction
+    ) throws {
+        try persistHook?(transaction)
+        lock.lock()
+        defer { lock.unlock() }
+        guard primaryKey == nil,
+              transaction.targetKey == targetKey,
+              transaction.targetKey.count == 32,
+              transaction.descriptor.mode == .replaceMissing,
+              transaction.descriptor.targetKeySHA256 == Self.digest(targetKey) else {
+            throw DatabaseKeyStoreError.portableRestoreStateChanged
+        }
+        if let existing = stagedTransactions[transaction.descriptor.transactionID] {
+            guard existing == transaction else {
+                throw DatabaseKeyStoreError.portableRestoreKeyMismatch
+            }
+        } else {
+            stagedTransactions[transaction.descriptor.transactionID] = transaction
+        }
+        persistCount += 1
+    }
+
+    func activatePortableRestoreKey(_ transaction: PortableRestoreKeyTransaction) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        guard stagedTransactions[transaction.descriptor.transactionID] == transaction,
+              transaction.targetKey == targetKey else {
+            throw DatabaseKeyStoreError.portableRestoreKeyMismatch
+        }
+        activateCount += 1
+        primaryKey = targetKey
+    }
+
+    func resumePortableRestoreKey(_ descriptor: PortableRestoreKeyDescriptor) throws -> Data {
+        lock.lock()
+        defer { lock.unlock() }
+        resumeCount += 1
+        if primaryKey == targetKey,
+           descriptor.targetKeySHA256 == Self.digest(targetKey) {
+            return targetKey
+        }
+        guard let transaction = stagedTransactions[descriptor.transactionID],
+              transaction.descriptor == descriptor else {
+            throw DatabaseKeyStoreError.portableRestoreKeyMismatch
+        }
+        activateCount += 1
+        primaryKey = targetKey
+        return targetKey
+    }
+
+    func finalizePortableRestoreKey(_ descriptor: PortableRestoreKeyDescriptor) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        guard primaryKey == targetKey,
+              descriptor.targetKeySHA256 == Self.digest(targetKey) else {
+            throw DatabaseKeyStoreError.portableRestoreKeyMismatch
+        }
+        finalizeCount += 1
+        if finalizeFailuresRemaining > 0 {
+            finalizeFailuresRemaining -= 1
+            throw DatabaseKeyStoreError.portableRestoreStateChanged
+        }
+        stagedTransactions[descriptor.transactionID] = nil
+    }
+
+    func cancelStagedPortableRestoreKey(
+        _ descriptor: PortableRestoreKeyDescriptor
+    ) throws {
+        try cancelHook?(descriptor)
+        lock.lock()
+        defer { lock.unlock() }
+        guard let transaction = stagedTransactions[descriptor.transactionID] else {
+            return
+        }
+        guard transaction.descriptor == descriptor,
+              transaction.targetKey == targetKey,
+              descriptor.targetKeySHA256 == Self.digest(targetKey) else {
+            throw DatabaseKeyStoreError.portableRestoreKeyMismatch
+        }
+        cancelCount += 1
+        stagedTransactions[descriptor.transactionID] = nil
+    }
+
+    private static func digest(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 }
 

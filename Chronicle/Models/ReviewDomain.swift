@@ -114,6 +114,16 @@ struct WorkBlockMergeInput: Equatable {
     }
 }
 
+/// The effective boundary a structural editor presented to the user.
+/// Split and merge commits compare this expectation inside their write
+/// transaction so a late projection or edit cannot extend the operation to
+/// time the user never reviewed.
+struct WorkBlockBoundaryExpectation: Equatable {
+    let workBlockId: Int64
+    let startTime: Int64
+    let endTime: Int64
+}
+
 struct WorkBlockOverrideRow: Equatable {
     let workBlockId: Int64
     let userTitle: String?
@@ -142,6 +152,10 @@ nonisolated struct ReviewSnapshotRow: Identifiable, Equatable {
     let checkpointAfter: Int64
     let revisionOfId: Int64?
     let evidenceDeletedAt: Int64?
+    /// `nil` identifies a legacy review whose point/interval notes were never
+    /// captured. Version 1 means the review transaction authoritatively froze
+    /// the visible set, including the valid case where that set was empty.
+    let notesCaptureVersion: Int?
 }
 
 nonisolated struct ReviewSnapshotBlockRow: Identifiable, Equatable {
@@ -162,6 +176,27 @@ nonisolated struct ReviewSnapshotBlockRow: Identifiable, Equatable {
     let evidenceSummaryJSON: String
 }
 
+nonisolated struct ReviewSnapshotNoteRow: Identifiable, Equatable {
+    let id: Int64
+    let snapshotId: Int64
+    let ordinal: Int
+    let kind: ReviewNoteKind
+    let sourceID: Int64
+    let sourceStartTime: Int64
+    let sourceEndTime: Int64?
+    let startTime: Int64
+    let endTime: Int64?
+    let text: String
+}
+
+nonisolated struct ReviewNoteReferenceCount: Identifiable, Equatable, Sendable {
+    let kind: ReviewNoteKind
+    let sourceID: Int64
+    let savedReviewCount: Int
+
+    var id: String { "\(kind.rawValue):\(sourceID)" }
+}
+
 struct ReviewSnapshotEvidence: Codable, Equatable {
     let activityId: Int64?
     let contributionStart: Int64
@@ -172,6 +207,17 @@ struct ReviewSnapshotEvidence: Codable, Equatable {
 nonisolated struct ReviewSnapshotDetail: Equatable {
     let snapshot: ReviewSnapshotRow
     let blocks: [ReviewSnapshotBlockRow]
+    let notes: [ReviewSnapshotNoteRow]
+
+    init(
+        snapshot: ReviewSnapshotRow,
+        blocks: [ReviewSnapshotBlockRow],
+        notes: [ReviewSnapshotNoteRow] = []
+    ) {
+        self.snapshot = snapshot
+        self.blocks = blocks
+        self.notes = notes
+    }
 }
 
 enum ReviewRevisionTagIntent: Hashable {
@@ -242,6 +288,7 @@ struct ReviewRevisionInput: Equatable {
 struct ReviewRevisionPreview: Equatable {
     let baseSnapshot: ReviewSnapshotRow
     let sourceBlocks: [ReviewSnapshotBlockRow]
+    let notes: [ReviewSnapshotNoteRow]
     let proposedRevision: ReviewRevisionInput
 }
 
@@ -257,10 +304,12 @@ enum ReviewDomainError: Error, LocalizedError, Equatable {
     case reviewedRangeIsFrozen(checkpoint: Int64)
     case nonContiguousReview(expectedStart: Int64)
     case reviewInboxChanged
+    case workBlockChanged
     case splitPointOutsideEffectiveRange
     case mergeRequiresAtLeastTwoBlocks
     case duplicateWorkBlockSelection
     case workBlocksNotMergeable
+    case pendingWorkBlocksOverlap
     case invalidMergeIntent
     case reviewRevisionSnapshotNotFound
     case reviewRevisionMustTargetCurrentLeaf(currentLeafId: Int64)

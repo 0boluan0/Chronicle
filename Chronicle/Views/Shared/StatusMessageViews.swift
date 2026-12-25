@@ -7,10 +7,29 @@
 
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
+
+enum StatusMessagePresentation: Equatable {
+    case success
+    case progress
+    case error
+}
 
 struct StatusMessage: Equatable {
     let text: String
-    let isError: Bool
+    let presentation: StatusMessagePresentation
+
+    init(text: String, isError: Bool) {
+        self.text = text
+        presentation = isError ? .error : .success
+    }
+
+    init(text: String, presentation: StatusMessagePresentation) {
+        self.text = text
+        self.presentation = presentation
+    }
+
+    var isError: Bool { presentation == .error }
 }
 
 struct RecoverableContentUnavailableView: View {
@@ -33,6 +52,7 @@ struct RecoverableContentUnavailableView: View {
             .buttonStyle(.borderedProminent)
             .accessibilityIdentifier(retryAccessibilityIdentifier)
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier(accessibilityIdentifier)
     }
 }
@@ -89,15 +109,27 @@ struct StatusBannerView: View {
     }
 
     private func titleKey(for status: StatusMessage) -> String {
-        status.isError ? "status.needs_attention" : "status.action_completed"
+        switch status.presentation {
+        case .success: "status.action_completed"
+        case .progress: "status.in_progress"
+        case .error: "status.needs_attention"
+        }
     }
 
     private func iconName(for status: StatusMessage) -> String {
-        status.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"
+        switch status.presentation {
+        case .success: "checkmark.circle.fill"
+        case .progress: "arrow.triangle.2.circlepath"
+        case .error: "exclamationmark.triangle.fill"
+        }
     }
 
     private func tone(for status: StatusMessage) -> DesignSystem.StatusTone {
-        status.isError ? .critical : .success
+        switch status.presentation {
+        case .success: .success
+        case .progress: .info
+        case .error: .critical
+        }
     }
 
     private func messageLineLimit(for status: StatusMessage) -> Int {
@@ -110,6 +142,111 @@ struct StatusBannerView: View {
             "\(L(titleKey(for: status))). \(status.text)",
             priority: status.isError ? .high : .medium
         )
+    }
+}
+
+struct ArchiveRecoveryNoticeView: View {
+    @EnvironmentObject private var appState: AppState
+
+    let notice: ArchiveRecoveryNotice
+    let isPresentationVisible: Bool
+    let onReviewHistory: () -> Void
+    let onOpenHealth: () -> Void
+
+    var body: some View {
+        RowSurface(tone: .warning, isSelected: true) {
+            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
+                HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
+                    IconWell(
+                        systemImage: "arrow.uturn.backward.circle.fill",
+                        tone: .warning
+                    )
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("archive.recovery_notice.title")
+                            .font(.body.weight(.semibold))
+                            .foregroundColor(DesignSystem.Colors.primaryText)
+
+                        Text("archive.recovery_notice.detail")
+                            .font(DesignSystem.Typography.caption)
+                            .foregroundColor(DesignSystem.Colors.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        Text("archive.recovery_notice.retained")
+                            .font(.caption2)
+                            .foregroundColor(DesignSystem.Colors.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: DesignSystem.Spacing.sm) {
+                        recoveryActions
+                    }
+
+                    VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
+                        recoveryActions
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("archive.recoveryNotice")
+        .onAppear(perform: announceIfNeeded)
+        .onChange(of: isPresentationVisible) { _, visible in
+            if visible {
+                announceIfNeeded()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var recoveryActions: some View {
+        Button {
+            acknowledgeAndPerform(onOpenHealth)
+        } label: {
+            Label("archive.recovery_notice.open_health", systemImage: "stethoscope")
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(DesignSystem.StatusTone.warning.color)
+        .accessibilityIdentifier("archive.recoveryNotice.openHealth")
+
+        Button {
+            acknowledgeAndPerform(onReviewHistory)
+        } label: {
+            Label("archive.recovery_notice.review_history", systemImage: "clock.arrow.circlepath")
+        }
+        .buttonStyle(.bordered)
+        .accessibilityIdentifier("archive.recoveryNotice.reviewHistory")
+
+        Button {
+            appState.dismissArchiveRecoveryNotice(id: notice.id)
+        } label: {
+            Text("archive.recovery_notice.dismiss")
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("archive.recoveryNotice.dismiss")
+    }
+
+    private func announceIfNeeded() {
+        guard isPresentationVisible else { return }
+        // Allow the hosting window or popover to become visible before VoiceOver
+        // receives the announcement. Multiple scheduled attempts remain safe
+        // because AppState consumes each notice ID only once per process.
+        DispatchQueue.main.async {
+            guard appState.shouldAnnounceArchiveRecoveryNotice(id: notice.id) else { return }
+            postAccessibilityAnnouncement(
+                "\(L("archive.recovery_notice.title")). \(L("archive.recovery_notice.detail"))",
+                priority: .high
+            )
+        }
+    }
+
+    private func acknowledgeAndPerform(_ action: () -> Void) {
+        appState.dismissArchiveRecoveryNotice(id: notice.id)
+        action()
     }
 }
 
@@ -175,7 +312,7 @@ struct ExportStatusLine: View {
 }
 
 @MainActor
-private func postAccessibilityAnnouncement(
+func postAccessibilityAnnouncement(
     _ text: String,
     priority: NSAccessibilityPriorityLevel
 ) {
@@ -190,233 +327,390 @@ private func postAccessibilityAnnouncement(
     )
 }
 
-struct WindowTitleSafetyReviewView: View {
-    let isCaptureEnabled: Bool
-    let privacyMode: WindowTitlePrivacyMode
-    let allowedBundleCount: Int
-    let accessibilityIdentifier: String
-    let manageAction: (() -> Void)?
+private struct WindowTitleAllowlistItem: Identifiable {
+    var id: String { bundleId }
 
-    init(
-        isCaptureEnabled: Bool,
-        privacyMode: WindowTitlePrivacyMode,
-        allowedBundleCount: Int,
-        accessibilityIdentifier: String,
-        manageAction: (() -> Void)? = nil
-    ) {
-        self.isCaptureEnabled = isCaptureEnabled
-        self.privacyMode = privacyMode
-        self.allowedBundleCount = allowedBundleCount
-        self.accessibilityIdentifier = accessibilityIdentifier
-        self.manageAction = manageAction
-    }
+    let bundleId: String
+    let name: String
+    let icon: NSImage
+}
+
+private struct WindowTitleAllowlistRemoval {
+    let bundleId: String
+    let name: String
+}
+
+struct WindowTitleAllowlistEditorView: View {
+    @EnvironmentObject private var appState: AppState
+
+    let accessibilityIdentifier: String
+
+    @State private var search = ""
+    @State private var status: StatusMessage?
+    @State private var pendingRemoval: WindowTitleAllowlistRemoval?
 
     var body: some View {
-        RowSurface(tone: titleSafetyTone) {
+        RowSurface(tone: allowedItems.isEmpty ? .neutral : .success) {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                LazyVGrid(
-                    columns: adaptiveColumns(minimum: 240, spacing: DesignSystem.Spacing.md),
-                    alignment: .leading,
-                    spacing: DesignSystem.Spacing.sm
-                ) {
-                    HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-                        IconWell(
-                            systemImage: "lock.shield",
-                            tone: titleSafetyTone,
-                            accessibilityLabel: L("privacy.capture.safety.title")
-                        )
-
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("privacy.capture.safety.title")
-                                .font(.caption.weight(.semibold))
-                                .foregroundColor(DesignSystem.Colors.primaryText)
-                                .lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
-
-                            Text("privacy.capture.safety.detail")
-                                .font(DesignSystem.Typography.caption)
-                                .foregroundColor(DesignSystem.Colors.secondaryText)
-                                .lineLimit(3)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-
-                    titleSafetyControls
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                }
-
-                LazyVGrid(
-                    columns: adaptiveColumns(minimum: 170, spacing: DesignSystem.Spacing.sm),
-                    alignment: .leading,
-                    spacing: DesignSystem.Spacing.sm
-                ) {
-                    titleSafetyItem(
-                        titleKey: "privacy.capture.safety.mode_title",
-                        value: titleCaptureModeName,
-                        detail: String(format: L("privacy.capture.safety.mode_detail"), titleCaptureModeName),
-                        systemImage: privacyMode == .raw ? "text.viewfinder" : "eye.slash",
-                        tone: privacyMode == .raw ? .info : .success,
-                        accessibilityIdentifier: childIdentifier("mode")
-                    )
-
-                    titleSafetyItem(
-                        titleKey: "privacy.capture.safety.allowed_title",
-                        value: allowedTitleAppStatusText,
-                        detail: allowedTitleAppDetailText,
-                        systemImage: allowedBundleCount == 0 ? "eye.slash" : "checkmark.shield",
-                        tone: allowedBundleCount == 0 ? .neutral : .success,
-                        accessibilityIdentifier: childIdentifier("allowed")
-                    )
-                }
+                editorHeader
+                searchField
+                allowedAppsList
+                editorFooter
+                StatusBannerView(
+                    status: status,
+                    accessibilityIdentifier: "privacy.windowTitles.status"
+                )
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier(accessibilityIdentifier)
-    }
-
-    @ViewBuilder
-    private var titleSafetyControls: some View {
-        if let manageAction {
-            VStack(alignment: .trailing, spacing: DesignSystem.Spacing.sm) {
-                StatusPill(titleSafetyStatusText, systemImage: titleSafetyIconName, tone: titleSafetyTone)
-
-                Button(action: manageAction) {
-                    ActionButtonLabel(
-                        L("privacy.capture.safety.manage"),
-                        systemImage: "slider.horizontal.3",
-                        fillsWidth: false
-                    )
-                }
-                .buttonStyle(.bordered)
-                .accessibilityIdentifier(childIdentifier("manageAllowedApps"))
-            }
-        } else {
-            StatusPill(titleSafetyStatusText, systemImage: titleSafetyIconName, tone: titleSafetyTone)
+        .confirmationDialog(
+            L("preferences.window_titles.allowlist.remove_confirm.title"),
+            isPresented: removalConfirmationBinding,
+            titleVisibility: .visible
+        ) {
+            removalConfirmationActions
+        } message: {
+            Text(removalConfirmationMessage)
         }
     }
 
-    private func titleSafetyItem(
-        titleKey: LocalizedStringKey,
-        value: String,
-        detail: String,
+    private var editorHeader: some View {
+        LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: 220), spacing: DesignSystem.Spacing.md, alignment: .top)],
+            alignment: .leading,
+            spacing: DesignSystem.Spacing.sm
+        ) {
+            HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
+                IconWell(
+                    systemImage: "checkmark.shield",
+                    tone: allowedItems.isEmpty ? .neutral : .success,
+                    accessibilityLabel: L("preferences.window_titles.allowlist")
+                )
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("preferences.window_titles.allowlist")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(DesignSystem.Colors.primaryText)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Text("preferences.window_titles.allowlist.note")
+                        .font(DesignSystem.Typography.caption)
+                        .foregroundColor(DesignSystem.Colors.secondaryText)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            StatusPill(
+                allowedCountText,
+                systemImage: allowedItems.isEmpty ? "eye.slash" : "checkmark.shield.fill",
+                tone: allowedItems.isEmpty ? .neutral : .success
+            )
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: DesignSystem.Spacing.sm) {
+            Image(systemName: "magnifyingglass")
+                .font(.caption.weight(.semibold))
+                .foregroundColor(DesignSystem.Colors.secondaryText)
+                .frame(width: 18)
+
+            TextField("preferences.window_titles.allowlist.search", text: $search)
+                .textFieldStyle(.plain)
+                .accessibilityIdentifier("privacy.windowTitles.search")
+
+            if !normalizedSearch.isEmpty {
+                Button {
+                    search = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(DesignSystem.Colors.secondaryText)
+                }
+                .buttonStyle(.plain)
+                .help(L("actions.clear_search"))
+                .accessibilityLabel(L("actions.clear_search"))
+                .accessibilityIdentifier("privacy.windowTitles.clearSearch")
+            }
+        }
+        .padding(.horizontal, DesignSystem.Spacing.md)
+        .padding(.vertical, 7)
+        .frame(minWidth: 220)
+        .background(
+            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
+                .fill(Color(nsColor: .textBackgroundColor))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
+                .stroke(DesignSystem.Colors.separator.opacity(0.45), lineWidth: 1)
+        )
+    }
+
+    private var allowedAppsList: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
+                if allowedItems.isEmpty {
+                    emptyState(
+                        titleKey: "preferences.window_titles.allowlist.empty",
+                        detailKey: "preferences.window_titles.allowlist.empty_detail",
+                        systemImage: "app.badge",
+                        tone: .info,
+                        accessibilityIdentifier: "privacy.windowTitles.empty"
+                    )
+                } else if filteredItems.isEmpty {
+                    emptyState(
+                        titleKey: "preferences.window_titles.allowlist.no_results",
+                        detailKey: "preferences.window_titles.allowlist.no_results_detail",
+                        systemImage: "magnifyingglass",
+                        tone: .neutral,
+                        accessibilityIdentifier: "privacy.windowTitles.noResults"
+                    )
+                } else {
+                    ForEach(filteredItems) { item in
+                        allowedAppRow(item)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 2)
+        }
+        .frame(maxHeight: 180)
+    }
+
+    private func allowedAppRow(_ item: WindowTitleAllowlistItem) -> some View {
+        HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
+            Image(nsImage: item.icon)
+                .resizable()
+                .frame(width: 20, height: 20)
+                .cornerRadius(4)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.name)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text("preferences.window_titles.allowlist.row_detail")
+                    .font(.caption2)
+                    .foregroundColor(DesignSystem.Colors.secondaryText)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Spacer(minLength: DesignSystem.Spacing.sm)
+
+            Button {
+                pendingRemoval = WindowTitleAllowlistRemoval(bundleId: item.bundleId, name: item.name)
+            } label: {
+                Label(
+                    L("preferences.window_titles.allowlist.stop_title_capture"),
+                    systemImage: "minus.circle"
+                )
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("privacy.windowTitles.remove.\(item.bundleId)")
+        }
+        .padding(.horizontal, DesignSystem.Spacing.sm)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
+                .fill(DesignSystem.Colors.cardBackground)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
+                .stroke(DesignSystem.Colors.separator.opacity(0.35), lineWidth: 1)
+        )
+        .help(item.bundleId)
+    }
+
+    private var editorFooter: some View {
+        LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: 220), spacing: DesignSystem.Spacing.sm, alignment: .top)],
+            alignment: .leading,
+            spacing: DesignSystem.Spacing.sm
+        ) {
+            Button {
+                addAllowedApp()
+            } label: {
+                ActionButtonLabel(
+                    L("preferences.window_titles.allowlist.add"),
+                    systemImage: "plus",
+                    fillsWidth: false
+                )
+            }
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("privacy.windowTitles.add")
+
+            Text("privacy.window_titles.allowlist.add_detail")
+                .font(DesignSystem.Typography.caption)
+                .foregroundColor(DesignSystem.Colors.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func emptyState(
+        titleKey: String,
+        detailKey: String,
         systemImage: String,
         tone: DesignSystem.StatusTone,
         accessibilityIdentifier: String
     ) -> some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
-            Image(systemName: systemImage)
-                .font(.caption.weight(.semibold))
-                .foregroundColor(tone.color)
-                .frame(width: 16, height: 18)
+        RowSurface(tone: tone) {
+            HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
+                IconWell(systemImage: systemImage, tone: tone, accessibilityLabel: L(titleKey))
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(titleKey)
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(LocalizedStringKey(titleKey))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(DesignSystem.Colors.primaryText)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
 
-                Text(value)
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                    .help(value)
+                    Text(LocalizedStringKey(detailKey))
+                        .font(DesignSystem.Typography.caption)
+                        .foregroundColor(DesignSystem.Colors.secondaryText)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-                Text(detail)
-                    .font(.caption2)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            Spacer(minLength: 0)
         }
-        .padding(.horizontal, DesignSystem.Spacing.sm)
-        .padding(.vertical, 7)
-        .frame(maxWidth: .infinity, minHeight: 62, alignment: .topLeading)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
-                .fill(DesignSystem.Colors.cardBackground.opacity(0.72))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
-                .stroke(DesignSystem.Colors.separator.opacity(0.28), lineWidth: 1)
-        )
         .accessibilityIdentifier(accessibilityIdentifier)
     }
 
-    private var titleSafetyStatusText: String {
-        if !isCaptureEnabled {
-            return L("privacy.capture.safety.status.app_only")
-        }
-        if allowedBundleCount == 0 {
-            return L("privacy.capture.safety.status.no_apps")
-        }
-        let key = allowedBundleCount == 1
-            ? "privacy.capture.safety.status.allowed_one"
-            : "privacy.capture.safety.status.allowed_many"
-        return String(format: L(key), allowedBundleCount)
+    private var normalizedSearch: String {
+        search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
-    private var titleSafetyIconName: String {
-        if !isCaptureEnabled {
-            return "eye.slash"
+    private var allowedItems: [WindowTitleAllowlistItem] {
+        appState.windowTitleAllowedBundleIDs.map { bundleId in
+            let info = resolveAppInfo(bundleId: bundleId)
+            return WindowTitleAllowlistItem(bundleId: bundleId, name: info.name, icon: info.icon)
         }
-        if allowedBundleCount == 0 {
-            return "app.badge"
-        }
-        if privacyMode == .raw {
-            return "exclamationmark.triangle.fill"
-        }
-        return "checkmark.seal.fill"
+        .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
-    private var titleSafetyTone: DesignSystem.StatusTone {
-        if !isCaptureEnabled {
-            return .neutral
+    private var filteredItems: [WindowTitleAllowlistItem] {
+        guard !normalizedSearch.isEmpty else { return allowedItems }
+        return allowedItems.filter {
+            $0.name.lowercased().contains(normalizedSearch) ||
+            $0.bundleId.lowercased().contains(normalizedSearch)
         }
-        if allowedBundleCount == 0 {
-            return .neutral
-        }
-        if privacyMode == .raw {
-            return .warning
-        }
-        return .success
     }
 
-    private var titleCaptureModeName: String {
-        L(privacyMode.titleKey)
-    }
-
-    private var allowedTitleAppStatusText: String {
-        if allowedBundleCount <= 0 {
-            return L("privacy.capture.safety.allowed_empty")
+    private var allowedCountText: String {
+        guard !allowedItems.isEmpty else {
+            return L("privacy.status.no_apps_allowed")
         }
-        let key = allowedBundleCount == 1
-            ? "privacy.capture.safety.allowed_one"
-            : "privacy.capture.safety.allowed_many"
-        return String(format: L(key), allowedBundleCount)
+        let key = allowedItems.count == 1
+            ? "privacy.window_titles.allowed_count.one"
+            : "privacy.window_titles.allowed_count.many"
+        return String(format: L(key), allowedItems.count)
     }
 
-    private var allowedTitleAppDetailText: String {
-        if allowedBundleCount <= 0 {
-            return L("privacy.capture.safety.allowed_empty_detail")
+    private func addAllowedApp() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.application]
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            guard let bundle = Bundle(url: url), let bundleId = bundle.bundleIdentifier else {
+                DispatchQueue.main.async {
+                    status = StatusMessage(
+                        text: L("privacy.window_titles.allowlist.invalid_app"),
+                        isError: true
+                    )
+                }
+                return
+            }
+            let appName = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+                ?? bundle.object(forInfoDictionaryKey: "CFBundleName") as? String
+                ?? url.deletingPathExtension().lastPathComponent
+            DispatchQueue.main.async {
+                if appState.windowTitleAllowedBundleIDs.contains(bundleId) {
+                    status = StatusMessage(
+                        text: String(
+                            format: L("privacy.window_titles.allowlist.already_allowed"),
+                            appName
+                        ),
+                        isError: false
+                    )
+                } else {
+                    appState.windowTitleAllowedBundleIDs.append(bundleId)
+                    status = StatusMessage(
+                        text: String(
+                            format: L("privacy.window_titles.allowlist.added"),
+                            appName
+                        ),
+                        isError: false
+                    )
+                }
+            }
         }
-        let key = allowedBundleCount == 1
-            ? "privacy.capture.safety.allowed_one_detail"
-            : "privacy.capture.safety.allowed_many_detail"
-        return String(format: L(key), allowedBundleCount)
     }
 
-    private func childIdentifier(_ suffix: String) -> String {
-        "\(accessibilityIdentifier).\(suffix)"
+    private var removalConfirmationBinding: Binding<Bool> {
+        Binding(
+            get: { pendingRemoval != nil },
+            set: { isPresented in
+                if !isPresented {
+                    pendingRemoval = nil
+                }
+            }
+        )
     }
 
-    private func adaptiveColumns(minimum: CGFloat, spacing: CGFloat) -> [GridItem] {
-        [GridItem(.adaptive(minimum: minimum), spacing: spacing, alignment: .topLeading)]
+    @ViewBuilder
+    private var removalConfirmationActions: some View {
+        if let pendingRemoval {
+            Button(L("preferences.window_titles.allowlist.remove_confirm.action"), role: .destructive) {
+                appState.windowTitleAllowedBundleIDs.removeAll { $0 == pendingRemoval.bundleId }
+                status = StatusMessage(
+                    text: String(
+                        format: L("preferences.window_titles.allowlist.remove_confirm.removed"),
+                        pendingRemoval.name
+                    ),
+                    isError: false
+                )
+                self.pendingRemoval = nil
+            }
+        }
+
+        Button(L("actions.cancel"), role: .cancel) {
+            pendingRemoval = nil
+        }
+    }
+
+    private var removalConfirmationMessage: String {
+        guard let pendingRemoval else { return "" }
+        return String(
+            format: L("preferences.window_titles.allowlist.remove_confirm.message"),
+            pendingRemoval.name
+        )
+    }
+
+    private func resolveAppInfo(bundleId: String) -> (name: String, icon: NSImage) {
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId),
+           let bundle = Bundle(url: url) {
+            let name = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+                ?? bundle.object(forInfoDictionaryKey: "CFBundleName") as? String
+                ?? url.deletingPathExtension().lastPathComponent
+            return (name, NSWorkspace.shared.icon(forFile: url.path))
+        }
+        return (bundleId, DesignSystem.Images.genericAppIcon)
     }
 }

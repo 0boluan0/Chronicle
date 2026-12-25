@@ -18,8 +18,12 @@ TEST_SUITE_PREFIXES = %w[
   chronicle-tests-defaults-retry-
   chronicle-tests-defaults-symlink-retry-
   chronicle-tests-defaults-missing-
+  chronicle-tests-gated-defaults-
   chronicle-tests-v1-0-5-reports-
+  chronicle-tests-archive-recovery-notice-
   chronicle-tests-window-title-
+  chronicle-tests-quick-capture-shortcut-
+  chronicle-tests-quick-capture-shortcut-conflict-
   chronicle-tests-timeline-focus-
   chronicle-tests-telemetry-
   chronicle-tests-review-reminder-
@@ -30,11 +34,17 @@ TEST_SUITE_PREFIXES = %w[
   chronicle-tests-support-health-navigation-
   chronicle-tests-tracking-defaults-
   chronicle-tests-capture-profiles-
+  chronicle-tests-normalization-receipt-
+  chronicle-tests-localized-template-source-
+  chronicle-tests-corrupt-template-source-
   chronicle-tests-template-migration-
   chronicle-tests-report-files-
   chronicle-tests-report-settings-persistence-
   chronicle-tests-report-folder-readiness-
+  chronicle-tests-report-bookmark-cas-
+  chronicle-diagnostics-destination-
   chronicle-tests-report-export-success-
+  chronicle-tests-report-zh-hans-
   chronicle-tests-daily-log-menu-
   chronicle-export-history-
   chronicle-frozen-reviewed-tag-
@@ -44,20 +54,35 @@ TEST_SUITE_PREFIXES = %w[
   chronicle-export-escaped-title-
   chronicle-reviewed-existing-conflict-
   chronicle-report-new-file-conflict-
+  chronicle-reviewed-destination-snapshot-
+  chronicle-csv-destination-snapshot-
+  chronicle-csv-owned-lifecycle-
+  chronicle-csv-owned-numbered-update-
+  chronicle-csv-stale-writer-winner-receipt-
+  chronicle-csv-unknown-collision-
   chronicle-csv-identical-aba-
   chronicle-csv-new-file-conflict-
+  chronicle-csv-wipe-drain-
+  chronicle-tests-csv-ownership-aba-
+  chronicle-tests-csv-ownership-corrupt-
+  chronicle-tests-csv-ownership-edited-
+  chronicle-tests-csv-ownership-exact-
+  chronicle-tests-csv-replace-owned-migration-
+  chronicle-timesheet-unknown-collision-
+  chronicle-timesheet-owned-lifecycle-
   chronicle-tests-wipe-local-state-
   chronicle-tests-wipe-symlink-state-
   chronicle-tests-wipe-parent-symlink-
   chronicle-tests-wipe-path-swap-
   chronicle-tests-wipe-nested-symlink-
+  com.Chronicle.ChronicleTests.portable-create.
+  com.Chronicle.ChronicleTests.portable-receipt.
 ].freeze
 
-# Most prefixes have one constructor. The pause-checkpoint restart test intentionally creates
-# two independent UserDefaults objects for the same suite, in addition to the store-validation
-# fixture, so source verification tracks the reviewed constructor count separately from the
-# unique-prefix inventory.
-TEST_SUITE_CONSTRUCTOR_COUNT = 40
+# Most prefixes have one constructor. The pause-checkpoint restart fixtures intentionally share
+# one reviewed prefix, as do the export-history localization fixtures, so source verification
+# tracks the reviewed constructor count separately from the unique-prefix inventory.
+TEST_SUITE_CONSTRUCTOR_COUNT = 68
 
 TEST_PREFERENCE_PATTERNS = TEST_SUITE_PREFIXES.map do |prefix|
   /\A#{Regexp.escape(prefix)}#{UUID_FILE_PATTERN.source}\.plist\z/
@@ -211,7 +236,7 @@ def verify_source_inventory(root_directory)
   fail_guard("stale suite prefixes in cleanup allowlist: #{stale.join(', ')}") unless stale.empty?
 
   constructors = Dir[File.join(root_directory, "ChronicleTests", "*.swift")].sum do |path|
-    File.read(path).scan(/UserDefaults\(suiteName:/).length
+    File.read(path).scan(/UserDefaults\s*\(\s*suiteName:/).length
   end
   unless constructors == TEST_SUITE_CONSTRUCTOR_COUNT
     fail_guard("expected #{TEST_SUITE_CONSTRUCTOR_COUNT} suite constructors, found #{constructors}")

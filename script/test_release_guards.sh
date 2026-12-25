@@ -213,6 +213,417 @@ fail() {
   exit 1
 }
 
+grep -Fq 'ChronicleUISmokeManifest.release_plan' "$ROOT_DIR/script/run_release_preflight.sh" \
+  || fail "release preflight does not use the active-line UI manifest parser"
+grep -Fq 'ChronicleUISmokeManifest.active_line_count' "$ROOT_DIR/script/run_release_preflight.sh" \
+  || fail "release preflight does not validate active bilingual run commands"
+grep -Fq 'verify_predefaults_startup_recovery!' "$ROOT_DIR/script/run_release_preflight.sh" \
+  || fail "release preflight does not enforce REC-001 pre-Defaults recovery"
+ruby - "$ROOT_DIR" <<'RUBY'
+root = ARGV.fetch(0)
+require File.join(root, "script/support/ui_smoke_manifest")
+
+script = File.read(File.join(root, "script/run_ui_smoke.sh"))
+journey = "testProductionLikeRuntimeReviewJourney"
+plan = ChronicleUISmokeManifest.release_plan(script)
+abort "runtime journey missing from active release surfaces" unless plan.fetch(:surfaces).include?(journey)
+
+reference = "ChronicleUITests/ChronicleUITests/#{journey}"
+mutated = script.sub(
+  /^(?<indent>[ \t]*)"#{Regexp.escape(reference)}"[ \t]*$/,
+  '\\k<indent># "' + reference + '"'
+)
+abort "runtime manifest mutation did not change the script" if mutated == script
+mutated_plan = ChronicleUISmokeManifest.release_plan(mutated)
+abort "a commented runtime journey was still counted as active" if mutated_plan.fetch(:surfaces).include?(journey)
+abort "commented runtime journey did not reduce active surfaces" unless mutated_plan.fetch(:surfaces).length == 22
+
+ChronicleUISmokeManifest::REQUIRED_BILINGUAL_COMMANDS.each do |command|
+  abort "required bilingual command is not uniquely active: #{command}" unless \
+    ChronicleUISmokeManifest.active_line_count(script, command) == 1
+  command_mutation = script.sub(
+    /^(?<indent>[ \t]*)#{Regexp.escape(command)}[ \t]*$/,
+    '\\k<indent># ' + command
+  )
+  abort "bilingual command mutation did not change the script: #{command}" if command_mutation == script
+  unless ChronicleUISmokeManifest.active_line_count(command_mutation, command).zero?
+    abort "a commented bilingual command was still counted as active: #{command}"
+  end
+end
+
+ChronicleUISmokeManifest::REQUIRED_LANGUAGE_WIRING.each do |line|
+  abort "required language wiring is not uniquely active: #{line}" unless \
+    ChronicleUISmokeManifest.active_line_count(script, line) == 1
+  wiring_mutation = script.sub(
+    /^(?<indent>[ \t]*)#{Regexp.escape(line)}[ \t]*$/,
+    '\\k<indent># ' + line
+  )
+  abort "language-wiring mutation did not change the script: #{line}" if wiring_mutation == script
+  unless ChronicleUISmokeManifest.active_line_count(wiring_mutation, line).zero?
+    abort "commented language wiring was still counted as active: #{line}"
+  end
+end
+
+ChronicleUISmokeManifest.verify_predefaults_startup_recovery!(root: root)
+
+rec_comment_mutations = [
+  [
+    "active REC-001 test",
+    "ChronicleUITests/ChronicleUITests.swift",
+    "func testArchiveStartupFailureRecoverySurfaceSmoke() throws {"
+  ],
+  [
+    "pre-Defaults real-failure fixture",
+    "ChronicleUITests/ChronicleUITests.swift",
+    "preDefaultsStartupFailure: true,"
+  ],
+  [
+    "direct diagnostics action",
+    "Chronicle/App/ArchiveStartupRecoveryController.swift",
+    "exportDiagnostics(to: directURL)"
+  ]
+]
+
+rec_comment_mutations.each do |label, path, fragment|
+  source = File.read(File.join(root, path))
+  matching_lines = source.lines.select do |line|
+    stripped = line.strip
+    !stripped.start_with?("//") && stripped.include?(fragment)
+  end
+  unless matching_lines.length == 1
+    abort "REC-001 guard mutation requires one active #{label}; found #{matching_lines.length}"
+  end
+  line = matching_lines.fetch(0)
+  commented_line = line.sub(/^([ \t]*)/, '\1// ')
+  mutated_source = source.sub(line, commented_line)
+  abort "REC-001 #{label} mutation did not change source" if mutated_source == source
+
+  begin
+    ChronicleUISmokeManifest.verify_predefaults_startup_recovery!(
+      root: root,
+      source_overrides: { path => mutated_source }
+    )
+  rescue ChronicleUISmokeManifest::PreDefaultsRecoveryGateError => error
+    abort "REC-001 #{label} mutation produced an unrelated failure" unless error.message.include?("REC-001")
+  else
+    abort "REC-001 release gate accepted a commented #{label}"
+  end
+end
+
+rec_ui_test_path = "ChronicleUITests/ChronicleUITests.swift"
+rec_ui_test_source = File.read(File.join(root, rec_ui_test_path))
+rec_ui_test_anchor = "    func testArchiveStartupFailureRecoverySurfaceSmoke() throws {"
+rec_ui_test_start = rec_ui_test_source.index(rec_ui_test_anchor)
+abort "REC-001 block-comment mutation could not find the active test" unless rec_ui_test_start
+rec_ui_test_finish = rec_ui_test_source.index("\n    func ", rec_ui_test_start + rec_ui_test_anchor.length)
+abort "REC-001 block-comment mutation could not find the next test" unless rec_ui_test_finish
+block_commented_test = rec_ui_test_source.byteslice(0, rec_ui_test_start) +
+  "    /*\n" +
+  rec_ui_test_source.byteslice(rec_ui_test_start, rec_ui_test_finish - rec_ui_test_start) +
+  "\n    */" +
+  rec_ui_test_source.byteslice(rec_ui_test_finish, rec_ui_test_source.bytesize - rec_ui_test_finish)
+begin
+  ChronicleUISmokeManifest.verify_predefaults_startup_recovery!(
+    root: root,
+    source_overrides: { rec_ui_test_path => block_commented_test }
+  )
+rescue ChronicleUISmokeManifest::PreDefaultsRecoveryGateError => error
+  abort "REC-001 block-comment mutation produced an unrelated failure" unless error.message.include?("REC-001")
+else
+  abort "REC-001 release gate accepted a block-commented recovery test"
+end
+RUBY
+
+ruby - "$ROOT_DIR" <<'RUBY'
+root = ARGV.fetch(0)
+require File.join(root, "script/support/erase_guard")
+
+ChronicleEraseGuard.verify!(root: root)
+
+def expect_erase_rejection(root, label, path, mutated)
+  begin
+    ChronicleEraseGuard.verify!(root: root, source_overrides: { path => mutated })
+  rescue ChronicleEraseGuard::GateError => error
+    abort "ERASE-001 #{label} mutation produced an unrelated failure" unless \
+      error.message.include?("ERASE-001")
+  else
+    abort "ERASE-001 release gate accepted #{label} mutation"
+  end
+end
+
+line_mutations = [
+  [
+    "database wipe barrier",
+    "Chronicle/Services/Database/DatabaseService.swift",
+    ".requestArchiveWipeWhenIdle { [self] criticalOperation in"
+  ],
+  [
+    "report output admission",
+    "Chronicle/Services/Reports/ReportService.swift",
+    "let lease = archiveCriticalOperationCoordinator.begin(.reportExport)"
+  ],
+  [
+    "reviewed Markdown admission",
+    "Chronicle/Services/Reports/ReviewMarkdownExportService.swift",
+    ".reviewMarkdownExport"
+  ],
+  [
+    "feedback output admission",
+    "Chronicle/Services/DiagnosticsPackageService.swift",
+    ".feedbackBundleCreation"
+  ],
+  [
+    "diagnostics output admission",
+    "Chronicle/Views/Preferences/PrivacyPreferencesView.swift",
+    ".diagnosticsExport"
+  ],
+  [
+    "telemetry output admission",
+    "Chronicle/Views/Preferences/PrivacyPreferencesView.swift",
+    ".telemetryExport"
+  ],
+  [
+    "report lease release",
+    "Chronicle/Services/Reports/ReportService.swift",
+    "ticket.lease.finish()"
+  ],
+  [
+    "feedback completion lease release",
+    "Chronicle/Services/DiagnosticsPackageService.swift",
+    "defer { criticalOperation.finish() }"
+  ],
+  [
+    "terminal Quit wipe drain",
+    "Chronicle/Services/Database/PortableArchiveService.swift",
+    "&& !archiveWipeRequestPending"
+  ],
+]
+
+line_mutations.each do |label, path, fragment|
+  source = File.binread(File.join(root, path))
+  matching_lines = source.lines.select do |line|
+    !line.lstrip.start_with?("//") && line.include?(fragment)
+  end
+  abort "ERASE-001 mutation requires one active #{label}; found #{matching_lines.length}" unless \
+    matching_lines.length == 1
+  line = matching_lines.fetch(0)
+  mutated = source.sub(line, line.sub(/^([ \t]*)/, '\1// ERASE-001 mutation: '))
+  expect_erase_rejection(root, label, path, mutated)
+end
+
+app_delegate_path = "Chronicle/App/AppDelegate.swift"
+app_delegate_lines = File.binread(File.join(root, app_delegate_path)).lines
+terminal_gate_indices = app_delegate_lines.each_index.select do |index|
+  line = app_delegate_lines.fetch(index)
+  !line.lstrip.start_with?("//") &&
+    line.include?(".permitsImmediateUnconditionalTermination")
+end
+unless terminal_gate_indices.length == 4
+  abort "ERASE-001 mutation requires four active AppDelegate terminal Quit gates; found #{terminal_gate_indices.length}"
+end
+terminal_gate_indices.each_with_index do |line_index, mutation_index|
+  mutated_lines = app_delegate_lines.dup
+  line = mutated_lines.fetch(line_index)
+  mutated_lines[line_index] = line.sub(
+    /^([ \t]*)/,
+    '\1// ERASE-001 mutation: '
+  )
+  expect_erase_rejection(
+    root,
+    "AppDelegate terminal Quit branch #{mutation_index + 1}",
+    app_delegate_path,
+    mutated_lines.join
+  )
+end
+
+manifest_path = "script/support/clt_runtime_smoke_cases.txt"
+manifest = File.binread(File.join(root, manifest_path))
+mutated_manifest = manifest.lines.reject do |line|
+  line.strip == "erase_barrier.atomic_wipe_handoff"
+end.join
+expect_erase_rejection(root, "runtime manifest", manifest_path, mutated_manifest)
+
+harness_path = "script/support/clt_runtime_smoke_main.swift"
+harness = File.binread(File.join(root, harness_path))
+uncommented_harness = ChronicleEraseGuard.swift_code_without_comments(harness)
+function = ChronicleEraseGuard.extract_swift_function(
+  uncommented_harness,
+  "archiveWipeHandoffIsAtomic"
+)
+function_start = harness.index(function)
+abort "ERASE-001 block-comment mutation could not find handoff function" unless function_start
+mutated_harness = harness.byteslice(0, function_start) + "/*\n" + function + "\n*/" +
+  harness.byteslice(
+    function_start + function.bytesize,
+    harness.bytesize - function_start - function.bytesize
+  )
+expect_erase_rejection(root, "block-commented runtime handoff", harness_path, mutated_harness)
+RUBY
+
+ruby - "$ROOT_DIR" <<'RUBY'
+root = ARGV.fetch(0)
+require File.join(root, "script/support/journey_guard")
+
+ChronicleJourneyGuard.verify!(root: root)
+
+preflight = File.binread(File.join(root, "script/run_release_preflight.sh"))
+unless preflight.include?('ruby script/support/journey_guard.rb "$ROOT_DIR"')
+  abort "JOURNEY-001 release preflight does not invoke the immutable Notes journey guard"
+end
+
+def expect_journey_rejection(root, label, source_overrides)
+  begin
+    ChronicleJourneyGuard.verify!(root: root, source_overrides: source_overrides)
+  rescue ChronicleJourneyGuard::GateError => error
+    abort "JOURNEY-001 #{label} mutation produced an unrelated failure" unless \
+      error.message.include?("JOURNEY-001")
+  else
+    abort "JOURNEY-001 release gate accepted #{label} mutation"
+  end
+end
+
+line_mutations = [
+  [
+    "ReviewInbox Notes membership",
+    "Chronicle/Models/ReviewInbox.swift",
+    "let notes: [ReviewInboxNote]"
+  ],
+  [
+    "ReviewInbox Notes equality",
+    "Chronicle/Models/ReviewInbox.swift",
+    "&& lhs.notes == rhs.notes"
+  ],
+  [
+    "Pending Review Notes load",
+    "Chronicle/Services/Database/DatabaseService+ReviewInbox.swift",
+    "let notes = try fetchReviewInboxNotesInternal("
+  ],
+  [
+    "completion transaction Notes refresh",
+    "Chronicle/Services/Database/DatabaseService+ReviewDomain.swift",
+    "let currentNotes = try fetchReviewInboxNotesInternal("
+  ],
+  [
+    "completion transaction Notes freeze",
+    "Chronicle/Services/Database/DatabaseService+ReviewDomain.swift",
+    "try insertReviewSnapshotNoteInternal("
+  ],
+  [
+    "authoritative Notes capture version",
+    "Chronicle/Services/Database/DatabaseService+ReviewDomain.swift",
+    ") VALUES (?, ?, ?, ?, ?, NULL, NULL, 1);"
+  ],
+  [
+    "immutable Notes table",
+    "Chronicle/Services/Database/DatabaseService+Schema.swift",
+    "CREATE TABLE IF NOT EXISTS ReviewSnapshotNotes ("
+  ],
+  [
+    "Timeline frozen Notes projection",
+    "Chronicle/Services/Database/DatabaseService+WorkBlockHistory.swift",
+    "SELECT n.id, n.snapshot_id, n.ordinal, n.kind, n.source_id,"
+  ],
+  [
+    "Reviewed Markdown frozen Notes hydration",
+    "Chronicle/Services/Database/DatabaseService+ReviewExport.swift",
+    "notes: try fetchReviewSnapshotNotesInternal(snapshotId: snapshot.id)"
+  ],
+  [
+    "Reviewed Markdown frozen Notes source",
+    "Chronicle/Services/Reports/ReviewMarkdownExportService.swift",
+    "let notes = detail.notes.compactMap"
+  ],
+  [
+    "Pending Review Notes stable identifier",
+    "Chronicle/Views/PendingReviewView.swift",
+    ".accessibilityIdentifier(\"pendingReview.notes\")"
+  ],
+  [
+    "Timeline Note stable identifier",
+    "Chronicle/Views/WorkBlockTimelineView.swift",
+    ".accessibilityIdentifier(\"timeline.reviewNote.\\(note.snapshotId):\\(note.ordinal)\")"
+  ],
+  [
+    "runtime Notes equality assertion",
+    "script/support/clt_runtime_smoke_main.swift",
+    "noteOnlyInbox != changedNoteInbox"
+  ],
+  [
+    "runtime Notes registration",
+    "script/support/clt_runtime_smoke_main.swift",
+    '("pending_review.live_projection_truth", liveProjectionStaysTruthful),'
+  ]
+]
+
+line_mutations.each do |label, relative, fragment|
+  source = File.binread(File.join(root, relative))
+  matching_lines = source.lines.select do |line|
+    !line.lstrip.start_with?("//") && line.include?(fragment)
+  end
+  unless matching_lines.length == 1
+    abort "JOURNEY-001 mutation requires one active #{label}; found #{matching_lines.length}"
+  end
+  line = matching_lines.fetch(0)
+  mutated = source.sub(line, line.sub(/^([ \t]*)/, '\1// JOURNEY-001 mutation: '))
+  expect_journey_rejection(root, label, relative => mutated)
+end
+
+%w[
+  Chronicle/en.lproj/Localizable.strings
+  Chronicle/zh-Hans.lproj/Localizable.strings
+].each do |relative|
+  source = File.binread(File.join(root, relative))
+  ChronicleJourneyGuard::LOCALIZATION_KEYS.each do |key|
+    matching_lines = source.lines.select do |line|
+      line.match?(/^\s*"#{Regexp.escape(key)}"\s*=/)
+    end
+    unless matching_lines.length == 1
+      abort "JOURNEY-001 mutation requires one active #{relative} #{key}; found #{matching_lines.length}"
+    end
+    line = matching_lines.fetch(0)
+    mutated = source.sub(line, line.sub(/^([ \t]*)/, '\1// JOURNEY-001 mutation: '))
+    expect_journey_rejection(root, "#{relative} #{key}", relative => mutated)
+  end
+end
+
+manifest_path = "script/support/clt_runtime_smoke_cases.txt"
+manifest = File.binread(File.join(root, manifest_path))
+mutated_manifest = manifest.lines.reject do |line|
+  line.strip == "pending_review.live_projection_truth"
+end.join
+expect_journey_rejection(root, "runtime manifest", manifest_path => mutated_manifest)
+
+reader_path = "Chronicle/Services/Reports/ReviewMarkdownExportService.swift"
+reader = File.binread(File.join(root, reader_path))
+live_reader = reader + <<~SWIFT
+
+  private func journeyMutationReadsLiveNotes() {
+      fetchReviewInboxNotesInternal(rangeStart: 0, rangeEnd: 1)
+  }
+SWIFT
+expect_journey_rejection(root, "Reviewed Markdown live Notes read", reader_path => live_reader)
+
+harness_path = "script/support/clt_runtime_smoke_main.swift"
+harness = File.binread(File.join(root, harness_path))
+uncommented_harness = ChronicleJourneyGuard.code_without_comments(harness)
+function = ChronicleJourneyGuard.extract_swift_function(
+  uncommented_harness,
+  "liveProjectionStaysTruthful"
+)
+function_start = harness.index(function)
+abort "JOURNEY-001 block-comment mutation could not find runtime function" unless function_start
+mutated_harness = harness.byteslice(0, function_start) + "/*\n" + function + "\n*/" +
+  harness.byteslice(
+    function_start + function.bytesize,
+    harness.bytesize - function_start - function.bytesize
+  )
+expect_journey_rejection(
+  root,
+  "block-commented runtime Notes assertions",
+  harness_path => mutated_harness
+)
+RUBY
+
 expect_failure() {
   local expected_message="$1"
   local output_path="$2"
@@ -225,6 +636,76 @@ expect_failure() {
     fail "expected failure message not found: $expected_message"
   fi
 }
+
+resolve_publication_release_note_path() {
+  local source_root="$1"
+  local requested_tag
+  if (( $# >= 2 )); then
+    requested_tag="$2"
+  else
+    requested_tag="${RELEASE_TAG:-}"
+  fi
+
+  /usr/bin/ruby -e '
+    root = File.expand_path(ARGV.fetch(0))
+    requested_tag = ARGV.fetch(1).strip
+    project_path = File.join(root, "Chronicle.xcodeproj/project.pbxproj")
+    project = File.read(project_path)
+    versions = project.scan(/MARKETING_VERSION = ([^;]+);/).flatten.map(&:strip).uniq
+    abort "Expected one MARKETING_VERSION while resolving publication release notes; found #{versions.inspect}" unless versions.length == 1
+
+    version = versions.fetch(0)
+    expected_tag = "v#{version}"
+    unless requested_tag.empty?
+      valid_tag = /\A#{Regexp.escape(expected_tag)}(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?\z/
+      abort "release tag #{requested_tag} does not match app version #{version}" unless requested_tag.match?(valid_tag)
+    end
+
+    documented_tag = requested_tag.empty? ? expected_tag : requested_tag
+    note_path = File.join(root, "docs/releases", "#{documented_tag}.md")
+    begin
+      stat = File.lstat(note_path)
+    rescue Errno::ENOENT
+      abort "publication release note is missing or unsafe for #{documented_tag}: #{note_path}"
+    end
+    unless stat.file? && !stat.symlink?
+      abort "publication release note is missing or unsafe for #{documented_tag}: #{note_path}"
+    end
+    puts note_path
+  ' "$source_root" "$requested_tag"
+}
+
+publication_note_fixture_root="${TEMP_ROOT}/publication-note-resolution"
+publication_note_fixture_release_dir="${publication_note_fixture_root}/docs/releases"
+publication_note_fixture_stable_tag="v9.9.9"
+publication_note_fixture_rc_tag="${publication_note_fixture_stable_tag}-rc7"
+mkdir -p "${publication_note_fixture_root}/Chronicle.xcodeproj" "$publication_note_fixture_release_dir"
+printf 'MARKETING_VERSION = 9.9.9;\n' > "${publication_note_fixture_root}/Chronicle.xcodeproj/project.pbxproj"
+printf 'stable publication fixture\n' > "${publication_note_fixture_release_dir}/${publication_note_fixture_stable_tag}.md"
+printf 'prerelease publication fixture\n' > "${publication_note_fixture_release_dir}/${publication_note_fixture_rc_tag}.md"
+publication_note_fixture_stable_path="$(
+  /usr/bin/ruby -e 'puts File.expand_path(ARGV.fetch(0))' \
+    "${publication_note_fixture_release_dir}/${publication_note_fixture_stable_tag}.md"
+)"
+publication_note_fixture_rc_path="$(
+  /usr/bin/ruby -e 'puts File.expand_path(ARGV.fetch(0))' \
+    "${publication_note_fixture_release_dir}/${publication_note_fixture_rc_tag}.md"
+)"
+
+resolved_stable_note="$(resolve_publication_release_note_path "$publication_note_fixture_root" "")"
+[[ "$resolved_stable_note" == "$publication_note_fixture_stable_path" ]] \
+  || fail "publication note resolver did not default to the project version"
+resolved_rc_note="$(RELEASE_TAG="$publication_note_fixture_rc_tag" resolve_publication_release_note_path "$publication_note_fixture_root")"
+[[ "$resolved_rc_note" == "$publication_note_fixture_rc_path" ]] \
+  || fail "publication note resolver ignored RELEASE_TAG"
+expect_failure \
+  'release tag v9.9.8 does not match app version 9.9.9' \
+  "${TEMP_ROOT}/publication-note-version-mismatch.out" \
+  resolve_publication_release_note_path "$publication_note_fixture_root" "v9.9.8"
+expect_failure \
+  'publication release note is missing or unsafe for v9.9.9-rc8' \
+  "${TEMP_ROOT}/publication-note-missing.out" \
+  resolve_publication_release_note_path "$publication_note_fixture_root" "v9.9.9-rc8"
 
 fingerprint_repo="${TEMP_ROOT}/fingerprint-repo"
 mkdir -p "$fingerprint_repo/Chronicle" "$fingerprint_repo/script"
@@ -346,8 +827,8 @@ ruby -rjson -rdigest -e '
     },
     "database_schema" => {
       "previous_migration_count" => 5,
-      "candidate_migration_count" => 11,
-      "candidate_only_table_count" => 8,
+      "candidate_migration_count" => 13,
+      "candidate_only_table_count" => 10,
       "preserved_sentinel_domains" => 7
     },
     "checks" => %w[
@@ -371,8 +852,8 @@ ruby -rjson -rdigest -e '
     "fractional-created-at" => Marshal.load(Marshal.dump(manifest)),
     "mismatched-log-timestamp" => Marshal.load(Marshal.dump(manifest))
   }
-  variants.fetch("stale-migration-count").fetch("database_schema")["candidate_migration_count"] = 10
-  variants.fetch("stale-table-count").fetch("database_schema")["candidate_only_table_count"] = 7
+  variants.fetch("stale-migration-count").fetch("database_schema")["candidate_migration_count"] = 12
+  variants.fetch("stale-table-count").fetch("database_schema")["candidate_only_table_count"] = 9
   variants.fetch("stale-created-at")["created_at"] = "1999-12-31T16:00:00Z"
   variants.fetch("offset-created-at")["created_at"] = "2000-01-01T00:00:00+00:00"
   variants.fetch("fractional-created-at")["created_at"] = "2000-01-01T00:00:00.000Z"
@@ -423,12 +904,12 @@ expect_failure \
   run_upgrade_attestation_verifier \
     "$invalid_calendar_fixture_dir/$invalid_calendar_manifest_name"
 expect_failure \
-  'database_schema.candidate_migration_count mismatch: expected 11, got 10' \
+  'database_schema.candidate_migration_count mismatch: expected 13, got 12' \
   "${TEMP_ROOT}/upgrade-attestation-stale-migration.out" \
   run_upgrade_attestation_verifier \
     "$upgrade_fixture_dir/stale-migration-count/$upgrade_fixture_manifest_name"
 expect_failure \
-  'database_schema.candidate_only_table_count mismatch: expected 8, got 7' \
+  'database_schema.candidate_only_table_count mismatch: expected 10, got 9' \
   "${TEMP_ROOT}/upgrade-attestation-stale-table.out" \
   run_upgrade_attestation_verifier \
     "$upgrade_fixture_dir/stale-table-count/$upgrade_fixture_manifest_name"
@@ -1774,10 +2255,15 @@ expect_failure \
 workflow_path="$ROOT_DIR/.github/workflows/release.yml"
 publish_workflow_path="$ROOT_DIR/.github/workflows/publish-release.yml"
 dry_run_workflow_path="$ROOT_DIR/.github/workflows/release-dry-run.yml"
+release_preflight_path="$ROOT_DIR/script/run_release_preflight.sh"
+publication_release_note_path="$(resolve_publication_release_note_path "$ROOT_DIR")"
 [[ -f "$publish_workflow_path" && ! -L "$publish_workflow_path" ]] \
   || fail "manual publish workflow is missing or unsafe"
 [[ -f "$dry_run_workflow_path" && ! -L "$dry_run_workflow_path" ]] \
   || fail "unsigned dry-run workflow is missing or unsafe"
+if grep -Eq 'docs/releases/v[0-9]' "$release_preflight_path" "$ROOT_DIR/script/test_release_guards.sh"; then
+  fail "release guards must resolve the current release-note path instead of hard-coding a versioned note"
+fi
 ruby -ryaml -e '
   class WorkflowAuditError < StandardError; end
 
@@ -2058,7 +2544,10 @@ ruby -ryaml -e '
     end
   end
 
-  def audit_publication_docs(paths)
+  def audit_publication_docs(paths, expected_release_note_path)
+    unless paths.count(expected_release_note_path) == 1
+      reject "publication documentation must include the dynamically resolved candidate release note exactly once"
+    end
     audit_publication_texts(paths.to_h { |path| [path, File.read(path)] })
   end
 
@@ -2076,11 +2565,18 @@ ruby -ryaml -e '
     abort "semantic workflow audit accepted bypass fixture: #{label}"
   end
 
-  release_path, publish_path, *publication_doc_paths = ARGV
+  release_path, publish_path, expected_release_note_path, *publication_doc_paths = ARGV
   release = YAML.load_file(release_path)
   publish = YAML.load_file(publish_path)
   audit(release, publish, release_path, publish_path)
-  audit_publication_docs(publication_doc_paths)
+  audit_publication_docs(publication_doc_paths, expected_release_note_path)
+
+  expect_rejected("dynamically resolved candidate release note omitted") do
+    audit_publication_docs(
+      publication_doc_paths.reject { |path| path == expected_release_note_path },
+      expected_release_note_path
+    )
+  end
 
   bad_release = deep_copy(release)
   bad_release.fetch("jobs").fetch("stage-candidate-artifact").fetch("steps") << {
@@ -2175,9 +2671,9 @@ ruby -ryaml -e '
   expect_rejected("publication PATCH retry during recovery") { audit_publish(bad_publish, "fixture-publish") }
 
   wrong_claim = publication_doc_paths.to_h { |path| [path, File.read(path)] }
-  wrong_claim[publication_doc_paths.fetch(0)] += "\nThe release update provides atomic publication across competing writers.\n"
-  expect_rejected("false atomic publication claim") { audit_publication_texts(wrong_claim) }
-' "$workflow_path" "$publish_workflow_path" "$ROOT_DIR/README.md" "$ROOT_DIR/docs/stable-release-checklist.md" "$ROOT_DIR/docs/releases/v1.1.0.md"
+  wrong_claim[expected_release_note_path] += "\nThe release update provides atomic publication across competing writers.\n"
+  expect_rejected("false atomic publication claim in the candidate release note") { audit_publication_texts(wrong_claim) }
+' "$workflow_path" "$publish_workflow_path" "$publication_release_note_path" "$ROOT_DIR/README.md" "$ROOT_DIR/docs/stable-release-checklist.md" "$publication_release_note_path"
 
 if grep -Eq 'RELEASE_(STAGING|PUBLISH)_TOKEN|gh release (create|upload|edit)|--(method|request) (POST|PATCH)' "$workflow_path"; then
   fail "read-only staging workflow contains a release write capability"
@@ -2363,5 +2859,167 @@ grep -Fq 'recovery_response = github_request("GET", exact_uri, token)' "$publish
   || fail "manual publication does not use read-only exact-release recovery"
 grep -Fq 'final_response = github_request("GET", exact_uri' "$publish_workflow_path" \
   || fail "manual publication does not final-verify the exact published release"
+
+clt_fixture_dir="${TEMP_ROOT}/clt-runtime-receipt"
+clt_fixture_stage="${clt_fixture_dir}/prepared-source"
+clt_fixture_manifest="${clt_fixture_dir}/prepared-source.json"
+clt_fixture_log="${clt_fixture_dir}/chronicle-clt-runtime-smoke.log"
+clt_fixture_receipt="${clt_fixture_dir}/chronicle-clt-runtime-smoke.receipt.json"
+mkdir -p "$clt_fixture_stage"
+ruby "$ROOT_DIR/script/support/prepare_clt_runtime_sources.rb" \
+  "$ROOT_DIR" "$clt_fixture_stage" > "$clt_fixture_manifest"
+clt_fixture_fingerprint="$(ruby "$ROOT_DIR/script/support/release_source_fingerprint.rb" "$ROOT_DIR")"
+clt_fixture_dirty="$(ruby "$ROOT_DIR/script/support/release_source_fingerprint.rb" "$ROOT_DIR" --dirty)"
+ruby -e '
+  cases = File.readlines(ARGV.fetch(0), chomp: true).reject(&:empty?)
+  cases.each do |name|
+    puts "CHRONICLE_CLT_SQLCIPHER_VERSION 4.17.0 community" if name == "sqlcipher.version_matches_pin"
+    puts "CHRONICLE_CLT_RUNTIME_CASE #{name} PASS"
+  end
+  puts "CHRONICLE_CLT_RUNTIME_SMOKE_RESULT passed"
+' "$ROOT_DIR/script/support/clt_runtime_smoke_cases.txt" > "$clt_fixture_log"
+ruby -rdigest -rjson -ropen3 -e '
+  root, log_path, manifest_path, receipt_path, fingerprint, dirty = ARGV
+  capture = lambda do |*command|
+    output, error, status = Open3.capture3(*command)
+    abort "fixture command failed: #{command.join(" ")}: #{error}" unless status.success?
+    output.strip
+  end
+  resolved = JSON.parse(File.binread(File.join(root, "Chronicle.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved")))
+  pin = resolved.fetch("pins").select { |candidate| candidate["identity"] == "sqlcipher.swift" }.fetch(0)
+  cases = File.readlines(File.join(root, "script/support/clt_runtime_smoke_cases.txt"), chomp: true).reject(&:empty?)
+  production_count = Dir[File.join(root, "Chronicle/**/*.swift")].length
+  unit_count = Dir[File.join(root, "ChronicleTests/**/*.swift")].sum do |path|
+    File.read(path).scan(/^\s*func\s+test[A-Za-z0-9_]*\s*\(/).length
+  end
+  swiftc = capture.call("xcrun", "--find", "swiftc")
+  clang = capture.call("xcrun", "--find", "clang")
+  host_arch = capture.call("uname", "-m")
+  log = File.binread(log_path)
+  receipt = {
+    "schema_version" => 1,
+    "receipt_type" => "chronicle_clt_runtime_smoke_execution",
+    "command" => {
+      "runner" => "script/run_clt_runtime_smoke.sh",
+      "runtime_harness" => "script/support/clt_runtime_smoke_main.swift",
+      "semantic_mode" => "fresh_full_production_module",
+      "isolated_runtime_environment" => true
+    },
+    "compiler" => {
+      "configuration" => "release_conditions_clt_supplement",
+      "target" => "#{host_arch}-apple-macos14.0",
+      "swift_language_version" => "5",
+      "fresh_module_cache" => true,
+      "swift_semantic_flags" => [
+        "-default-isolation=MainActor",
+        "-enable-bare-slash-regex",
+        "-enable-upcoming-feature=MemberImportVisibility",
+        "-enable-upcoming-feature=DisableOutwardActorInference",
+        "-enable-upcoming-feature=InferSendableFromCaptures",
+        "-enable-upcoming-feature=GlobalActorIsolatedTypesUsability",
+        "-enable-upcoming-feature=InferIsolatedConformances",
+        "-enable-upcoming-feature=NonisolatedNonsendingByDefault",
+        "-warnings-as-errors"
+      ]
+    },
+    "result" => {
+      "exit_code" => 0,
+      "started_at" => "2026-08-07T00:00:00Z",
+      "finished_at" => "2026-08-07T00:00:01Z"
+    },
+    "source" => {
+      "fingerprint_schema" => "chronicle-release-source-fingerprint-v1",
+      "before" => fingerprint,
+      "after" => fingerprint,
+      "commit" => capture.call("git", "-C", root, "rev-parse", "HEAD"),
+      "dirty" => dirty == "true",
+      "prepared_manifest_sha256" => Digest::SHA256.file(manifest_path).hexdigest
+    },
+    "inventory" => {
+      "production_original_sources_parsed" => production_count,
+      "production_swift_sources" => production_count,
+      "objective_c_implementations_compiled" => 1,
+      "sqlite_bridging_header_bound" => true,
+      "declared_unit_test_methods" => unit_count,
+      "typechecked_unit_test_methods" => 0,
+      "executed_unit_test_methods" => 0,
+      "runtime_case_count" => cases.length
+    },
+    "dependency" => {
+      "package_identity" => "sqlcipher.swift",
+      "package_version" => pin.dig("state", "version"),
+      "package_revision" => pin.dig("state", "revision"),
+      "framework_binary_sha256" => Digest::SHA256.hexdigest("fixture SQLCipher binary"),
+      "framework_header_sha256" => Digest::SHA256.hexdigest("fixture SQLCipher header"),
+      "framework_modulemap_sha256" => Digest::SHA256.hexdigest("fixture SQLCipher module map"),
+      "runtime_cipher_version" => "#{pin.dig("state", "version")} community",
+      "runtime_cipher_version_verified" => true,
+      "framework_architectures" => [host_arch]
+    },
+    "toolchain" => {
+      "swiftc_version" => capture.call(swiftc, "--version").lines.first.to_s.strip,
+      "clang_version" => capture.call(clang, "--version").lines.first.to_s.strip,
+      "swiftc_path" => swiftc,
+      "clang_path" => clang,
+      "swiftc_sha256" => Digest::SHA256.file(swiftc).hexdigest,
+      "clang_sha256" => Digest::SHA256.file(clang).hexdigest,
+      "sdk_path" => capture.call("xcrun", "--sdk", "macosx", "--show-sdk-path"),
+      "host_arch" => host_arch
+    },
+    "cases" => cases,
+    "log" => {
+      "name" => File.basename(log_path),
+      "size" => log.bytesize,
+      "sha256" => Digest::SHA256.hexdigest(log)
+    }
+  }
+  File.binwrite(receipt_path, JSON.pretty_generate(receipt) << "\n")
+' "$ROOT_DIR" "$clt_fixture_log" "$clt_fixture_manifest" "$clt_fixture_receipt" \
+  "$clt_fixture_fingerprint" "$clt_fixture_dirty"
+ruby "$ROOT_DIR/script/support/verify_clt_runtime_smoke_receipt.rb" \
+  "$ROOT_DIR" "$clt_fixture_receipt" "$clt_fixture_log" "$clt_fixture_fingerprint" \
+  > "${clt_fixture_dir}/valid-verification.log"
+
+clt_failed_result="${clt_fixture_dir}/failed-result.receipt.json"
+ruby -rjson -e '
+  receipt = JSON.parse(File.binread(ARGV.fetch(0)))
+  receipt.fetch("result")["exit_code"] = 1
+  File.binwrite(ARGV.fetch(1), JSON.pretty_generate(receipt) << "\n")
+' "$clt_fixture_receipt" "$clt_failed_result"
+expect_failure \
+  "result.exit_code must be 0" \
+  "${clt_fixture_dir}/failed-result.log" \
+  ruby "$ROOT_DIR/script/support/verify_clt_runtime_smoke_receipt.rb" \
+    "$ROOT_DIR" "$clt_failed_result" "$clt_fixture_log" "$clt_fixture_fingerprint"
+
+clt_changed_source="${clt_fixture_dir}/changed-source.receipt.json"
+ruby -rjson -e '
+  receipt = JSON.parse(File.binread(ARGV.fetch(0)))
+  receipt.fetch("source")["after"] = "0" * 64
+  File.binwrite(ARGV.fetch(1), JSON.pretty_generate(receipt) << "\n")
+' "$clt_fixture_receipt" "$clt_changed_source"
+expect_failure \
+  "source changed during the smoke run" \
+  "${clt_fixture_dir}/changed-source.log" \
+  ruby "$ROOT_DIR/script/support/verify_clt_runtime_smoke_receipt.rb" \
+    "$ROOT_DIR" "$clt_changed_source" "$clt_fixture_log" "$clt_fixture_fingerprint"
+
+clt_bad_compiler="${clt_fixture_dir}/bad-compiler.receipt.json"
+ruby -rjson -e '
+  receipt = JSON.parse(File.binread(ARGV.fetch(0)))
+  receipt.fetch("compiler").fetch("swift_semantic_flags").delete("-warnings-as-errors")
+  File.binwrite(ARGV.fetch(1), JSON.pretty_generate(receipt) << "\n")
+' "$clt_fixture_receipt" "$clt_bad_compiler"
+expect_failure \
+  "compiler.swift_semantic_flags mismatch" \
+  "${clt_fixture_dir}/bad-compiler.log" \
+  ruby "$ROOT_DIR/script/support/verify_clt_runtime_smoke_receipt.rb" \
+    "$ROOT_DIR" "$clt_bad_compiler" "$clt_fixture_log" "$clt_fixture_fingerprint"
+
+expect_failure \
+  "bounded command timed out after 1s" \
+  "${clt_fixture_dir}/timeout.log" \
+  ruby "$ROOT_DIR/script/support/run_with_timeout.rb" 1 /bin/sleep 3
+
 echo "Release guard fixture tests passed."
-echo "Verified: read-only staging, canonical candidate bytes, immutable artifact ID/digest plus full run provenance, detached Ed25519 clean-account evidence, and an isolated cooperative single-writer publication mutation."
+echo "Verified: read-only staging, source-bound CLT runtime receipts and timeouts, canonical candidate bytes, immutable artifact ID/digest plus full run provenance, detached Ed25519 clean-account evidence, and an isolated cooperative single-writer publication mutation."

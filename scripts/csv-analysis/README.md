@@ -30,3 +30,9 @@ python3 scripts/csv-analysis/focus_block_report.py --csv /path/to/chronicle.csv
 
 Each script has `--help` for options.
 
+
+Run the offline CSV round-trip regression checks:
+
+```sh
+python3 -m unittest discover -s scripts/csv-analysis -p 'test_*.py'
+```

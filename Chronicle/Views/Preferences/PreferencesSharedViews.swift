@@ -106,18 +106,50 @@ struct PreferencesPageLayout<Content: View>: View {
 
 struct PreferencesSectionScrollView<Content: View>: View {
     let content: Content
+    let acceptedScrollTargets: Set<String>
     private let readableContentWidth: CGFloat = 920
+    @AppStorage(PreferencesScrollTarget.defaultsKey) private var requestedScrollTarget = ""
 
-    init(@ViewBuilder content: () -> Content) {
+    init(
+        acceptedScrollTargets: [String] = [],
+        @ViewBuilder content: () -> Content
+    ) {
+        self.acceptedScrollTargets = Set(acceptedScrollTargets)
         self.content = content()
     }
 
     var body: some View {
-        ScrollView(.vertical) {
-            content
-                .frame(maxWidth: readableContentWidth, alignment: .leading)
-                .padding(20)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
+        ScrollViewReader { proxy in
+            ScrollView(.vertical) {
+                content
+                    .frame(maxWidth: readableContentWidth, alignment: .leading)
+                    .padding(20)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            .accessibilityIdentifier("preferences.page.scroll")
+            .onAppear {
+                fulfillScrollRequest(using: proxy, animated: false)
+            }
+            .onChange(of: requestedScrollTarget) { _, _ in
+                fulfillScrollRequest(using: proxy, animated: true)
+            }
+        }
+    }
+
+    private func fulfillScrollRequest(using proxy: ScrollViewProxy, animated: Bool) {
+        let target = requestedScrollTarget
+        guard acceptedScrollTargets.contains(target) else { return }
+
+        DispatchQueue.main.async {
+            if animated {
+                withAnimation { proxy.scrollTo(target, anchor: .top) }
+            } else {
+                proxy.scrollTo(target, anchor: .top)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                guard requestedScrollTarget == target else { return }
+                requestedScrollTarget = ""
+            }
         }
     }
 }

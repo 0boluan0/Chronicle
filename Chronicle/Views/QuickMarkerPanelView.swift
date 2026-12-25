@@ -9,43 +9,71 @@ import Combine
 import SwiftUI
 
 struct QuickMarkerPanelView: View {
-    private enum PendingPanelAction: String, Identifiable {
-        case close
-        case dailyLog
-        case timeline
-
-        var id: String { rawValue }
+    private enum ScrollAnchor {
+        static let composer = "quickMarker.scroll.composer"
     }
 
+    private enum PendingPanelAction {
+        case close
+        case dailyLog
+        case notes
+        case protectedDeparture(DashboardDismissalContinuation)
+    }
+
+    let onDraftChange: (String) -> Void
     let onClose: () -> Void
 
     @EnvironmentObject private var appState: AppState
     @ObservedObject private var reportSettings = ReportSettings.shared
     @ObservedObject private var dailyExportState = DailyLogExportAction.state
-    @AppStorage("dashboard.selectedSection") private var selectedDashboardSectionRaw = DashboardView.Section.defaultSelection.rawValue
     @State private var contextDate = Date()
     @State private var draftText = ""
     @State private var isCloseHovering = false
     @State private var pendingPanelAction: PendingPanelAction?
 
+    init(
+        onDraftChange: @escaping (String) -> Void = { _ in },
+        onClose: @escaping () -> Void
+    ) {
+        self.onDraftChange = onDraftChange
+        self.onClose = onClose
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
             headerSection
 
-            ScrollView {
-                panelWorkspace
-                .padding(.bottom, DesignSystem.Spacing.xs)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    panelWorkspace
+                        .id(ScrollAnchor.composer)
+                        .padding(.bottom, DesignSystem.Spacing.xs)
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("quickMarker.scroll")
+                .onAppear {
+                    resetPanelPresentation(using: proxy)
+                }
+                .onReceive(
+                    NotificationCenter.default.publisher(
+                        for: .chronicleQuickMarkerPanelDidPresent
+                    )
+                ) { _ in
+                    resetPanelPresentation(using: proxy)
+                }
             }
         }
         .padding(DesignSystem.Spacing.lg)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(DesignSystem.Colors.background)
         .onExitCommand(perform: requestClosePanel)
-        .onAppear {
-            contextDate = Date()
-        }
         .onReceive(Self.contextClock) { date in
             contextDate = date
+        }
+        .onAppear {
+            QuickMarkerProtectedDepartureCoordinator.shared.registerDismissalHandler {
+                requestProtectedDeparture($0)
+            }
         }
         .confirmationDialog(
             L("quick_marker.route.unsaved.title"),
@@ -56,7 +84,7 @@ struct QuickMarkerPanelView: View {
                 confirmPendingPanelAction()
             }
             Button(L("actions.cancel"), role: .cancel) {
-                pendingPanelAction = nil
+                cancelPendingPanelAction()
             }
         } message: {
             Text("quick_marker.route.unsaved.message")
@@ -72,9 +100,11 @@ struct QuickMarkerPanelView: View {
 
                 headerCloseButton
             }
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("quickMarker.panelHeaderRow")
 
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("quickMarker.panelHeader")
     }
 
@@ -102,7 +132,10 @@ struct QuickMarkerPanelView: View {
             timestampProvider: { Date() },
             autoFocus: true,
             triggerSource: .hotkey,
-            onDraftChange: { draftText = $0 },
+            onDraftChange: {
+                draftText = $0
+                onDraftChange($0)
+            },
             onSubmit: AppRuntime.isUITestMode ? nil : onClose,
             onCancel: requestClosePanel
         )
@@ -129,6 +162,7 @@ struct QuickMarkerPanelView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("quickMarker.sideRail")
     }
 
@@ -157,6 +191,7 @@ struct QuickMarkerPanelView: View {
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier(accessibilityIdentifier)
     }
 
@@ -166,7 +201,7 @@ struct QuickMarkerPanelView: View {
 
     private var panelHeaderCopy: some View {
         HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-            IconWell(systemImage: "square.and.pencil", tone: .info, accessibilityLabel: L("quick_marker.title"))
+            IconWell(systemImage: "square.and.pencil", tone: .info)
             panelHeaderText
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -253,6 +288,7 @@ struct QuickMarkerPanelView: View {
                 accessibilityIdentifier: "quickMarker.context.dailyLog"
             )
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("quickMarker.context")
     }
 
@@ -293,6 +329,7 @@ struct QuickMarkerPanelView: View {
             RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
                 .stroke(DesignSystem.Colors.separator.opacity(0.28), lineWidth: 1)
         )
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("quickMarker.route")
     }
 
@@ -316,17 +353,34 @@ struct QuickMarkerPanelView: View {
                 .accessibilityIdentifier("quickMarker.route.dailyLogAction")
 
                 Button {
-                    requestOpenTodayTimeline()
+                    requestOpenNotes()
                 } label: {
-                    panelActionLabel(L("quick_marker.status.open_timeline"), systemImage: "clock")
+                    panelActionLabel(L("quick_marker.status.open_notes"), systemImage: "note.text")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .frame(maxWidth: .infinity)
-                .accessibilityIdentifier("quickMarker.route.openTimeline")
+                .accessibilityIdentifier("quickMarker.route.openNotes")
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("quickMarker.route.actions")
+    }
+
+    private func resetPanelPresentation(using proxy: ScrollViewProxy) {
+        contextDate = Date()
+        scrollToComposer(using: proxy)
+
+        // The editor claims focus just after appearing. Reassert the top anchor
+        // once that focus transition settles so a previously compact or scrolled
+        // panel always reopens with the composer in view.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            scrollToComposer(using: proxy)
+        }
+    }
+
+    private func scrollToComposer(using proxy: ScrollViewProxy) {
+        proxy.scrollTo(ScrollAnchor.composer, anchor: .top)
     }
 
     private var unsavedRouteWarning: some View {
@@ -610,10 +664,19 @@ struct QuickMarkerPanelView: View {
             get: { pendingPanelAction != nil },
             set: { isPresented in
                 if !isPresented {
-                    pendingPanelAction = nil
+                    cancelPendingPanelAction()
                 }
             }
         )
+    }
+
+    private func requestProtectedDeparture(
+        _ continuation: DashboardDismissalContinuation
+    ) -> DashboardDismissalRequestResult {
+        guard pendingPanelAction == nil else { return .deny }
+        guard draftHasContext else { return .allow }
+        pendingPanelAction = .protectedDeparture(continuation)
+        return .awaitingConfirmation
     }
 
     private func requestClosePanel() {
@@ -632,12 +695,12 @@ struct QuickMarkerPanelView: View {
         performDailyLogRouteAction()
     }
 
-    private func requestOpenTodayTimeline() {
+    private func requestOpenNotes() {
         guard !draftHasContext else {
-            pendingPanelAction = .timeline
+            pendingPanelAction = .notes
             return
         }
-        openTodayTimeline()
+        openNotes()
     }
 
     private func confirmPendingPanelAction() {
@@ -649,8 +712,18 @@ struct QuickMarkerPanelView: View {
             onClose()
         case .dailyLog:
             performDailyLogRouteAction()
-        case .timeline:
-            openTodayTimeline()
+        case .notes:
+            openNotes()
+        case .protectedDeparture(let continuation):
+            continuation.approve()
+        }
+    }
+
+    private func cancelPendingPanelAction() {
+        guard let action = pendingPanelAction else { return }
+        pendingPanelAction = nil
+        if case .protectedDeparture(let continuation) = action {
+            continuation.cancel()
         }
     }
 
@@ -659,16 +732,13 @@ struct QuickMarkerPanelView: View {
             AppWindowRouter.shared.openDashboard(destination: .integrations)
         } else {
             appState.selectedDate = Date()
-            selectedDashboardSectionRaw = DashboardView.Section.integrations.rawValue
             AppWindowRouter.shared.openDashboard(destination: .integrations)
         }
         onClose()
     }
 
-    private func openTodayTimeline() {
-        appState.selectedDate = Date()
-        selectedDashboardSectionRaw = DashboardView.Section.timeline.rawValue
-        AppWindowRouter.shared.openDashboard(destination: .timeline)
+    private func openNotes() {
+        AppWindowRouter.shared.openDashboard(destination: .notes)
         onClose()
     }
 
@@ -676,12 +746,12 @@ struct QuickMarkerPanelView: View {
         .publish(every: 30, on: .main, in: .common)
         .autoconnect()
 
-    private static let timeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
+    private static var timeFormatter: DateFormatter {
+        let formatter = AppLanguageManager.shared.makeDateFormatter()
         formatter.timeStyle = .short
         formatter.dateStyle = .none
         return formatter
-    }()
+    }
 }
 
 #Preview {

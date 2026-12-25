@@ -5,60 +5,118 @@
 //  Created by Chronicle on 2026/02/25.
 //
 
+import Combine
 import Foundation
 
 final class DiagnosticsPackageService {
     static let shared = DiagnosticsPackageService()
 
     typealias HealthCheckRunner = (@escaping (Result<HealthCheckReport, Error>) -> Void) -> Void
+    typealias HealthReportAugmenter = (
+        _ report: HealthCheckReport,
+        _ reportDestinationHealth: ReportDestinationHealthEvaluation
+    ) -> HealthCheckReport
+    typealias ReportDestinationEvaluator = (
+        _ snapshot: ReportDestinationHealthSnapshot,
+        _ sandboxed: Bool
+    ) -> ReportDestinationHealthEvaluation
+
+    private nonisolated static let defaultReportDestinationQueue = DispatchQueue(
+        label: "com.chronicle.diagnostics.report-destinations",
+        qos: .utility
+    )
 
     private let healthCheckRunner: HealthCheckRunner
-    private let healthReportAugmenter: (HealthCheckReport) -> HealthCheckReport
+    private let healthReportAugmenter: HealthReportAugmenter
+    private let reportSettings: ReportSettings
+    private let reportDestinationEvaluator: ReportDestinationEvaluator
+    private let reportDestinationQueue: DispatchQueue
+    private let isAppSandboxed: Bool
     private let runtimeErrorPresenceProvider: () -> DiagnosticsRuntimeErrorPresence
+    private let archiveRecoveryPresenceProvider: () -> DiagnosticsArchiveRecoveryPresence
     private let nowProvider: () -> Date
 
     init(
         healthCheckRunner: @escaping HealthCheckRunner = { completion in
             DatabaseService.shared.runHealthChecks(completion: completion)
         },
-        healthReportAugmenter: @escaping (HealthCheckReport) -> HealthCheckReport = {
-            HealthCheckService.augmentedReport(from: $0)
+        healthReportAugmenter: @escaping HealthReportAugmenter = { report, destinationHealth in
+            HealthCheckService.augmentedReport(
+                from: report,
+                runtimePerformance: RuntimePerformanceMonitor.shared.currentSnapshot(),
+                reportDestinationHealth: destinationHealth
+            )
         },
+        reportSettings: ReportSettings? = nil,
+        reportDestinationEvaluator: @escaping ReportDestinationEvaluator = { snapshot, sandboxed in
+            ReportDestinationHealthProbe.live.evaluate(
+                snapshot: snapshot,
+                sandboxed: sandboxed
+            )
+        },
+        reportDestinationQueue: DispatchQueue? = nil,
+        isAppSandboxed: Bool = AppRuntime.isAppSandboxed,
         runtimeErrorPresenceProvider: @escaping () -> DiagnosticsRuntimeErrorPresence = {
             DiagnosticsRuntimeErrorPresence(
                 archiveStartupErrorMessage: AppState.shared.archiveStartupErrorMessage,
                 lastDbErrorMessage: AppState.shared.lastDbErrorMessage
             )
         },
+        archiveRecoveryPresenceProvider: @escaping () -> DiagnosticsArchiveRecoveryPresence = {
+            DiagnosticsArchiveRecoveryPresence(
+                observedCount: AppState.shared.archiveRecoveryObservedCount,
+                lastObservedAt: AppState.shared.lastArchiveRecoveryObservedAt,
+                noticePending: AppState.shared.archiveRecoveryNotice != nil
+            )
+        },
         nowProvider: @escaping () -> Date = Date.init
     ) {
         self.healthCheckRunner = healthCheckRunner
         self.healthReportAugmenter = healthReportAugmenter
+        self.reportSettings = reportSettings ?? .shared
+        self.reportDestinationEvaluator = reportDestinationEvaluator
+        self.reportDestinationQueue = reportDestinationQueue ?? Self.defaultReportDestinationQueue
+        self.isAppSandboxed = isAppSandboxed
         self.runtimeErrorPresenceProvider = runtimeErrorPresenceProvider
+        self.archiveRecoveryPresenceProvider = archiveRecoveryPresenceProvider
         self.nowProvider = nowProvider
     }
 
     func buildDiagnosticsJSON(completion: @escaping (Result<Data, Error>) -> Void) {
+        let destinationSnapshot = ReportDestinationHealthSnapshot(
+            dailyBookmark: reportSettings.dailyFolderBookmark,
+            weeklyBookmark: reportSettings.weeklyFolderBookmark
+        )
+        let destinationEvaluator = reportDestinationEvaluator
+        let destinationQueue = reportDestinationQueue
+        let sandboxed = isAppSandboxed
+        let settings = reportSettings
+        let augmenter = healthReportAugmenter
         healthCheckRunner { result in
-            DispatchQueue.main.async {
-                do {
-                    let healthSnapshot: DiagnosticsHealthSnapshot
-                    switch result {
-                    case .success(let report):
-                        let augmented = self.healthReportAugmenter(report)
-                        healthSnapshot = DiagnosticsHealthSnapshot(
-                            checkedAt: Self.iso8601String(for: augmented.checkedAt),
-                            issues: augmented.issues.map {
-                                DiagnosticsHealthIssue(
-                                    severity: $0.severity.rawValue,
-                                    message: $0.message,
-                                    details: DiagnosticsRedaction.redactHomePath(in: $0.details)
-                                )
-                            },
-                            metrics: augmented.metrics
+            switch result {
+            case .success(let report):
+                destinationQueue.async {
+                    let evaluated = destinationEvaluator(
+                        destinationSnapshot,
+                        sandboxed
+                    )
+                    DispatchQueue.main.async {
+                        let reconciled = HealthCheckService.reconcileDestinationHealth(
+                            evaluated,
+                            snapshot: destinationSnapshot,
+                            settings: settings
                         )
-                    case .failure:
-                        healthSnapshot = DiagnosticsHealthSnapshot(
+                        let augmented = augmenter(report, reconciled)
+                        self.finishDiagnostics(
+                            healthSnapshot: Self.healthSnapshot(from: augmented),
+                            completion: completion
+                        )
+                    }
+                }
+            case .failure:
+                DispatchQueue.main.async {
+                    self.finishDiagnostics(
+                        healthSnapshot: DiagnosticsHealthSnapshot(
                             checkedAt: nil,
                             issues: [
                                 DiagnosticsHealthIssue(
@@ -71,22 +129,44 @@ final class DiagnosticsPackageService {
                                 )
                             ],
                             metrics: [:]
-                        )
-                    }
-
-                    let payload = DiagnosticsPayload.make(
-                        health: healthSnapshot,
-                        runtimeErrors: self.runtimeErrorPresenceProvider(),
-                        generatedAt: self.nowProvider()
+                        ),
+                        completion: completion
                     )
-                    let encoder = JSONEncoder()
-                    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-                    let data = try encoder.encode(payload)
-                    completion(.success(data))
-                } catch {
-                    completion(.failure(error))
                 }
             }
+        }
+    }
+
+    private static func healthSnapshot(from report: HealthCheckReport) -> DiagnosticsHealthSnapshot {
+        DiagnosticsHealthSnapshot(
+            checkedAt: iso8601String(for: report.checkedAt),
+            issues: report.issues.map {
+                DiagnosticsHealthIssue(
+                    severity: $0.severity.rawValue,
+                    message: $0.message,
+                    details: DiagnosticsRedaction.redactHomePath(in: $0.details)
+                )
+            },
+            metrics: report.metrics
+        )
+    }
+
+    private func finishDiagnostics(
+        healthSnapshot: DiagnosticsHealthSnapshot,
+        completion: @escaping (Result<Data, Error>) -> Void
+    ) {
+        do {
+            let payload = DiagnosticsPayload.make(
+                health: healthSnapshot,
+                runtimeErrors: runtimeErrorPresenceProvider(),
+                archiveRecovery: archiveRecoveryPresenceProvider(),
+                generatedAt: nowProvider()
+            )
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            completion(.success(try encoder.encode(payload)))
+        } catch {
+            completion(.failure(error))
         }
     }
 
@@ -119,17 +199,38 @@ struct FeedbackBundleResult {
     let diagnosticsURL: URL
 }
 
-final class FeedbackBundleService {
+enum FeedbackBundleError: Error, Equatable {
+    case cancelled
+}
+
+final class FeedbackBundleService: ObservableObject {
     static let shared = FeedbackBundleService()
 
+    @Published private(set) var isCreating = false
+
+    private typealias Completion = (Result<FeedbackBundleResult, Error>) -> Void
+
+    private struct ActiveCreation {
+        let id: UUID
+        let completion: Completion
+        let criticalOperation: ArchiveCriticalOperationCoordinator.Lease
+        var baseFolderURL: URL?
+        var cleanupFolderURL: URL?
+    }
+
     private let diagnosticsService: DiagnosticsPackageService
+    private let archiveCriticalOperationCoordinator: ArchiveCriticalOperationCoordinator
     private let baseFolderProvider: () -> URL
     private let nowProvider: () -> Date
     private let fileManager: FileManager
     private let queue: DispatchQueue
+    private let stagingFolderDidCreate: ((URL) -> Void)?
+    private let stateLock = NSLock()
+    private var activeCreation: ActiveCreation?
 
     init(
         diagnosticsService: DiagnosticsPackageService = .shared,
+        archiveCriticalOperationCoordinator: ArchiveCriticalOperationCoordinator = .shared,
         baseFolderProvider: @escaping () -> URL = {
             URL(fileURLWithPath: DatabaseService.shared.databasePath)
                 .deletingLastPathComponent()
@@ -137,56 +238,275 @@ final class FeedbackBundleService {
         },
         nowProvider: @escaping () -> Date = Date.init,
         fileManager: FileManager = .default,
-        queue: DispatchQueue = DispatchQueue(label: "com.chronicle.feedback-bundle", qos: .utility)
+        queue: DispatchQueue = DispatchQueue(label: "com.chronicle.feedback-bundle", qos: .utility),
+        stagingFolderDidCreate: ((URL) -> Void)? = nil
     ) {
         self.diagnosticsService = diagnosticsService
+        self.archiveCriticalOperationCoordinator = archiveCriticalOperationCoordinator
         self.baseFolderProvider = baseFolderProvider
         self.nowProvider = nowProvider
         self.fileManager = fileManager
         self.queue = queue
+        self.stagingFolderDidCreate = stagingFolderDidCreate
     }
 
-    func createBundle(completion: @escaping (Result<FeedbackBundleResult, Error>) -> Void) {
+    @discardableResult
+    func createBundle(completion: @escaping (Result<FeedbackBundleResult, Error>) -> Void) -> Bool {
+        let creationID = UUID()
+        guard let criticalOperation = archiveCriticalOperationCoordinator.begin(
+            .feedbackBundleCreation
+        ) else {
+            return false
+        }
+        let admitted = withStateLock {
+            guard activeCreation == nil else { return false }
+            activeCreation = ActiveCreation(
+                id: creationID,
+                completion: completion,
+                criticalOperation: criticalOperation,
+                baseFolderURL: nil,
+                cleanupFolderURL: nil
+            )
+            return true
+        }
+        guard admitted else {
+            criticalOperation.finish()
+            return false
+        }
+
+        reconcilePublishedState()
         diagnosticsService.buildDiagnosticsJSON { result in
-            switch result {
-            case .failure(let error):
-                completion(.failure(error))
-            case .success(let diagnosticsData):
-                self.queue.async {
-                    do {
-                        let date = self.nowProvider()
-                        let baseFolder = self.baseFolderProvider()
-                        try self.fileManager.createDirectory(at: baseFolder, withIntermediateDirectories: true)
+            self.handleDiagnosticsResult(result, creationID: creationID)
+        }
+        return true
+    }
 
-                        let bundleFolder = baseFolder.appendingPathComponent(
-                            "feedback-\(Self.bundleTimestampFormatter.string(from: date))",
-                            isDirectory: true
-                        )
-                        try self.fileManager.createDirectory(at: bundleFolder, withIntermediateDirectories: true)
+    @discardableResult
+    func cancelBundleCreation() -> Bool {
+        guard let creation = takeActiveCreation() else { return false }
+        reconcilePublishedState()
 
-                        let diagnosticsURL = bundleFolder.appendingPathComponent(
-                            DiagnosticsPackageService.defaultFileName(for: date)
-                        )
-                        try diagnosticsData.write(to: diagnosticsURL, options: .atomic)
+        // Always retire cancellation on the writer queue. A writer may already have passed an
+        // active-ID check without recording its staging directory yet; releasing the archive
+        // lease on the caller queue would let wipe run while that writer can still create paths.
+        queue.async {
+            if let baseFolderURL = creation.baseFolderURL,
+               let cleanupFolderURL = creation.cleanupFolderURL {
+                self.removeCreatedBundleDirectory(
+                    cleanupFolderURL,
+                    from: baseFolderURL
+                )
+            }
+            self.deliver(
+                .failure(FeedbackBundleError.cancelled),
+                to: creation.completion,
+                criticalOperation: creation.criticalOperation
+            )
+        }
+        return true
+    }
 
-                        let templateURL = bundleFolder.appendingPathComponent("feedback.md")
-                        let template = Self.feedbackTemplate(
-                            date: date,
-                            diagnosticsFileName: diagnosticsURL.lastPathComponent
-                        )
-                        try template.write(to: templateURL, atomically: true, encoding: .utf8)
-
-                        completion(.success(FeedbackBundleResult(
-                            folderURL: bundleFolder,
-                            templateURL: templateURL,
-                            diagnosticsURL: diagnosticsURL
-                        )))
-                    } catch {
-                        completion(.failure(error))
-                    }
-                }
+    private func handleDiagnosticsResult(
+        _ result: Result<Data, Error>,
+        creationID: UUID
+    ) {
+        guard creationIsActive(creationID) else { return }
+        switch result {
+        case .failure(let error):
+            finishCreation(creationID: creationID, result: .failure(error))
+        case .success(let diagnosticsData):
+            queue.async {
+                self.writeBundle(diagnosticsData: diagnosticsData, creationID: creationID)
             }
         }
+    }
+
+    private func writeBundle(diagnosticsData: Data, creationID: UUID) {
+        guard creationIsActive(creationID) else { return }
+
+        var baseFolderURL: URL?
+        var cleanupFolderURL: URL?
+        do {
+            let date = nowProvider()
+            let baseFolder = baseFolderProvider().standardizedFileURL
+            baseFolderURL = baseFolder
+            try fileManager.createDirectory(at: baseFolder, withIntermediateDirectories: true)
+            guard creationIsActive(creationID) else { return }
+
+            let stagingFolder = baseFolder.appendingPathComponent(
+                ".feedback-bundle-\(creationID.uuidString.lowercased()).tmp",
+                isDirectory: true
+            )
+            try fileManager.createDirectory(at: stagingFolder, withIntermediateDirectories: false)
+            cleanupFolderURL = stagingFolder
+            guard recordCleanupFolder(
+                stagingFolder,
+                baseFolderURL: baseFolder,
+                creationID: creationID
+            ) else {
+                removeCreatedBundleDirectory(stagingFolder, from: baseFolder)
+                return
+            }
+
+            stagingFolderDidCreate?(stagingFolder)
+            guard creationIsActive(creationID) else {
+                removeCreatedBundleDirectory(stagingFolder, from: baseFolder)
+                return
+            }
+
+            let diagnosticsFileName = DiagnosticsPackageService.defaultFileName(for: date)
+            let stagedDiagnosticsURL = stagingFolder.appendingPathComponent(diagnosticsFileName)
+            try diagnosticsData.write(to: stagedDiagnosticsURL, options: .atomic)
+            guard creationIsActive(creationID) else {
+                removeCreatedBundleDirectory(stagingFolder, from: baseFolder)
+                return
+            }
+
+            let stagedTemplateURL = stagingFolder.appendingPathComponent("feedback.md")
+            let template = Self.feedbackTemplate(
+                date: date,
+                diagnosticsFileName: diagnosticsFileName
+            )
+            try template.write(to: stagedTemplateURL, atomically: true, encoding: .utf8)
+            guard creationIsActive(creationID) else {
+                removeCreatedBundleDirectory(stagingFolder, from: baseFolder)
+                return
+            }
+
+            let bundleFolder = baseFolder.appendingPathComponent(
+                "feedback-\(Self.bundleTimestampFormatter.string(from: date))-\(creationID.uuidString.prefix(8).lowercased())",
+                isDirectory: true
+            )
+            try fileManager.moveItem(at: stagingFolder, to: bundleFolder)
+            cleanupFolderURL = bundleFolder
+            guard recordCleanupFolder(
+                bundleFolder,
+                baseFolderURL: baseFolder,
+                creationID: creationID
+            ) else {
+                removeCreatedBundleDirectory(bundleFolder, from: baseFolder)
+                return
+            }
+            guard creationIsActive(creationID) else {
+                removeCreatedBundleDirectory(bundleFolder, from: baseFolder)
+                return
+            }
+
+            finishCreation(
+                creationID: creationID,
+                result: .success(
+                    FeedbackBundleResult(
+                        folderURL: bundleFolder,
+                        templateURL: bundleFolder.appendingPathComponent("feedback.md"),
+                        diagnosticsURL: bundleFolder.appendingPathComponent(diagnosticsFileName)
+                    )
+                )
+            )
+        } catch {
+            if let baseFolderURL, let cleanupFolderURL {
+                removeCreatedBundleDirectory(cleanupFolderURL, from: baseFolderURL)
+            }
+            finishCreation(creationID: creationID, result: .failure(error))
+        }
+    }
+
+    private func finishCreation(
+        creationID: UUID,
+        result: Result<FeedbackBundleResult, Error>
+    ) {
+        guard let creation = takeActiveCreation(matching: creationID) else { return }
+        reconcilePublishedState()
+        deliver(
+            result,
+            to: creation.completion,
+            criticalOperation: creation.criticalOperation
+        )
+    }
+
+    private func recordCleanupFolder(
+        _ cleanupFolderURL: URL,
+        baseFolderURL: URL,
+        creationID: UUID
+    ) -> Bool {
+        withStateLock {
+            guard var creation = activeCreation, creation.id == creationID else { return false }
+            creation.baseFolderURL = baseFolderURL
+            creation.cleanupFolderURL = cleanupFolderURL
+            activeCreation = creation
+            return true
+        }
+    }
+
+    private func creationIsActive(_ creationID: UUID) -> Bool {
+        withStateLock { activeCreation?.id == creationID }
+    }
+
+    private func takeActiveCreation(matching creationID: UUID? = nil) -> ActiveCreation? {
+        withStateLock {
+            guard let creation = activeCreation else { return nil }
+            if let creationID, creation.id != creationID { return nil }
+            activeCreation = nil
+            return creation
+        }
+    }
+
+    private func reconcilePublishedState() {
+        let update = {
+            let hasActiveCreation = self.withStateLock { self.activeCreation != nil }
+            if self.isCreating != hasActiveCreation {
+                self.isCreating = hasActiveCreation
+            }
+        }
+        if Thread.isMainThread {
+            update()
+        } else {
+            DispatchQueue.main.async(execute: update)
+        }
+    }
+
+    private func deliver(
+        _ result: Result<FeedbackBundleResult, Error>,
+        to completion: @escaping Completion,
+        criticalOperation: ArchiveCriticalOperationCoordinator.Lease
+    ) {
+        let completeAndRelease = {
+            defer { criticalOperation.finish() }
+            completion(result)
+        }
+        if Thread.isMainThread {
+            completeAndRelease()
+        } else {
+            DispatchQueue.main.async(execute: completeAndRelease)
+        }
+    }
+
+    private func removeCreatedBundleDirectory(_ folderURL: URL, from baseFolderURL: URL) {
+        let normalizedBase = baseFolderURL.standardizedFileURL
+        let normalizedFolder = folderURL.standardizedFileURL
+        let folderName = normalizedFolder.lastPathComponent
+        guard normalizedFolder.deletingLastPathComponent() == normalizedBase,
+              folderName.hasPrefix(".feedback-bundle-") || folderName.hasPrefix("feedback-") else {
+            AppLogger.log(
+                "Refusing to remove an unrecognized feedback-bundle path: \(folderURL.path)",
+                category: "support"
+            )
+            return
+        }
+        guard fileManager.fileExists(atPath: normalizedFolder.path) else { return }
+        do {
+            try fileManager.removeItem(at: normalizedFolder)
+        } catch {
+            AppLogger.log(
+                "Feedback-bundle cleanup failed: \(error.localizedDescription)",
+                category: "support"
+            )
+        }
+    }
+
+    private func withStateLock<T>(_ body: () -> T) -> T {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return body()
     }
 
     private static func feedbackTemplate(date: Date, diagnosticsFileName: String) -> String {
@@ -272,6 +592,21 @@ struct DiagnosticsRuntimeErrorPresence: Equatable {
     }
 }
 
+/// Non-content evidence that automatic rollback occurred. Opaque transaction
+/// IDs, local paths, validation errors, and retained archive bytes never cross
+/// the diagnostics boundary.
+struct DiagnosticsArchiveRecoveryPresence: Equatable {
+    let observedCount: Int
+    let lastObservedAt: Date?
+    let noticePending: Bool
+
+    init(observedCount: Int, lastObservedAt: Date?, noticePending: Bool) {
+        self.observedCount = max(0, observedCount)
+        self.lastObservedAt = lastObservedAt
+        self.noticePending = noticePending
+    }
+}
+
 private struct DiagnosticsPayload: Codable {
     let generatedAt: String
     let app: DiagnosticsAppSnapshot
@@ -283,6 +618,7 @@ private struct DiagnosticsPayload: Codable {
     static func make(
         health: DiagnosticsHealthSnapshot,
         runtimeErrors: DiagnosticsRuntimeErrorPresence,
+        archiveRecovery: DiagnosticsArchiveRecoveryPresence,
         generatedAt: Date
     ) -> DiagnosticsPayload {
         let appState = AppState.shared
@@ -334,6 +670,12 @@ private struct DiagnosticsPayload: Codable {
                 idleSeconds: appState.idleSeconds,
                 archiveStartupErrorRecorded: runtimeErrors.archiveStartupErrorRecorded,
                 databaseErrorRecorded: runtimeErrors.databaseErrorRecorded,
+                archiveRecoveryRecorded: archiveRecovery.observedCount > 0,
+                archiveRecoveryCount: archiveRecovery.observedCount,
+                archiveRecoveryLastObservedAt: archiveRecovery.lastObservedAt.map {
+                    DiagnosticsPackageService.iso8601String(for: $0)
+                },
+                archiveRecoveryNoticePending: archiveRecovery.noticePending,
                 dbWriteBacklog: appState.runtimePerformance.dbWriteBacklog,
                 dbWriteLastLatencyMs: appState.runtimePerformance.dbWriteLastLatencyMs,
                 dbWriteAverageLatencyMs: appState.runtimePerformance.dbWriteAverageLatencyMs,
@@ -398,6 +740,10 @@ private struct DiagnosticsRuntimeSnapshot: Codable {
     let idleSeconds: Int
     let archiveStartupErrorRecorded: Bool
     let databaseErrorRecorded: Bool
+    let archiveRecoveryRecorded: Bool
+    let archiveRecoveryCount: Int
+    let archiveRecoveryLastObservedAt: String?
+    let archiveRecoveryNoticePending: Bool
     let dbWriteBacklog: Int
     let dbWriteLastLatencyMs: Int
     let dbWriteAverageLatencyMs: Int

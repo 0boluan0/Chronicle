@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import sys
 from collections import defaultdict
 
 
@@ -40,12 +41,13 @@ def main() -> None:
             total_active += duration
 
     ordered = sorted(tag_seconds.items(), key=lambda item: item[1], reverse=True)
-    print("tag,sessions,active_hours,share_percent")
+    writer = csv.writer(sys.stdout, lineterminator="\n")
+    writer.writerow(["tag", "sessions", "active_hours", "share_percent"])
     for tag_name, seconds in ordered[: max(1, args.top)]:
         sessions = tag_sessions[tag_name]
         hours = seconds / 3600.0
         share = (seconds / total_active * 100.0) if total_active else 0.0
-        print(f"{tag_name},{sessions},{hours:.2f},{share:.1f}")
+        writer.writerow([tag_name, sessions, f"{hours:.2f}", f"{share:.1f}"])
 
 
 if __name__ == "__main__":

@@ -3,19 +3,19 @@
 ## Commands
 
 ```bash
-bash /Users/fengyihang/Chronicle/Chronicle/ops/ai-pipeline/orchestrator/orchestrator.sh start
-bash /Users/fengyihang/Chronicle/Chronicle/ops/ai-pipeline/orchestrator/orchestrator.sh start --attach
-bash /Users/fengyihang/Chronicle/Chronicle/ops/ai-pipeline/orchestrator/orchestrator.sh status
-bash /Users/fengyihang/Chronicle/Chronicle/ops/ai-pipeline/orchestrator/orchestrator.sh stop
-bash /Users/fengyihang/Chronicle/Chronicle/ops/ai-pipeline/orchestrator/orchestrator.sh resume
-bash /Users/fengyihang/Chronicle/Chronicle/ops/ai-pipeline/orchestrator/orchestrator.sh monitor
+bash ops/ai-pipeline/orchestrator/orchestrator.sh start
+bash ops/ai-pipeline/orchestrator/orchestrator.sh start --attach
+bash ops/ai-pipeline/orchestrator/orchestrator.sh status
+bash ops/ai-pipeline/orchestrator/orchestrator.sh stop
+bash ops/ai-pipeline/orchestrator/orchestrator.sh resume
+bash ops/ai-pipeline/orchestrator/orchestrator.sh monitor
 ```
 
 ## Dry Run
 
 ```bash
-bash /Users/fengyihang/Chronicle/Chronicle/ops/ai-pipeline/orchestrator/orchestrator.sh start --dry-run
-bash /Users/fengyihang/Chronicle/Chronicle/ops/ai-pipeline/orchestrator/orchestrator.sh start --dry-run --attach
+bash ops/ai-pipeline/orchestrator/orchestrator.sh start --dry-run
+bash ops/ai-pipeline/orchestrator/orchestrator.sh start --dry-run --attach
 ```
 
 ## Real-Time Monitor
@@ -24,16 +24,16 @@ Recommended workflow:
 
 ```bash
 # Terminal 1
-bash /Users/fengyihang/Chronicle/Chronicle/ops/ai-pipeline/orchestrator/orchestrator.sh start
+bash ops/ai-pipeline/orchestrator/orchestrator.sh start
 
 # Terminal 2
-bash /Users/fengyihang/Chronicle/Chronicle/ops/ai-pipeline/orchestrator/orchestrator.sh monitor
+bash ops/ai-pipeline/orchestrator/orchestrator.sh monitor
 ```
 
 You can also attach immediately:
 
 ```bash
-bash /Users/fengyihang/Chronicle/Chronicle/ops/ai-pipeline/orchestrator/orchestrator.sh start --attach
+bash ops/ai-pipeline/orchestrator/orchestrator.sh start --attach
 ```
 
 Monitor hotkeys:

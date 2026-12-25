@@ -45,27 +45,24 @@ enum TimeFormatters {
         return hourFormatter.string(from: date)
     }
 
-    private static let timeWithSecondsFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm:ss"
-        formatter.locale = Locale.current
+    private static var timeWithSecondsFormatter: DateFormatter {
+        let formatter = AppLanguageManager.shared.makeDateFormatter()
+        formatter.setLocalizedDateFormatFromTemplate("j:mm:ss")
         formatter.timeZone = TimeZone.current
         return formatter
-    }()
+    }
 
-    private static let timeWithoutSecondsFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm"
-        formatter.locale = Locale.current
+    private static var timeWithoutSecondsFormatter: DateFormatter {
+        let formatter = AppLanguageManager.shared.makeDateFormatter()
+        formatter.setLocalizedDateFormatFromTemplate("j:mm")
         formatter.timeZone = TimeZone.current
         return formatter
-    }()
+    }
 
-    private static let hourFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:00"
-        formatter.locale = Locale.current
+    private static var hourFormatter: DateFormatter {
+        let formatter = AppLanguageManager.shared.makeDateFormatter()
+        formatter.setLocalizedDateFormatFromTemplate("j")
         formatter.timeZone = TimeZone.current
         return formatter
-    }()
+    }
 }

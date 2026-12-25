@@ -10,16 +10,14 @@ import SwiftUI
 
 struct SupportPreferencesView: View {
     @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var languageManager: AppLanguageManager
     @ObservedObject private var healthCheck = HealthCheckService.shared
+    @ObservedObject private var feedbackBundleService = FeedbackBundleService.shared
 
     @State private var readinessStatus: StatusMessage?
     @State private var identityStatus: StatusMessage?
-    @State private var actionsStatus: StatusMessage?
     @State private var docsStatus: StatusMessage?
     @State private var feedbackStatus: StatusMessage?
-    @State private var releaseSafetyStatus: StatusMessage?
-    @State private var updateChannelStatus: StatusMessage?
-    @State private var isCreatingFeedbackBundle = false
     @State private var hasTrackedOpen = false
     @State private var showHealthReport = false
     @AppStorage("preferences.support.openHealthReport") private var shouldOpenHealthReport = false
@@ -28,7 +26,10 @@ struct SupportPreferencesView: View {
     private let dataSafetyGuideURL = URL(string: "https://github.com/0boluan0/Chronicle/blob/main/docs/data-safety.md")!
     private let migrationGuideURL = URL(string: "https://github.com/0boluan0/Chronicle/blob/main/docs/migrations-and-upgrades.md")!
     private let privacyPermissionsGuideURL = URL(string: "https://github.com/0boluan0/Chronicle/blob/main/docs/privacy-and-permissions.md")!
-    private let releaseChecklistURL = URL(string: "https://github.com/0boluan0/Chronicle/blob/main/docs/stable-release-checklist.md")!
+
+    private var isCreatingFeedbackBundle: Bool {
+        feedbackBundleService.isCreating
+    }
 
     var body: some View {
         PreferencesPageLayout(
@@ -62,36 +63,66 @@ struct SupportPreferencesView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            releaseSafetySection
-
-            updateChannelSection
-
             SectionCard(title: "support.identity.title") {
                 VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
                     supportStatusHeader(
-                        systemImage: "shippingbox",
-                        tone: .neutral,
+                        systemImage: "arrow.down.app",
+                        tone: .info,
                         title: String(format: L("support.identity.version"), versionString),
                         detail: L("support.identity.detail"),
+                        status: L("support.identity.update_status"),
+                        statusIcon: "hand.tap",
                         accessibilityIdentifier: "support.identity.header"
-                    ) {
-                        HStack(spacing: DesignSystem.Spacing.sm) {
-                            Button {
-                                copyIdentitySummary()
-                            } label: {
-                                supportActionLabel(L("support.identity.copy_summary"), systemImage: "doc.on.doc")
-                            }
-                            .buttonStyle(.bordered)
-                            .accessibilityIdentifier("support.identity.copySummary")
+                    )
 
-                            Button {
-                                openAppSupportFolder(target: .identity)
-                            } label: {
-                                supportActionLabel(L("support.actions.open_app_support"), systemImage: "folder")
-                            }
-                            .buttonStyle(.bordered)
+                    Divider()
+
+                    responsiveActionGroup {
+                        Button {
+                            TelemetryService.shared.increment("check_updates_opened")
+                            open(
+                                url: releasesPageURL,
+                                target: .identity,
+                                successKey: "support.status.opened_releases",
+                                failureKey: "support.status.open_failed_url"
+                            )
+                        } label: {
+                            supportActionLabel(L("support.actions.check_updates"), systemImage: "arrow.down.circle")
                         }
+                        .buttonStyle(.borderedProminent)
+                        .tint(DesignSystem.Colors.accentSkyBlue)
+                        .accessibilityIdentifier("support.identity.checkUpdates")
+
+                        Button {
+                            open(
+                                url: migrationGuideURL,
+                                target: .identity,
+                                successKey: "support.status.opened_migration_guide",
+                                failureKey: "support.status.open_failed_url"
+                            )
+                        } label: {
+                            supportActionLabel(L("support.identity.open_upgrade_guide"), systemImage: "arrow.triangle.2.circlepath")
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("support.identity.openUpgradeGuide")
+
+                        Button {
+                            copyIdentitySummary()
+                        } label: {
+                            supportActionLabel(L("support.identity.copy_summary"), systemImage: "doc.on.doc")
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("support.identity.copySummary")
+
+                        Button {
+                            openAppSupportFolder(target: .identity)
+                        } label: {
+                            supportActionLabel(L("support.actions.open_app_support"), systemImage: "folder")
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("support.identity.openDataFolder")
                     }
+                    .accessibilityIdentifier("support.identity.actions")
 
                     DisclosureGroup {
                         VStack(alignment: .leading, spacing: 8) {
@@ -105,61 +136,6 @@ struct SupportPreferencesView: View {
                     }
 
                     StatusBannerView(status: identityStatus, accessibilityIdentifier: "support.identityStatus")
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            SectionCard(title: "support.actions.title") {
-                VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                    supportStatusHeader(
-                        systemImage: "arrow.down.circle",
-                        tone: .info,
-                        title: L("support.actions.heading"),
-                        detail: L("support.actions.detail"),
-                        status: L("support.actions.status"),
-                        statusIcon: "safari",
-                        accessibilityIdentifier: "support.actions.header"
-                    )
-
-                    Divider()
-
-                    responsiveActionGroup {
-                        Button {
-                            TelemetryService.shared.increment("check_updates_opened")
-                            open(
-                                url: releasesPageURL,
-                                target: .actions,
-                                successKey: "support.status.opened_releases",
-                                failureKey: "support.status.open_failed_url"
-                            )
-                        } label: {
-                            supportActionLabel(L("support.actions.check_updates"), systemImage: "arrow.down.circle")
-                        }
-                        .buttonStyle(.bordered)
-
-                        Button {
-                            TelemetryService.shared.increment("releases_page_opened")
-                            open(
-                                url: releasesPageURL,
-                                target: .actions,
-                                successKey: "support.status.opened_releases",
-                                failureKey: "support.status.open_failed_url"
-                            )
-                        } label: {
-                            supportActionLabel(L("support.actions.open_releases"), systemImage: "safari")
-                        }
-                        .buttonStyle(.bordered)
-
-                        Button {
-                            openAppSupportFolder(target: .actions)
-                        } label: {
-                            supportActionLabel(L("support.actions.open_app_support"), systemImage: "folder")
-                        }
-                        .buttonStyle(.bordered)
-                    }
-                    .accessibilityIdentifier("support.actions.group")
-
-                    StatusBannerView(status: actionsStatus, accessibilityIdentifier: "support.actionsStatus")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -199,7 +175,7 @@ struct SupportPreferencesView: View {
                                 failureKey: "support.status.open_failed_url"
                             )
                         } label: {
-                            supportActionLabel(L("privacy.open_migration_guide"), systemImage: "arrow.triangle.2.circlepath")
+                            supportActionLabel(L("support.identity.open_upgrade_guide"), systemImage: "arrow.triangle.2.circlepath")
                         }
                         .buttonStyle(.bordered)
 
@@ -268,6 +244,8 @@ struct SupportPreferencesView: View {
                 showHealthReport = false
             }
             .environmentObject(appState)
+            .environmentObject(languageManager)
+            .environment(\.locale, languageManager.currentLocale)
         }
     }
 
@@ -352,245 +330,6 @@ struct SupportPreferencesView: View {
         )
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(accessibilityIdentifier)
-    }
-
-    private var releaseSafetySection: some View {
-        SectionCard(title: "support.release_safety.title") {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                supportStatusHeader(
-                    systemImage: "arrow.triangle.2.circlepath",
-                    tone: releaseSafetyTone,
-                    title: L("support.release_safety.heading"),
-                    detail: L("support.release_safety.detail"),
-                    status: releaseSafetyStatusText,
-                    statusIcon: releaseSafetyStatusIconName,
-                    accessibilityIdentifier: "support.releaseSafety.header"
-                )
-
-                Divider()
-
-                supportUpdateTrustFacts(accessibilityPrefix: "support.releaseSafety.facts")
-
-                responsiveActionGroup {
-                    releaseSafetyHealthAction
-
-                    Button {
-                        open(
-                            url: dataSafetyGuideURL,
-                            target: .releaseSafety,
-                            successKey: "support.status.opened_data_safety_guide",
-                            failureKey: "support.status.open_failed_url"
-                        )
-                    } label: {
-                        supportActionLabel(L("support.release_safety.open_data_safety"), systemImage: "lock.shield")
-                    }
-                    .buttonStyle(.bordered)
-                    .accessibilityIdentifier("support.releaseSafety.openDataSafety")
-
-                    Button {
-                        TelemetryService.shared.increment("check_updates_opened")
-                        open(
-                            url: releasesPageURL,
-                            target: .releaseSafety,
-                            successKey: "support.status.opened_releases",
-                            failureKey: "support.status.open_failed_url"
-                        )
-                    } label: {
-                        supportActionLabel(L("support.release_safety.open_latest"), systemImage: "arrow.down.circle")
-                    }
-                    .buttonStyle(.bordered)
-                    .accessibilityIdentifier("support.releaseSafety.openLatest")
-                }
-                .accessibilityIdentifier("support.releaseSafety.actions")
-
-                StatusBannerView(status: releaseSafetyStatus, accessibilityIdentifier: "support.releaseSafetyStatus")
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .accessibilityIdentifier("support.releaseSafety")
-    }
-
-    private var updateChannelSection: some View {
-        SectionCard(title: "support.update_channel.title") {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                supportStatusHeader(
-                    systemImage: "arrow.down.app",
-                    tone: .info,
-                    title: L("support.update_channel.heading"),
-                    detail: L("support.update_channel.detail"),
-                    status: L("support.update_channel.status"),
-                    statusIcon: "hand.tap",
-                    accessibilityIdentifier: "support.updateChannel.header"
-                )
-
-                Divider()
-
-                supportUpdateTrustFacts(accessibilityPrefix: "support.updateChannel.facts")
-
-                VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                    updateChannelPrimaryActions
-                    updateChannelSecondaryActions
-                }
-                .accessibilityIdentifier("support.updateChannel.actions")
-
-                StatusBannerView(status: updateChannelStatus, accessibilityIdentifier: "support.updateChannelStatus")
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .accessibilityIdentifier("support.updateChannel")
-    }
-
-    private var updateChannelPrimaryActions: some View {
-        ActionButtonGrid(minimumItemWidth: 188, spacing: DesignSystem.Spacing.sm) {
-            Button {
-                TelemetryService.shared.increment("check_updates_opened")
-                open(
-                    url: releasesPageURL,
-                    target: .updateChannel,
-                    successKey: "support.status.opened_releases",
-                    failureKey: "support.status.open_failed_url"
-                )
-            } label: {
-                supportActionLabel(L("support.update_channel.open_latest"), systemImage: "arrow.down.circle")
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(DesignSystem.Colors.accentSkyBlue)
-            .accessibilityIdentifier("support.updateChannel.openLatest")
-
-            Button {
-                open(
-                    url: releaseChecklistURL,
-                    target: .updateChannel,
-                    successKey: "support.status.opened_release_checklist",
-                    failureKey: "support.status.open_failed_url"
-                )
-            } label: {
-                supportActionLabel(L("support.update_channel.open_release_checklist"), systemImage: "checklist.checked")
-            }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("support.updateChannel.openReleaseChecklist")
-
-            Button {
-                copyUpdateChecklist()
-            } label: {
-                supportActionLabel(L("support.update_channel.copy_checklist"), systemImage: "doc.on.doc")
-            }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("support.updateChannel.copyChecklist")
-        }
-        .accessibilityIdentifier("support.updateChannel.primaryActions")
-    }
-
-    private var updateChannelSecondaryActions: some View {
-        ActionButtonGrid(minimumItemWidth: 188, spacing: DesignSystem.Spacing.sm) {
-            Button {
-                open(
-                    url: migrationGuideURL,
-                    target: .updateChannel,
-                    successKey: "support.status.opened_migration_guide",
-                    failureKey: "support.status.open_failed_url"
-                )
-            } label: {
-                supportActionLabel(L("support.update_channel.open_upgrade_guide"), systemImage: "arrow.triangle.2.circlepath")
-            }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("support.updateChannel.openUpgradeGuide")
-
-            Button {
-                showHealthReport = true
-            } label: {
-                supportActionLabel(L("support.release_safety.open_health"), systemImage: "stethoscope")
-            }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("support.updateChannel.openHealth")
-
-            Button {
-                open(
-                    url: releasesPageURL,
-                    target: .updateChannel,
-                    successKey: "support.status.opened_releases",
-                    failureKey: "support.status.open_failed_url"
-                )
-            } label: {
-                supportActionLabel(L("support.update_channel.open_release_archive"), systemImage: "clock.arrow.circlepath")
-            }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("support.updateChannel.openReleaseArchive")
-        }
-        .accessibilityIdentifier("support.updateChannel.secondaryActions")
-    }
-
-    private func supportUpdateTrustFacts(accessibilityPrefix: String) -> some View {
-        LazyVGrid(
-            columns: adaptiveColumns(minimum: 160, spacing: DesignSystem.Spacing.sm),
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.sm
-        ) {
-            supportFact(
-                titleKey: "support.update_channel.facts.trigger_title",
-                value: L("support.update_channel.facts.trigger_value"),
-                systemImage: "hand.tap",
-                tone: .info,
-                accessibilityIdentifier: "\(accessibilityPrefix).trigger"
-            )
-
-            supportFact(
-                titleKey: "support.update_channel.facts.verify_title",
-                value: L("support.update_channel.facts.verify_value"),
-                systemImage: "checkmark.shield",
-                tone: .success,
-                accessibilityIdentifier: "\(accessibilityPrefix).verify"
-            )
-
-            supportFact(
-                titleKey: "support.update_channel.facts.recovery_title",
-                value: L("support.update_channel.facts.recovery_value"),
-                systemImage: "clock.arrow.circlepath",
-                tone: .warning,
-                accessibilityIdentifier: "\(accessibilityPrefix).recovery"
-            )
-
-            supportFact(
-                titleKey: "support.update_channel.candidate_title",
-                value: L("support.update_channel.candidate_status"),
-                systemImage: "flag",
-                tone: .warning,
-                accessibilityIdentifier: "\(accessibilityPrefix).candidate"
-            )
-        }
-        .accessibilityIdentifier(accessibilityPrefix)
-    }
-
-    @ViewBuilder
-    private var releaseSafetyHealthAction: some View {
-        switch readinessState {
-        case .notRun, .failed:
-            Button {
-                healthCheck.runQuickChecks()
-            } label: {
-                supportActionLabel(L("support.release_safety.run_check"), systemImage: "stethoscope")
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(DesignSystem.Colors.accentSkyBlue)
-            .disabled(healthCheck.isRunning)
-            .accessibilityIdentifier("support.releaseSafety.runCheck")
-        case .running:
-            Button {} label: {
-                supportProgressActionLabel(L("popover.self_check.running"))
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(true)
-            .accessibilityIdentifier("support.releaseSafety.running")
-        case .blocked, .attention, .ready:
-            Button {
-                showHealthReport = true
-            } label: {
-                supportActionLabel(L("support.release_safety.open_health"), systemImage: "doc.text.magnifyingglass")
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(DesignSystem.Colors.accentSkyBlue)
-            .accessibilityIdentifier("support.releaseSafety.openHealth")
-        }
     }
 
     private var supportPackageTrustRow: some View {
@@ -824,31 +563,6 @@ struct SupportPreferencesView: View {
         return "\(shortVersion) (\(buildVersion))"
     }
 
-    private func copyUpdateChecklist() {
-        TelemetryService.shared.increment("update_checklist_copied")
-
-        let checklist = [
-            String(format: L("support.update_channel.checklist.current"), versionString),
-            L("support.update_channel.checklist.source"),
-            releasesPageURL.absoluteString,
-            L("support.update_channel.checklist.verify"),
-            L("support.update_channel.checklist.release_notes"),
-            L("support.update_channel.checklist.release_checklist"),
-            releaseChecklistURL.absoluteString,
-            L("support.update_channel.checklist.first_launch"),
-            L("support.update_channel.checklist.backup"),
-            L("support.update_channel.checklist.health")
-        ].joined(separator: "\n")
-
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        if pasteboard.setString(checklist, forType: .string) {
-            updateChannelStatus = StatusMessage(text: L("support.update_channel.checklist_copied"), isError: false)
-        } else {
-            updateChannelStatus = StatusMessage(text: L("support.update_channel.checklist_copy_failed"), isError: true)
-        }
-    }
-
     private enum ReadinessState: Equatable {
         case notRun
         case running
@@ -860,12 +574,9 @@ struct SupportPreferencesView: View {
 
     private enum SupportStatusTarget {
         case readiness
-        case releaseSafety
         case identity
-        case actions
         case docs
         case feedback
-        case updateChannel
     }
 
     private var readinessState: ReadinessState {
@@ -1187,114 +898,73 @@ struct SupportPreferencesView: View {
             String(format: L("support.about.database_path"), DatabaseService.shared.databasePath)
         ]
 
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
-        setStatus(StatusMessage(text: L("support.status.copied_identity"), isError: false), target: .identity)
-        TelemetryService.shared.increment("support_identity_copied")
+        let copied = ClipboardService.copy(lines.joined(separator: "\n"))
+        setStatus(
+            StatusMessage(
+                text: L(copied ? "support.status.copied_identity" : "status.clipboard_copy_failed"),
+                isError: !copied
+            ),
+            target: .identity
+        )
+        if copied {
+            TelemetryService.shared.increment("support_identity_copied")
+        }
     }
 
     private func createFeedbackBundle(target: SupportStatusTarget) {
-        guard !isCreatingFeedbackBundle else { return }
-        isCreatingFeedbackBundle = true
-        setStatus(StatusMessage(text: L("support.feedback.creating"), isError: false), target: target)
-        FeedbackBundleService.shared.createBundle { result in
-            DispatchQueue.main.async {
-                self.isCreatingFeedbackBundle = false
-                switch result {
-                case .success(let bundle):
-                    _ = NSWorkspace.shared.open(bundle.folderURL)
-                    self.setStatus(
-                        StatusMessage(
-                            text: String(format: L("support.feedback.saved"), bundle.folderURL.path),
-                            isError: false
+        guard !feedbackBundleService.isCreating else { return }
+        let started = feedbackBundleService.createBundle { result in
+            switch result {
+            case .success(let bundle):
+                let opened = NSWorkspace.shared.open(bundle.folderURL)
+                self.setStatus(
+                    StatusMessage(
+                        text: opened
+                            ? String(format: L("support.feedback.saved"), bundle.folderURL.path)
+                            : String(format: L("support.status.saved_but_open_failed"), bundle.folderURL.path),
+                        isError: !opened
+                    ),
+                    target: target
+                )
+                TelemetryService.shared.increment("feedback_bundle_success")
+            case .failure(let error):
+                self.setStatus(
+                    StatusMessage(
+                        text: UserFacingErrorMessage.loggedFormattedMessage(
+                            for: error,
+                            formatKey: "support.feedback.failed",
+                            context: "Create support feedback bundle failed",
+                            category: "support"
                         ),
-                        target: target
-                    )
-                    TelemetryService.shared.increment("feedback_bundle_success")
-                case .failure(let error):
-                    self.setStatus(
-                        StatusMessage(
-                            text: String(format: L("support.feedback.failed"), error.localizedDescription),
-                            isError: true
-                        ),
-                        target: target
-                    )
-                    TelemetryService.shared.increment("feedback_bundle_failure")
-                }
+                        isError: true
+                    ),
+                    target: target
+                )
+                TelemetryService.shared.increment("feedback_bundle_failure")
             }
         }
+        guard started else { return }
+        setStatus(StatusMessage(text: L("support.feedback.creating"), isError: false), target: target)
     }
 
     private func setStatus(_ status: StatusMessage, target: SupportStatusTarget) {
         switch target {
         case .readiness:
             readinessStatus = status
-        case .releaseSafety:
-            releaseSafetyStatus = status
         case .identity:
             identityStatus = status
-        case .actions:
-            actionsStatus = status
         case .docs:
             docsStatus = status
         case .feedback:
             feedbackStatus = status
-        case .updateChannel:
-            updateChannelStatus = status
         }
     }
 
-    private var releaseSafetyStatusText: String {
-        switch readinessState {
-        case .ready:
-            return L("support.release_safety.status.ready")
-        case .running:
-            return L("support.release_safety.status.checking")
-        case .blocked, .failed:
-            return L("support.release_safety.status.blocked")
-        case .attention:
-            return L("support.release_safety.status.review")
-        case .notRun:
-            return L("support.release_safety.status.start")
-        }
-    }
-
-    private var releaseSafetyStatusIconName: String {
-        switch readinessState {
-        case .ready:
-            return "checkmark"
-        case .running:
-            return "waveform.path.ecg"
-        case .blocked, .failed:
-            return "xmark"
-        case .attention:
-            return "exclamationmark"
-        case .notRun:
-            return "circle"
-        }
-    }
-
-    private var releaseSafetyTone: DesignSystem.StatusTone {
-        switch readinessState {
-        case .ready:
-            return .success
-        case .running:
-            return .info
-        case .blocked, .failed:
-            return .critical
-        case .attention:
-            return .warning
-        case .notRun:
-            return .info
-        }
-    }
-
-    private static let timeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
+    private static var timeFormatter: DateFormatter {
+        let formatter = AppLanguageManager.shared.makeDateFormatter()
         formatter.dateStyle = .medium
         formatter.timeStyle = .medium
-        formatter.locale = .current
         formatter.timeZone = .current
         return formatter
-    }()
+    }
 }

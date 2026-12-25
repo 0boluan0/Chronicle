@@ -22,6 +22,39 @@ struct WorkBlockHistoryItem: Identifiable, Equatable {
     let source: WorkBlockSource
     let evidenceCount: Int
     let evidenceDeleted: Bool
+    /// Nil on pending rows and legacy reviewed rows. Use `isReviewed` to
+    /// distinguish those states; version 1 means context Notes were captured.
+    let reviewNotesCaptureVersion: Int?
+
+    init(
+        id: String,
+        sourceWorkBlockId: Int64?,
+        reviewSnapshotId: Int64?,
+        reviewSnapshotBlockId: Int64?,
+        startTime: Int64,
+        endTime: Int64,
+        title: String,
+        tagId: Int64?,
+        tagName: String?,
+        source: WorkBlockSource,
+        evidenceCount: Int,
+        evidenceDeleted: Bool,
+        reviewNotesCaptureVersion: Int? = nil
+    ) {
+        self.id = id
+        self.sourceWorkBlockId = sourceWorkBlockId
+        self.reviewSnapshotId = reviewSnapshotId
+        self.reviewSnapshotBlockId = reviewSnapshotBlockId
+        self.startTime = startTime
+        self.endTime = endTime
+        self.title = title
+        self.tagId = tagId
+        self.tagName = tagName
+        self.source = source
+        self.evidenceCount = evidenceCount
+        self.evidenceDeleted = evidenceDeleted
+        self.reviewNotesCaptureVersion = reviewNotesCaptureVersion
+    }
 
     var isReviewed: Bool { reviewSnapshotId != nil }
     var durationSeconds: Int64 { max(0, endTime - startTime) }

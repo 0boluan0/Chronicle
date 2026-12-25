@@ -1,9 +1,12 @@
 import Combine
 import AppKit
+import Carbon
 import SQLCipher
+import UserNotifications
 import XCTest
 @testable import Chronicle
 
+@MainActor
 final class AppRuntimeUnitTestIsolationTests: XCTestCase {
     func testLocalStateWipeDomainIgnoresUITestOverrideOutsideUITestMode() {
         XCTAssertEqual(
@@ -37,6 +40,187 @@ final class AppRuntimeUnitTestIsolationTests: XCTestCase {
                 bundleIdentifier: nil
             )
         )
+
+        #if DEBUG
+        for fixture in AppRuntime.UITestOnboardingHealthState.allCases {
+            XCTAssertEqual(
+                AppRuntime.resolveUITestOnboardingHealthState(environment: [
+                    "CHRONICLE_UI_TEST_MODE": "1",
+                    "CHRONICLE_UI_TEST_ONBOARDING_HEALTH_STATE": fixture.rawValue
+                ]),
+                fixture
+            )
+        }
+        XCTAssertNil(AppRuntime.resolveUITestOnboardingHealthState(environment: [
+            "CHRONICLE_UI_TEST_ONBOARDING_HEALTH_STATE": "ready"
+        ]))
+        XCTAssertNil(AppRuntime.resolveUITestOnboardingHealthState(environment: [
+            "CHRONICLE_UI_TEST_MODE": "1",
+            "CHRONICLE_UI_TEST_ONBOARDING_HEALTH_STATE": "READY"
+        ]))
+        XCTAssertNil(AppRuntime.resolveUITestOnboardingHealthState(environment: [
+            "CHRONICLE_UI_TEST_MODE": "1",
+            "CHRONICLE_UI_TEST_ONBOARDING_HEALTH_STATE": "blocked"
+        ]))
+
+        for fixture in AppRuntime.UITestLaunchAtLoginStatus.allCases {
+            XCTAssertEqual(
+                AppRuntime.resolveUITestLaunchAtLoginStatus(environment: [
+                    "CHRONICLE_UI_TEST_MODE": "1",
+                    "CHRONICLE_UI_TEST_LAUNCH_AT_LOGIN_STATUS": fixture.rawValue
+                ]),
+                fixture
+            )
+        }
+        XCTAssertEqual(
+            AppRuntime.resolveUITestLaunchAtLoginStatus(environment: [
+                "CHRONICLE_UI_TEST_MODE": "1"
+            ]),
+            .disabled
+        )
+        XCTAssertNil(AppRuntime.resolveUITestLaunchAtLoginStatus(environment: [
+            "CHRONICLE_UI_TEST_LAUNCH_AT_LOGIN_STATUS": "requiresApproval"
+        ]))
+        XCTAssertNil(AppRuntime.resolveUITestLaunchAtLoginStatus(environment: [
+            "CHRONICLE_UI_TEST_MODE": "1",
+            "CHRONICLE_UI_TEST_LAUNCH_AT_LOGIN_STATUS": "pending"
+        ]))
+        XCTAssertTrue(AppRuntime.resolveUITestQuickMarkerMinimumSize(environment: [
+            "CHRONICLE_UI_TEST_MODE": "1",
+            "CHRONICLE_UI_TEST_QUICK_MARKER_MINIMUM_SIZE": "1"
+        ]))
+        XCTAssertFalse(AppRuntime.resolveUITestQuickMarkerMinimumSize(environment: [
+            "CHRONICLE_UI_TEST_QUICK_MARKER_MINIMUM_SIZE": "1"
+        ]))
+        XCTAssertFalse(AppRuntime.resolveUITestQuickMarkerMinimumSize(environment: [
+            "CHRONICLE_UI_TEST_MODE": "1",
+            "CHRONICLE_UI_TEST_QUICK_MARKER_MINIMUM_SIZE": "true"
+        ]))
+
+        let runtimeNow: Int64 = 1_800_000_000
+        let runtimeWorkspace = "chronicle-ui-tests-en-runtime-fixture"
+        let runtimeWorkspaceContainer = AppRuntime.uiTestRuntimeFixtureWorkspaceContainer(
+            homeDirectory: URL(
+                fileURLWithPath: "/tmp/chronicle-runtime-fixture-home",
+                isDirectory: true
+            )
+        )
+        let runtimeEnvironment: [String: String] = [
+            "CHRONICLE_UI_TEST_MODE": "1",
+            "CHRONICLE_UI_TEST_DEFAULTS_SUITE":
+                "com.Chronicle.Chronicle.ui-tests.\(runtimeWorkspace)",
+            "CHRONICLE_UI_TEST_APP_SUPPORT_DIR":
+                runtimeWorkspaceContainer
+                    .appendingPathComponent(runtimeWorkspace, isDirectory: true)
+                    .appendingPathComponent("app-support", isDirectory: true)
+                    .path,
+            "CHRONICLE_UI_TEST_RUNTIME_ANCHOR_EPOCH": "\(runtimeNow - 180)"
+        ]
+        for kind in AppRuntime.UITestRuntimeFixtureKind.allCases {
+            var environment = runtimeEnvironment
+            environment["CHRONICLE_UI_TEST_RUNTIME_FIXTURE"] = kind.rawValue
+            if kind == .noEvents {
+                environment.removeValue(forKey: "CHRONICLE_UI_TEST_RUNTIME_ANCHOR_EPOCH")
+            }
+            let fixture = AppRuntime.resolveUITestRuntimeFixture(
+                environment: environment,
+                nowEpoch: runtimeNow,
+                trustedWorkspaceContainer: runtimeWorkspaceContainer
+            )
+            XCTAssertEqual(fixture?.kind, kind)
+            switch kind {
+            case .automaticCaptureSuccess:
+                XCTAssertEqual(fixture?.captureObservations.count, 2)
+                XCTAssertEqual(
+                    fixture?.captureObservations.first?.appName,
+                    AppRuntime.UITestRuntimeFixture.capturedAppName
+                )
+                XCTAssertEqual(
+                    fixture?.captureObservations.last?.bundleIdentifier,
+                    AppRuntime.UITestRuntimeFixture.boundaryBundleIdentifier
+                )
+                XCTAssertEqual(fixture?.rawEventWriteFailureCount, 0)
+            case .automaticCaptureWriteFailure:
+                XCTAssertEqual(fixture?.captureObservations.count, 1)
+                XCTAssertEqual(fixture?.rawEventWriteFailureCount, 1)
+            case .noEvents:
+                XCTAssertTrue(fixture?.captureObservations.isEmpty == true)
+                XCTAssertNil(fixture?.anchorEpoch)
+            }
+        }
+        XCTAssertNil(AppRuntime.resolveUITestRuntimeFixture(
+            environment: runtimeEnvironment.merging([
+                "CHRONICLE_UI_TEST_RUNTIME_FIXTURE": "automatic-capture-success",
+                "CHRONICLE_UI_TEST_MODE": "0"
+            ]) { _, replacement in replacement },
+            nowEpoch: runtimeNow,
+            trustedWorkspaceContainer: runtimeWorkspaceContainer
+        ))
+        XCTAssertNil(AppRuntime.resolveUITestRuntimeFixture(
+            environment: runtimeEnvironment.merging([
+                "CHRONICLE_UI_TEST_RUNTIME_FIXTURE": "arbitrary-events"
+            ]) { _, replacement in replacement },
+            nowEpoch: runtimeNow,
+            trustedWorkspaceContainer: runtimeWorkspaceContainer
+        ))
+        XCTAssertNil(AppRuntime.resolveUITestRuntimeFixture(
+            environment: runtimeEnvironment.merging([
+                "CHRONICLE_UI_TEST_RUNTIME_FIXTURE": "automatic-capture-success",
+                "CHRONICLE_UI_TEST_RUNTIME_ANCHOR_EPOCH": "\(runtimeNow)"
+            ]) { _, replacement in replacement },
+            nowEpoch: runtimeNow,
+            trustedWorkspaceContainer: runtimeWorkspaceContainer
+        ))
+        XCTAssertNil(AppRuntime.resolveUITestRuntimeFixture(
+            environment: runtimeEnvironment.merging([
+                "CHRONICLE_UI_TEST_RUNTIME_FIXTURE": "automatic-capture-success",
+                "CHRONICLE_UI_TEST_APP_SUPPORT_DIR":
+                    "/Users/example/Library/Application Support/Chronicle"
+            ]) { _, replacement in replacement },
+            nowEpoch: runtimeNow,
+            trustedWorkspaceContainer: runtimeWorkspaceContainer
+        ))
+        XCTAssertNil(AppRuntime.resolveUITestRuntimeFixture(
+            environment: runtimeEnvironment.merging([
+                "CHRONICLE_UI_TEST_RUNTIME_FIXTURE": "automatic-capture-success",
+                "CHRONICLE_UI_TEST_APP_SUPPORT_DIR":
+                    "/tmp/ChronicleUITests/\(runtimeWorkspace)/app-support"
+            ]) { _, replacement in replacement },
+            nowEpoch: runtimeNow,
+            trustedWorkspaceContainer: runtimeWorkspaceContainer
+        ))
+
+        XCTAssertTrue(AppRuntime.isolatedStartupBypassPolicy(
+            isRunningUnitTests: true,
+            isUITestMode: false,
+            didRequestRuntimeFixture: false
+        ))
+        XCTAssertTrue(AppRuntime.isolatedStartupBypassPolicy(
+            isRunningUnitTests: true,
+            isUITestMode: true,
+            didRequestRuntimeFixture: false
+        ))
+        XCTAssertFalse(AppRuntime.isolatedStartupBypassPolicy(
+            isRunningUnitTests: true,
+            isUITestMode: true,
+            didRequestRuntimeFixture: true
+        ))
+        XCTAssertFalse(AppRuntime.isolatedStartupBypassPolicy(
+            isRunningUnitTests: false,
+            isUITestMode: false,
+            didRequestRuntimeFixture: false
+        ))
+        XCTAssertTrue(AppRuntime.runtimeServicesDisabledPolicy(
+            isRunningUnitTests: true,
+            isUITestMode: true,
+            hasValidatedRuntimeFixture: false
+        ))
+        XCTAssertFalse(AppRuntime.runtimeServicesDisabledPolicy(
+            isRunningUnitTests: true,
+            isUITestMode: true,
+            hasValidatedRuntimeFixture: true
+        ))
+        #endif
     }
 
     func testSharedDatabaseUsesTemporaryUnitTestStorageWithoutKeychain() throws {
@@ -341,6 +525,182 @@ final class AppRuntimeUnitTestIsolationTests: XCTestCase {
         )
         XCTAssertTrue(defaults.bool(forKey: AppRuntime.unsandboxedMigrationKey))
     }
+
+    func testArchiveStartupResolutionProbesStableMarkerBeforeArchivePreparation() {
+        var events: [String] = []
+        let marker = Data("wipe-authority".utf8)
+
+        let disposition = AppRuntime.resolveArchiveStartup(
+            isIsolatedRuntime: false,
+            loadStableMarker: {
+                events.append("marker")
+                return marker
+            },
+            prepareArchive: { observedMarker in
+                events.append("archive")
+                XCTAssertEqual(observedMarker, marker)
+                return .interruptedWipeCompleted
+            }
+        )
+
+        XCTAssertEqual(events, ["marker", "archive"])
+        XCTAssertEqual(disposition, .interruptedWipeCompleted)
+        XCTAssertFalse(disposition.permitsLocalStateInitialization)
+    }
+
+    func testArchiveStartupResolutionBlocksLocalStateWhenProbeOrResumeFails() {
+        enum ProbeFailure: Error { case expected }
+        var prepareCount = 0
+        XCTAssertEqual(
+            AppRuntime.resolveArchiveStartup(
+                isIsolatedRuntime: false,
+                loadStableMarker: { throw ProbeFailure.expected },
+                prepareArchive: { _ in
+                    prepareCount += 1
+                    return .ready
+                }
+            ),
+            .blocked
+        )
+        XCTAssertEqual(prepareCount, 0)
+
+        let resumeFailure = AppRuntime.resolveArchiveStartup(
+            isIsolatedRuntime: false,
+            loadStableMarker: { Data("pending".utf8) },
+            prepareArchive: { _ in throw ProbeFailure.expected }
+        )
+        XCTAssertEqual(resumeFailure, .blocked)
+        XCTAssertFalse(resumeFailure.permitsLocalStateInitialization)
+    }
+
+    func testDefaultsWriteGateDrainsThenPreventsPostWipeWriteback() throws {
+        let suiteName = "chronicle-tests-gated-defaults-\(UUID().uuidString)"
+        let backing = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let gate = ChronicleDefaultsWriteGate()
+        let accessGate = ChronicleDefaultsBackedRuntimeGate()
+        let gated = try XCTUnwrap(
+            ChronicleGatedUserDefaults(
+                suiteName: suiteName,
+                writeGate: gate,
+                accessGate: accessGate
+            )
+        )
+        defer { backing.removePersistentDomain(forName: suiteName) }
+        backing.removePersistentDomain(forName: suiteName)
+
+        backing.set("persisted", forKey: "probe")
+        XCTAssertTrue(backing.synchronize())
+        XCTAssertNil(gated.object(forKey: "probe"))
+        gated.set("too-early", forKey: "probe")
+        XCTAssertEqual(backing.string(forKey: "probe"), "persisted")
+
+        accessGate.activate()
+        XCTAssertEqual(gated.string(forKey: "probe"), "persisted")
+        gated.set("before", forKey: "probe")
+
+        let mutationStarted = DispatchSemaphore(value: 0)
+        let allowMutationToFinish = DispatchSemaphore(value: 0)
+        let mutationFinished = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            gate.performMutation {
+                mutationStarted.signal()
+                allowMutationToFinish.wait()
+            }
+            mutationFinished.signal()
+        }
+        XCTAssertEqual(mutationStarted.wait(timeout: .now() + 1), .success)
+
+        let freezeFinished = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            if gate.freezeAndDrain() {
+                _ = backing.synchronize()
+            }
+            freezeFinished.signal()
+        }
+        XCTAssertEqual(freezeFinished.wait(timeout: .now() + 0.05), .timedOut)
+        allowMutationToFinish.signal()
+        XCTAssertEqual(mutationFinished.wait(timeout: .now() + 1), .success)
+        XCTAssertEqual(freezeFinished.wait(timeout: .now() + 1), .success)
+
+        backing.removePersistentDomain(forName: suiteName)
+        XCTAssertTrue(backing.synchronize())
+        gated.set("after", forKey: "probe")
+        XCTAssertTrue(gated.synchronize())
+        XCTAssertNil(backing.persistentDomain(forName: suiteName)?["probe"])
+    }
+}
+
+final class AppRuntimeSingleInstanceSelectionTests: XCTestCase {
+    func testOnlyCurrentApplicationRemainsCanonical() throws {
+        let current = AppRuntime.RunningApplicationCandidate(
+            processIdentifier: 4_201,
+            launchDate: Date(timeIntervalSince1970: 100)
+        )
+
+        XCTAssertEqual(
+            try XCTUnwrap(AppRuntime.canonicalRunningApplication(from: [current])),
+            current
+        )
+    }
+
+    func testClearlyEarlierApplicationWins() throws {
+        let earlier = AppRuntime.RunningApplicationCandidate(
+            processIdentifier: 4_202,
+            launchDate: Date(timeIntervalSince1970: 100)
+        )
+        let later = AppRuntime.RunningApplicationCandidate(
+            processIdentifier: 4_201,
+            launchDate: Date(timeIntervalSince1970: 101)
+        )
+
+        XCTAssertEqual(
+            try XCTUnwrap(AppRuntime.canonicalRunningApplication(from: [later, earlier])),
+            earlier
+        )
+    }
+
+    func testEqualLaunchDatesUseLowestPIDRegardlessOfSnapshotOrder() throws {
+        let launchDate = Date(timeIntervalSince1970: 100)
+        let lowerPID = AppRuntime.RunningApplicationCandidate(
+            processIdentifier: 4_201,
+            launchDate: launchDate
+        )
+        let higherPID = AppRuntime.RunningApplicationCandidate(
+            processIdentifier: 4_202,
+            launchDate: launchDate
+        )
+
+        XCTAssertEqual(
+            try XCTUnwrap(AppRuntime.canonicalRunningApplication(from: [higherPID, lowerPID])),
+            lowerPID
+        )
+        XCTAssertEqual(
+            try XCTUnwrap(AppRuntime.canonicalRunningApplication(from: [lowerPID, higherPID])),
+            lowerPID
+        )
+    }
+
+    func testMissingLaunchDateIsConservativelyPreferredAndPIDBreaksUnknownTies() throws {
+        let known = AppRuntime.RunningApplicationCandidate(
+            processIdentifier: 4_200,
+            launchDate: Date(timeIntervalSince1970: 50)
+        )
+        let lowerUnknownPID = AppRuntime.RunningApplicationCandidate(
+            processIdentifier: 4_201,
+            launchDate: nil
+        )
+        let higherUnknownPID = AppRuntime.RunningApplicationCandidate(
+            processIdentifier: 4_202,
+            launchDate: nil
+        )
+
+        XCTAssertEqual(
+            try XCTUnwrap(AppRuntime.canonicalRunningApplication(
+                from: [known, higherUnknownPID, lowerUnknownPID]
+            )),
+            lowerUnknownPID
+        )
+    }
 }
 
 private final class ControlledRawEventInserter {
@@ -487,6 +847,7 @@ private final class ControlledActivityEndUpdater {
     }
 }
 
+@MainActor
 final class ChronicleTests: XCTestCase {
     private var previousDebugLoggingEnabled: Bool?
     private var previousTelemetryEnabled: Bool?
@@ -561,9 +922,15 @@ final class ChronicleTests: XCTestCase {
         return dir.appendingPathComponent("chronicle-tests-\(name)-\(UUID().uuidString).sqlite")
     }
 
-    private func makeTestDatabase(_ name: String) -> DatabaseService {
+    private func makeTestDatabase(
+        _ name: String,
+        rawEventWriteFailureCount: Int = 0
+    ) -> DatabaseService {
         let url = makeTempDatabaseURL(name)
-        return DatabaseService.makeTestInstance(databaseURL: url)
+        return DatabaseService.makeTestInstance(
+            databaseURL: url,
+            rawEventWriteFailureCount: rawEventWriteFailureCount
+        )
     }
 
     private var telemetryCounterKeys: [String] {
@@ -620,6 +987,21 @@ final class ChronicleTests: XCTestCase {
         withExtendedLifetime((statusCancellable, sampleCancellable)) {}
     }
 
+    func testIdleSuppressionReasonsExposeEveryActiveCauseInStableOrder() {
+        let status = IdleRuntimeStatus(
+            isIdle: false,
+            suppressionMediaPlaying: true,
+            suppressionFrontmostAllowed: true,
+            suppressionResumeGrace: true
+        )
+
+        XCTAssertEqual(
+            status.activeSuppressionReasons,
+            [.mediaPlaying, .frontmostAllowed, .resumeGrace]
+        )
+        XCTAssertTrue(IdleRuntimeStatus().activeSuppressionReasons.isEmpty)
+    }
+
     func testDateRangeModeNavigationShiftsByVisibleRange() throws {
         var calendar = Calendar.current
         calendar.timeZone = .current
@@ -628,10 +1010,95 @@ final class ChronicleTests: XCTestCase {
         let nextDay = DateRangeMode.day.date(byShifting: baseDate, value: 1, calendar: calendar)
         let nextWeek = DateRangeMode.week.date(byShifting: baseDate, value: 1, calendar: calendar)
         let nextMonth = DateRangeMode.month.date(byShifting: baseDate, value: 1, calendar: calendar)
+        let nextYear = DateRangeMode.year.date(byShifting: baseDate, value: 1, calendar: calendar)
 
         XCTAssertEqual(calendar.dateComponents([.day], from: baseDate, to: nextDay).day, 1)
         XCTAssertEqual(calendar.dateComponents([.day], from: baseDate, to: nextWeek).day, 7)
         XCTAssertEqual(calendar.component(.month, from: nextMonth), 6)
+        XCTAssertEqual(calendar.component(.year, from: nextYear), 2027)
+    }
+
+    func testAppLanguageLocaleSwitchPreservesRegionalFormattingPreferences() throws {
+        let regionalPreferences = Locale(
+            identifier: "zh-Hant-GB-u-ca-iso8601-hc-h12-nu-arab"
+        )
+        let english = AppLanguageLocale.resolve(
+            languageIdentifier: "en",
+            preserving: regionalPreferences
+        )
+        let simplifiedChinese = AppLanguageLocale.resolve(
+            languageIdentifier: "zh-Hans",
+            preserving: regionalPreferences
+        )
+
+        XCTAssertEqual(english.language.languageCode?.identifier, "en")
+        XCTAssertNil(
+            Locale.Components(locale: english).languageComponents.script
+        )
+        XCTAssertEqual(simplifiedChinese.language.languageCode?.identifier, "zh")
+        XCTAssertEqual(simplifiedChinese.language.script?.identifier, "Hans")
+
+        for locale in [english, simplifiedChinese] {
+            XCTAssertEqual(locale.region, regionalPreferences.region)
+            XCTAssertEqual(locale.hourCycle, regionalPreferences.hourCycle)
+            XCTAssertEqual(locale.calendar.identifier, regionalPreferences.calendar.identifier)
+            XCTAssertEqual(locale.numberingSystem, regionalPreferences.numberingSystem)
+            XCTAssertEqual(locale.firstDayOfWeek, regionalPreferences.firstDayOfWeek)
+            XCTAssertEqual(locale.measurementSystem, regionalPreferences.measurementSystem)
+        }
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let date = try XCTUnwrap(calendar.date(from: DateComponents(
+            year: 2026,
+            month: 7,
+            day: 28,
+            hour: 13,
+            minute: 5
+        )))
+
+        func formattedDate(locale: Locale) -> String {
+            let formatter = DateFormatter()
+            formatter.locale = locale
+            formatter.timeZone = calendar.timeZone
+            formatter.dateStyle = .full
+            formatter.timeStyle = .short
+            return formatter.string(from: date)
+        }
+
+        let englishText = formattedDate(locale: english)
+        let simplifiedChineseText = formattedDate(locale: simplifiedChinese)
+        XCTAssertFalse(englishText.contains("年"))
+        XCTAssertTrue(simplifiedChineseText.contains("星期"))
+
+        func formattedTime(
+            languageIdentifier: String,
+            preserving baseLocale: Locale
+        ) -> String {
+            let formatter = DateFormatter()
+            formatter.locale = AppLanguageLocale.resolve(
+                languageIdentifier: languageIdentifier,
+                preserving: baseLocale
+            )
+            formatter.timeZone = calendar.timeZone
+            formatter.setLocalizedDateFormatFromTemplate("j:mm")
+            return formatter.string(from: date)
+        }
+
+        for languageIdentifier in ["en", "zh-Hans"] {
+            let twelveHourText = formattedTime(
+                languageIdentifier: languageIdentifier,
+                preserving: Locale(identifier: "en_GB@hours=h12")
+            )
+            XCTAssertTrue(twelveHourText.contains("1:05"), twelveHourText)
+            XCTAssertFalse(twelveHourText.contains("13:05"), twelveHourText)
+
+            let twentyFourHourText = formattedTime(
+                languageIdentifier: languageIdentifier,
+                preserving: Locale(identifier: "en_GB@hours=h24")
+            )
+            XCTAssertTrue(twentyFourHourText.contains("13:05"), twentyFourHourText)
+        }
     }
 
     func testDateAndCSVRangeBoundariesRespectExplicitTimeZoneDSTAndISOWeeks() throws {
@@ -1711,7 +2178,8 @@ final class ChronicleTests: XCTestCase {
         }
         wait(for: [failedVisible], timeout: 5)
         XCTAssertTrue(AppState.shared.trackingPaused)
-        XCTAssertTrue(AppState.shared.lastDbErrorMessage?.contains("durable capture state") == true)
+        XCTAssertEqual(AppState.shared.lastDbErrorMessage, L("user_error.tracking.recovery_failed"))
+        XCTAssertFalse(AppState.shared.lastDbErrorMessage?.contains("ControlQueryTest") == true)
         XCTAssertFalse(tracker.enqueueRawEventForTesting(
             RawEvent(
                 id: nil,
@@ -1735,6 +2203,101 @@ final class ChronicleTests: XCTestCase {
         wait(for: [errorPublicationBarrier], timeout: 5)
         XCTAssertNil(AppState.shared.lastDbErrorMessage)
         tracker.stop()
+    }
+
+    func testResumeRequestRetriesFailedStartupRecoveryWithoutAppRestart() {
+        let db = makeTestDatabase("capture-control-query-user-resume")
+        let normalizer = SessionNormalizer.makeTestInstance(database: db)
+        let pausePersisted = expectation(description: "retry persisted fail-closed pause")
+        let resumePersisted = expectation(description: "retry persisted requested resume")
+        var loadCount = 0
+        let tracker = ActivityTracker.makeTestInstance(
+            normalizer: normalizer,
+            rawEventInserter: { event, completion in
+                db.insertRawEvent(event) { result in
+                    completion(result)
+                    guard case .success = result else { return }
+                    switch event.type {
+                    case .trackingPaused:
+                        pausePersisted.fulfill()
+                    case .trackingResumed:
+                        resumePersisted.fulfill()
+                    default:
+                        break
+                    }
+                }
+            },
+            captureControlLoader: { completion in
+                loadCount += 1
+                if loadCount == 1 {
+                    completion(.failure(NSError(domain: "ControlQueryResumeTest", code: 1)))
+                } else {
+                    completion(.success(nil))
+                }
+            },
+            pauseBoundaryCheckpointStore: TestPauseBoundaryCheckpointStore(),
+            initiallyPaused: false,
+            startsRuntimeProducers: false
+        )
+        AppState.shared.trackingPaused = false
+        AppState.shared.lastDbErrorMessage = nil
+
+        tracker.start()
+        let failedPublication = expectation(description: "startup failure published")
+        DispatchQueue.main.async {
+            DispatchQueue.main.async { failedPublication.fulfill() }
+        }
+        wait(for: [failedPublication], timeout: 5)
+        XCTAssertEqual(loadCount, 1)
+        XCTAssertFalse(tracker.isRunning)
+        XCTAssertTrue(AppState.shared.trackingPaused)
+        XCTAssertFalse(tracker.enqueueRawEventForTesting(
+            RawEvent(
+                id: nil,
+                timestamp: 10_350,
+                type: .appActivated,
+                bundleId: "com.apple.Safari",
+                appName: "Safari",
+                windowTitle: nil,
+                payload: nil
+            ),
+            immediate: true
+        ))
+
+        tracker.requestTrackingPausedState(false)
+        // The presentation remains fail-closed while startup recovery and the durable resume
+        // marker are still pending; it must not optimistically claim recording.
+        XCTAssertTrue(AppState.shared.trackingPaused)
+        wait(for: [pausePersisted, resumePersisted], timeout: 5)
+        let resumedPublication = expectation(description: "durable resume published")
+        DispatchQueue.main.async {
+            DispatchQueue.main.async { resumedPublication.fulfill() }
+        }
+        wait(for: [resumedPublication], timeout: 5)
+
+        XCTAssertEqual(loadCount, 2)
+        XCTAssertTrue(tracker.isRunning)
+        XCTAssertFalse(AppState.shared.trackingPaused)
+        XCTAssertNil(AppState.shared.lastDbErrorMessage)
+
+        let sessionRecorded = expectation(
+            forNotification: ActivityTracker.didRecordSessionNotification,
+            object: nil
+        )
+        XCTAssertTrue(tracker.enqueueRawEventForTesting(
+            RawEvent(
+                id: nil,
+                timestamp: 10_360,
+                type: .appActivated,
+                bundleId: "com.apple.Safari",
+                appName: "Safari",
+                windowTitle: nil,
+                payload: nil
+            ),
+            immediate: true
+        ))
+        wait(for: [sessionRecorded], timeout: 5)
+        tracker.stop(at: Date(timeIntervalSince1970: 10_370))
     }
 
     func testLegacyPausedPreferenceEstablishesExactlyOneDurablePauseMarker() {
@@ -2309,6 +2872,7 @@ final class ChronicleTests: XCTestCase {
         )
         let projection = WorkBlockProjectionService.makeTestInstance(database: db)
         let cancelled = expectation(description: "projection completion cancelled")
+        cancelled.assertForOverFulfill = true
         projection.refreshNow(through: 9_900) { result in
             guard case .failure(let error as WorkBlockProjectionError) = result else {
                 XCTFail("Expected stopped projection, got \(result)")
@@ -2320,21 +2884,129 @@ final class ChronicleTests: XCTestCase {
         }
         wait(for: [openStarted], timeout: 5)
 
+        let queuedCancelled = expectation(description: "queued projection completion cancelled")
+        queuedCancelled.assertForOverFulfill = true
+        projection.refreshNow(through: 9_901) { result in
+            guard case .failure(let error as WorkBlockProjectionError) = result else {
+                XCTFail("Expected queued stopped projection, got \(result)")
+                queuedCancelled.fulfill()
+                return
+            }
+            XCTAssertEqual(error, .stopped)
+            queuedCancelled.fulfill()
+        }
+
         projection.stop()
-        wait(for: [cancelled], timeout: 5)
+        wait(for: [cancelled, queuedCancelled], timeout: 5)
         releaseOpen.signal()
 
         let drained = expectation(description: "delayed projection database drained")
         db.drainPendingOperations { drained.fulfill() }
         wait(for: [drained], timeout: 5)
         let rejected = awaitResult("post-stop projection rejected") { completion in
-            projection.refreshNow(through: 9_901, completion: completion)
+            projection.refreshNow(through: 9_902, completion: completion)
         }
         guard case .failure(let error as WorkBlockProjectionError) = rejected else {
             XCTFail("Expected post-stop projection rejection, got \(rejected)")
             return
         }
         XCTAssertEqual(error, .stopped)
+    }
+
+    func testWorkBlockProjectionQueuesConcurrentRefreshBehindActivePipeline() throws {
+        let openStarted = expectation(description: "coalesced projection database open started")
+        let releaseOpen = DispatchSemaphore(value: 0)
+        let databaseURL = makeTempDatabaseURL("projection-coalesced-refresh")
+        let writer = DatabaseService.makeTestInstance(databaseURL: databaseURL)
+        _ = try awaitResult("initialize coalesced projection writer") { completion in
+            writer.latestReviewCheckpoint(completion: completion)
+        }.get()
+        let db = DatabaseService.makeTestInstance(
+            databaseURL: databaseURL,
+            preOpenPreparation: {
+                openStarted.fulfill()
+                releaseOpen.wait()
+            }
+        )
+        let projection = WorkBlockProjectionService.makeTestInstance(database: db)
+        var completedCutoffs: [Int64] = []
+        var completedRevisions: [UInt64] = []
+        let observer = NotificationCenter.default.addObserver(
+            forName: WorkBlockProjectionService.didRefreshNotification,
+            object: nil,
+            queue: .main
+        ) { notification in
+            if let cutoff = WorkBlockProjectionService.completedCutoff(from: notification) {
+                completedCutoffs.append(cutoff)
+            }
+            if let completed = WorkBlockProjectionService.completedProjection(from: notification) {
+                completedRevisions.append(completed.revision)
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        let firstFinished = expectation(description: "active projection finished")
+        let queuedEarlierFinished = expectation(description: "earlier queued projection finished")
+        let queuedFinished = expectation(description: "queued projection finished")
+        firstFinished.assertForOverFulfill = true
+        queuedEarlierFinished.assertForOverFulfill = true
+        queuedFinished.assertForOverFulfill = true
+        var firstResult: Result<WorkBlockProjectionRefreshResult, Error>?
+        var queuedEarlierResult: Result<WorkBlockProjectionRefreshResult, Error>?
+        var queuedResult: Result<WorkBlockProjectionRefreshResult, Error>?
+
+        projection.refreshNowWithReceipt(through: 9_900) { result in
+            firstResult = result
+            firstFinished.fulfill()
+        }
+        wait(for: [openStarted], timeout: 5)
+
+        _ = try insertTestActivity(
+            db: writer,
+            start: 9_900,
+            end: 9_920,
+            appName: "Queued pass",
+            bundleId: "com.example.queued-pass"
+        )
+        projection.refreshNowWithReceipt(through: 9_910) { result in
+            queuedEarlierResult = result
+            queuedEarlierFinished.fulfill()
+        }
+        projection.refreshNowWithReceipt(through: 9_920) { result in
+            queuedResult = result
+            queuedFinished.fulfill()
+        }
+        releaseOpen.signal()
+        wait(for: [firstFinished, queuedEarlierFinished, queuedFinished], timeout: 5)
+
+        let firstReceipt = try XCTUnwrap(firstResult).get()
+        let queuedEarlierReceipt = try XCTUnwrap(queuedEarlierResult).get()
+        let queuedReceipt = try XCTUnwrap(queuedResult).get()
+        XCTAssertEqual(firstReceipt.completedProjection.cutoff, 9_900)
+        XCTAssertEqual(queuedEarlierReceipt.completedProjection.cutoff, 9_920)
+        XCTAssertEqual(queuedReceipt.completedProjection.cutoff, 9_920)
+        XCTAssertEqual(
+            queuedEarlierReceipt.completedProjection.revision,
+            queuedReceipt.completedProjection.revision,
+            "Every completion coalesced into one queued pass must receive that pass's receipt"
+        )
+        XCTAssertLessThan(
+            firstReceipt.completedProjection.revision,
+            queuedReceipt.completedProjection.revision
+        )
+        let history = try awaitResult("fetch coalesced projection history") { completion in
+            db.fetchWorkBlockHistory(
+                rangeStart: 9_899,
+                rangeEnd: 9_921,
+                completion: completion
+            )
+        }.get()
+        XCTAssertEqual(history.map(\.startTime), [9_900])
+        XCTAssertEqual(history.map(\.endTime), [9_920])
+        XCTAssertEqual(completedCutoffs, [9_900, 9_920])
+        XCTAssertEqual(completedRevisions.count, 2)
+        if completedRevisions.count == 2 {
+            XCTAssertLessThan(completedRevisions[0], completedRevisions[1])
+        }
     }
 
     func testProjectionAndReviewSplitSameAppAcrossPauseBoundary() throws {
@@ -2498,6 +3170,10 @@ final class ChronicleTests: XCTestCase {
         )
         wait(for: [recorded], timeout: 5)
 
+        let checkpointPublished = expectation(
+            forNotification: ActivityTracker.didRecordSessionNotification,
+            object: nil
+        )
         let checkpointed = expectation(description: "checkpoint current session")
         normalizer.checkpointCurrentSession(at: Date(timeIntervalSince1970: 9_060)) { result in
             if case .failure(let error) = result {
@@ -2505,22 +3181,242 @@ final class ChronicleTests: XCTestCase {
             }
             checkpointed.fulfill()
         }
-        wait(for: [checkpointed], timeout: 5)
+        wait(for: [checkpointed, checkpointPublished], timeout: 5)
 
         var rows = fetchActivities(db: db, rangeStart: 8_999, rangeEnd: 9_061)
         XCTAssertEqual(rows.count, 1)
         XCTAssertEqual(rows.first?.startTime, 9_000)
         XCTAssertEqual(rows.first?.endTime, 9_060)
 
-        let flushed = expectation(description: "flush checkpointed session")
-        normalizer.flushCurrentSession(timestamp: Date(timeIntervalSince1970: 9_120)) {
-            flushed.fulfill()
+        let extensionPublished = expectation(
+            forNotification: ActivityTracker.didRecordSessionNotification,
+            object: nil
+        )
+        let extended = expectation(description: "extend current-session checkpoint")
+        normalizer.checkpointCurrentSession(at: Date(timeIntervalSince1970: 9_120)) { result in
+            if case .failure(let error) = result {
+                XCTFail("Extended session checkpoint failed: \(error)")
+            }
+            extended.fulfill()
         }
-        wait(for: [flushed], timeout: 5)
+        wait(for: [extended, extensionPublished], timeout: 5)
+
+        let reorderedDidNotPublish = expectation(
+            forNotification: ActivityTracker.didRecordSessionNotification,
+            object: nil
+        )
+        reorderedDidNotPublish.isInverted = true
+        let reordered = expectation(description: "ignore reordered older checkpoint")
+        normalizer.checkpointCurrentSession(at: Date(timeIntervalSince1970: 9_060)) { result in
+            if case .failure(let error) = result {
+                XCTFail("Reordered session checkpoint failed: \(error)")
+            }
+            reordered.fulfill()
+        }
+        wait(for: [reordered, reorderedDidNotPublish], timeout: 0.3)
 
         rows = fetchActivities(db: db, rangeStart: 8_999, rangeEnd: 9_121)
         XCTAssertEqual(rows.count, 1)
         XCTAssertEqual(rows.first?.endTime, 9_120)
+
+        let ignoredReturnPublished = expectation(
+            forNotification: ActivityTracker.didRecordSessionNotification,
+            object: nil
+        )
+        normalizer.onRawEvent(
+            RawEvent(
+                id: nil,
+                timestamp: 9_180,
+                type: .appActivated,
+                bundleId: "com.Chronicle.Chronicle",
+                appName: "Chronicle",
+                windowTitle: nil,
+                payload: nil
+            ),
+            immediate: true
+        )
+        wait(for: [ignoredReturnPublished], timeout: 5)
+
+        rows = fetchActivities(db: db, rangeStart: 8_999, rangeEnd: 9_181)
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows.first?.endTime, 9_180)
+    }
+
+    func testWorkBlockReadBarrierProjectsOpenSessionWithoutRolloverSplit() throws {
+        let db = makeTestDatabase("work-block-read-barrier-open-session")
+        let normalizer = SessionNormalizer.makeTestInstance(database: db)
+        normalizer.updateAggregationConfig(minDuration: 1, mergeGap: 0, debounce: 0)
+        let tracker = ActivityTracker.makeTestInstance(
+            normalizer: normalizer,
+            rawEventInserter: { event, completion in
+                db.insertRawEvent(event, completion: completion)
+            },
+            pauseBoundaryCheckpointStore: TestPauseBoundaryCheckpointStore()
+        )
+        let projection = WorkBlockProjectionService.makeTestInstance(database: db)
+        let barrier = WorkBlockProjectionBarrierService.makeTestInstance(
+            activityTracker: tracker,
+            projection: projection
+        )
+        let recorded = expectation(
+            forNotification: ActivityTracker.didRecordSessionNotification,
+            object: nil
+        )
+        XCTAssertTrue(tracker.enqueueRawEventForTesting(
+            RawEvent(
+                id: nil,
+                timestamp: 9_000,
+                type: .appActivated,
+                bundleId: "com.apple.Safari",
+                appName: "Safari",
+                windowTitle: nil,
+                payload: nil
+            ),
+            immediate: true
+        ))
+        wait(for: [recorded], timeout: 5)
+
+        _ = try awaitResult("project zero-length open session") { completion in
+            projection.refreshNow(through: 9_000, completion: completion)
+        }.get()
+        let before = try awaitResult("fetch history before read barrier") { completion in
+            db.fetchWorkBlockHistory(
+                rangeStart: 8_999,
+                rangeEnd: 9_061,
+                completion: completion
+            )
+        }.get()
+        XCTAssertTrue(before.isEmpty)
+        let originalActivity = try XCTUnwrap(
+            fetchActivities(db: db, rangeStart: 8_999, rangeEnd: 9_001).first
+        )
+
+        let firstProjection = try awaitResult("prepare fresh work-block read") { completion in
+            barrier.prepareProjection(
+                through: Date(timeIntervalSince1970: 9_060),
+                boundary: .checkpointForRead,
+                completion: completion
+            )
+        }.get()
+        XCTAssertEqual(firstProjection.cutoff, 9_060)
+        XCTAssertNil(firstProjection.rollover)
+
+        var activities = fetchActivities(db: db, rangeStart: 8_999, rangeEnd: 9_061)
+        XCTAssertEqual(activities.count, 1)
+        XCTAssertEqual(activities.first?.id, originalActivity.id)
+        XCTAssertEqual(activities.first?.endTime, 9_060)
+        var history = try awaitResult("fetch fresh work-block history") { completion in
+            db.fetchWorkBlockHistory(
+                rangeStart: 8_999,
+                rangeEnd: 9_061,
+                completion: completion
+            )
+        }.get()
+        XCTAssertEqual(history.map(\.endTime), [9_060])
+
+        _ = try awaitResult("extend fresh work-block read") { completion in
+            barrier.prepareProjection(
+                through: Date(timeIntervalSince1970: 9_120),
+                boundary: .checkpointForRead,
+                completion: completion
+            )
+        }.get()
+        activities = fetchActivities(db: db, rangeStart: 8_999, rangeEnd: 9_121)
+        XCTAssertEqual(activities.count, 1)
+        XCTAssertEqual(activities.first?.id, originalActivity.id)
+        XCTAssertEqual(activities.first?.endTime, 9_120)
+        history = try awaitResult("fetch extended work-block history") { completion in
+            db.fetchWorkBlockHistory(
+                rangeStart: 8_999,
+                rangeEnd: 9_121,
+                completion: completion
+            )
+        }.get()
+        XCTAssertEqual(history.map(\.endTime), [9_120])
+    }
+
+    func testWorkBlockReadBarrierPromotesDebouncedSwitchWithoutCutoffClone() throws {
+        let db = makeTestDatabase("work-block-read-barrier-debounced-switch")
+        let normalizer = SessionNormalizer.makeTestInstance(database: db)
+        normalizer.updateAggregationConfig(minDuration: 1, mergeGap: 0, debounce: 5)
+        let tracker = ActivityTracker.makeTestInstance(
+            normalizer: normalizer,
+            rawEventInserter: { event, completion in
+                db.insertRawEvent(event, completion: completion)
+            },
+            pauseBoundaryCheckpointStore: TestPauseBoundaryCheckpointStore()
+        )
+        let projection = WorkBlockProjectionService.makeTestInstance(database: db)
+        let barrier = WorkBlockProjectionBarrierService.makeTestInstance(
+            activityTracker: tracker,
+            projection: projection
+        )
+        let recorded = expectation(
+            forNotification: ActivityTracker.didRecordSessionNotification,
+            object: nil
+        )
+        XCTAssertTrue(tracker.enqueueRawEventForTesting(
+            RawEvent(
+                id: nil,
+                timestamp: 9_700,
+                type: .appActivated,
+                bundleId: "com.apple.Safari",
+                appName: "Safari",
+                windowTitle: nil,
+                payload: nil
+            ),
+            immediate: true
+        ))
+        wait(for: [recorded], timeout: 5)
+
+        XCTAssertTrue(tracker.enqueueRawEventForTesting(
+            RawEvent(
+                id: nil,
+                timestamp: 9_730,
+                type: .appActivated,
+                bundleId: "com.apple.mail",
+                appName: "Mail",
+                windowTitle: nil,
+                payload: nil
+            ),
+            immediate: false
+        ))
+
+        let prepared = try awaitResult("prepare read with debounced switch") { completion in
+            barrier.prepareProjection(
+                through: Date(timeIntervalSince1970: 9_760),
+                boundary: .checkpointForRead,
+                completion: completion
+            )
+        }.get()
+        XCTAssertEqual(prepared.cutoff, 9_760)
+        XCTAssertNil(prepared.rollover)
+        let projected = try awaitResult("fetch debounced-switch history") { completion in
+            db.fetchWorkBlockHistory(
+                rangeStart: 9_699,
+                rangeEnd: 9_761,
+                completion: completion
+            )
+        }.get()
+        XCTAssertEqual(projected.map(\.startTime), [9_700, 9_730])
+        XCTAssertEqual(projected.map(\.endTime), [9_730, 9_760])
+
+        var activities = fetchActivities(db: db, rangeStart: 9_699, rangeEnd: 9_761)
+            .sorted { $0.startTime < $1.startTime }
+        XCTAssertEqual(activities.map(\.appName), ["Safari", "Mail"])
+        XCTAssertEqual(activities.map(\.endTime), [9_730, 9_760])
+        let mailActivityID = try XCTUnwrap(activities.last?.id)
+
+        let flushed = expectation(description: "flush read-checkpointed Mail session")
+        normalizer.flushCurrentSession(timestamp: Date(timeIntervalSince1970: 9_820)) {
+            flushed.fulfill()
+        }
+        wait(for: [flushed], timeout: 5)
+        activities = fetchActivities(db: db, rangeStart: 9_699, rangeEnd: 9_821)
+            .sorted { $0.startTime < $1.startTime }
+        XCTAssertEqual(activities.count, 2)
+        XCTAssertEqual(activities.last?.id, mailActivityID)
+        XCTAssertEqual(activities.last?.endTime, 9_820)
     }
 
     func testReviewCompletionRollsOpenSessionThroughFixedCutoffAndContinuesTracking() throws {
@@ -2621,9 +3517,12 @@ final class ChronicleTests: XCTestCase {
         )
 
         let cutoff = Date(timeIntervalSince1970: 9_560)
-        let preview = try awaitResult("prepare review behind runtime barrier") { completion in
-            service.prepareReviewInbox(through: cutoff, completion: completion)
+        let preparedPreview = try awaitResult("prepare review behind runtime barrier") { completion in
+            service.prepareReviewInboxWithProjection(through: cutoff, completion: completion)
         }.get()
+        let preview = preparedPreview.inbox
+        XCTAssertEqual(preparedPreview.completedProjection.cutoff, 9_560)
+        XCTAssertGreaterThan(preparedPreview.completedProjection.revision, 0)
         let previewBlock = try XCTUnwrap(preview.blocks.first)
         XCTAssertEqual(preview.blocks.count, 1)
         XCTAssertEqual(previewBlock.startTime, 9_500)
@@ -2683,6 +3582,11 @@ final class ChronicleTests: XCTestCase {
             db.fetchReviewInbox(through: 9_660, completion: completion)
         }.get()
         XCTAssertEqual(afterLaterProjection, preview)
+        let continuedBlock = try XCTUnwrap(afterLaterProjection.blocks.first)
+        XCTAssertEqual(previewBlock.unclippedEndTime, 9_660)
+        XCTAssertEqual(continuedBlock.endTime, 9_660)
+        XCTAssertEqual(continuedBlock.unclippedEndTime, 9_720)
+        XCTAssertTrue(continuedBlock.hasClippedBoundary)
         let visibleEvidence = try awaitResult("fetch evidence within original fixed cutoff") { completion in
             db.fetchActivityEvidence(
                 workBlockId: previewBlock.id,
@@ -2900,6 +3804,42 @@ final class ChronicleTests: XCTestCase {
             db.fetchReviewSnapshots(completion: completion)
         }.get()
         XCTAssertTrue(snapshots.isEmpty)
+
+        _ = try awaitResult("insert note-only point") { completion in
+            db.insertMarker(
+                timestamp: 10_005,
+                text: "Decision without tracked activity",
+                completion: completion
+            )
+        }.get()
+        let intervalID = try awaitResult("start note-only interval") { completion in
+            db.insertMarkerSpan(
+                startTime: 9_990,
+                text: "Offline planning",
+                completion: completion
+            )
+        }.get()
+        XCTAssertEqual(
+            try awaitResult("finish note-only interval") { completion in
+                db.endMarkerSpan(id: intervalID, endTime: 10_015, completion: completion)
+            }.get(),
+            1
+        )
+
+        let noteOnly = try awaitResult("complete note-only review") { completion in
+            service.completeReview(
+                through: Date(timeIntervalSince1970: 10_020),
+                completion: completion
+            )
+        }.get()
+        XCTAssertTrue(noteOnly.snapshot.blocks.isEmpty)
+        XCTAssertEqual(noteOnly.snapshot.notes.map(\.text), [
+            "Offline planning",
+            "Decision without tracked activity"
+        ])
+        XCTAssertEqual(noteOnly.snapshot.snapshot.rangeStart, 9_990)
+        XCTAssertEqual(noteOnly.snapshot.snapshot.checkpointAfter, 10_020)
+        XCTAssertEqual(noteOnly.snapshot.snapshot.notesCaptureVersion, 1)
     }
 
     func testReviewCompletionRejectsActivityPersistedAfterPreviewWithoutAdvancingCheckpoint() throws {
@@ -3266,6 +4206,85 @@ final class ChronicleTests: XCTestCase {
         wait(for: [stopExpectation], timeout: 5)
     }
 
+    func testQuickMarkerSubmissionStateKeepsExactlyOneWriteInFlightAndUnlocksAfterFailure() throws {
+        var state = QuickMarkerSubmissionState()
+        let firstID = UUID(uuidString: "00000000-0000-0000-0000-000000000101")!
+        let retryID = UUID(uuidString: "00000000-0000-0000-0000-000000000102")!
+
+        let first = try XCTUnwrap(state.begin(
+            intent: .captureDraft,
+            text: "Keep this draft",
+            id: firstID
+        ))
+        XCTAssertTrue(state.isSubmitting)
+        XCTAssertNil(state.begin(
+            intent: .captureDraft,
+            text: "Duplicate write",
+            id: retryID
+        ))
+
+        XCTAssertTrue(state.fail(ticket: first))
+        XCTAssertFalse(state.isSubmitting)
+        XCTAssertNotNil(state.begin(
+            intent: .captureDraft,
+            text: "Keep this draft",
+            id: retryID
+        ))
+    }
+
+    func testQuickMarkerAuxiliaryStopPreservesDraftAndNeverClosesComposer() throws {
+        var state = QuickMarkerSubmissionState()
+        let ticket = try XCTUnwrap(state.begin(
+            intent: .auxiliarySpanStop,
+            text: "Deep focus",
+            id: UUID(uuidString: "00000000-0000-0000-0000-000000000201")!
+        ))
+
+        let effect = try XCTUnwrap(state.finish(
+            ticket: ticket,
+            outcome: .intervalStopped,
+            currentDraft: "Unrelated quick note draft"
+        ))
+
+        XCTAssertFalse(effect.clearsDraft)
+        XCTAssertFalse(effect.closesPresentation)
+        XCTAssertTrue(effect.announcesMarkerChange)
+        XCTAssertFalse(state.isSubmitting)
+    }
+
+    func testQuickMarkerNoChangeIsNeutralAndLateCompletionCannotCloseReopenedPanel() throws {
+        var neutralState = QuickMarkerSubmissionState()
+        let neutralTicket = try XCTUnwrap(neutralState.begin(
+            intent: .captureDraft,
+            text: "Already running",
+            id: UUID(uuidString: "00000000-0000-0000-0000-000000000301")!
+        ))
+        let neutralEffect = try XCTUnwrap(neutralState.finish(
+            ticket: neutralTicket,
+            outcome: .noChange,
+            currentDraft: "Already running"
+        ))
+        XCTAssertFalse(neutralEffect.clearsDraft)
+        XCTAssertFalse(neutralEffect.closesPresentation)
+        XCTAssertFalse(neutralEffect.announcesMarkerChange)
+
+        var reopenedState = QuickMarkerSubmissionState()
+        let lateTicket = try XCTUnwrap(reopenedState.begin(
+            intent: .captureDraft,
+            text: "First presentation",
+            id: UUID(uuidString: "00000000-0000-0000-0000-000000000302")!
+        ))
+        reopenedState.advancePresentation()
+        let lateEffect = try XCTUnwrap(reopenedState.finish(
+            ticket: lateTicket,
+            outcome: .pointCreated,
+            currentDraft: "Replacement draft"
+        ))
+        XCTAssertFalse(lateEffect.clearsDraft)
+        XCTAssertFalse(lateEffect.closesPresentation)
+        XCTAssertTrue(lateEffect.announcesMarkerChange)
+    }
+
     func testQuickMarkerRecentSuggestionsPreferCurrentModeAndDeduplicate() {
         let noteFirst = QuickMarkerEntryView.orderedRecentSuggestions(
             notes: ["Decision shipped", "  Deep Focus  ", "Decision shipped"],
@@ -3534,6 +4553,75 @@ final class ChronicleTests: XCTestCase {
         XCTAssertEqual(rows.first?.effectiveTagId, writingId)
     }
 
+    func testAppMappingClassificationUpdateIsAtomicAndRejectsMissingTags() throws {
+        let db = makeTestDatabase("app-mapping-classification")
+        let bundleID = "com.chronicle.tests.classification"
+
+        _ = try awaitResult("create app mapping classification fixture") { completion in
+            db.resolveTagForAppMapping(
+                bundleId: bundleID,
+                appName: "Classification Fixture",
+                completion: completion
+            )
+        }.get()
+
+        let original = try XCTUnwrap(
+            try awaitResult("fetch original app mapping classification") { completion in
+                db.fetchAppMappings(completion: completion)
+            }.get().first { $0.bundleId == bundleID }
+        )
+        XCTAssertNil(original.tagId)
+        XCTAssertEqual(original.taggingMode, .auto)
+
+        let invalidUpdate = awaitResult("reject missing app mapping tag") { completion in
+            db.updateAppMappingClassification(
+                id: original.id,
+                tagId: Int64.max,
+                mode: .manualOnly,
+                completion: completion
+            )
+        }
+        XCTAssertThrowsError(try invalidUpdate.get())
+
+        let afterRejectedUpdate = try XCTUnwrap(
+            try awaitResult("fetch rejected app mapping classification") { completion in
+                db.fetchAppMappings(completion: completion)
+            }.get().first { $0.id == original.id }
+        )
+        XCTAssertNil(afterRejectedUpdate.tagId)
+        XCTAssertEqual(afterRejectedUpdate.taggingMode, .auto)
+
+        let missingMappingUpdate = awaitResult("reject missing app mapping") { completion in
+            db.updateAppMappingClassification(
+                id: Int64.max,
+                tagId: nil,
+                mode: .manualOnly,
+                completion: completion
+            )
+        }
+        XCTAssertThrowsError(try missingMappingUpdate.get())
+
+        let categoryID = try awaitResult("insert app mapping category") { completion in
+            db.insertTag(name: "Classification Test", color: "#4A90E2", completion: completion)
+        }.get()
+        try awaitResult("update app mapping classification") { completion in
+            db.updateAppMappingClassification(
+                id: original.id,
+                tagId: categoryID,
+                mode: .manualOnly,
+                completion: completion
+            )
+        }.get()
+
+        let updated = try XCTUnwrap(
+            try awaitResult("fetch updated app mapping classification") { completion in
+                db.fetchAppMappings(completion: completion)
+            }.get().first { $0.id == original.id }
+        )
+        XCTAssertEqual(updated.tagId, categoryID)
+        XCTAssertEqual(updated.taggingMode, .manualOnly)
+    }
+
     func testAggregationSummaryAndTopApps() {
         let db = makeTestDatabase("aggregation")
         let expectation = XCTestExpectation(description: "insert activities")
@@ -3687,18 +4775,202 @@ final class ChronicleTests: XCTestCase {
         wait(for: [expectation], timeout: 5)
         XCTAssertNotNil(report)
         XCTAssertEqual(report?.issues.filter { $0.severity == .error }.count, 0)
+        XCTAssertEqual(report?.metrics["today_raw_event_count"], "0")
+        XCTAssertEqual(report?.metrics["today_activity_session_count"], "0")
+    }
+
+    func testHealthCheckDetectsPendingWorkBlockOverlapAndAllowsAdjacency() throws {
+        let db = makeTestDatabase("health-pending-overlap")
+        try db.openDatabaseIfNeeded()
+        try db.execute(sql: """
+        INSERT INTO WorkBlocks (
+            start_time, end_time, source, algorithm_version, inferred_title,
+            inferred_tag_id, primary_app_name, reviewed_snapshot_id, created_at, updated_at
+        ) VALUES
+            (100, 200, 'inferred', 'legacy-v1', 'First', NULL, NULL, NULL, 1, 1),
+            (200, 250, 'inferred', 'legacy-v1', 'Second', NULL, NULL, NULL, 1, 1);
+
+        INSERT INTO WorkBlockOverrides (
+            work_block_id, user_title, user_start_time, user_end_time,
+            tag_override_mode, user_tag_id, updated_at
+        )
+        SELECT id, NULL, 150, 250, 'inherit', NULL, 1
+        FROM WorkBlocks
+        WHERE inferred_title = 'Second';
+        """)
+
+        let overlapping = try db.runHealthChecksInternal()
+        XCTAssertEqual(overlapping.metrics["pending_work_blocks_overlap"], "1")
+        XCTAssertTrue(overlapping.issues.contains {
+            $0.severity == .error && $0.message == "Pending work blocks overlap: 1"
+        })
+
+        try db.execute(sql: """
+        UPDATE WorkBlockOverrides
+        SET user_start_time = 200
+        WHERE work_block_id = (
+            SELECT id FROM WorkBlocks WHERE inferred_title = 'Second'
+        );
+        """)
+        let adjacent = try db.runHealthChecksInternal()
+        XCTAssertEqual(adjacent.metrics["pending_work_blocks_overlap"], "0")
+        XCTAssertFalse(adjacent.issues.contains {
+            $0.message.lowercased().contains("pending work blocks overlap")
+        })
+
+        try db.execute(sql: """
+        UPDATE WorkBlockOverrides
+        SET user_start_time = 150
+        WHERE work_block_id = (
+            SELECT id FROM WorkBlocks WHERE inferred_title = 'Second'
+        );
+        INSERT INTO ReviewSnapshots (
+            range_start, range_end, completed_at, overall_note, checkpoint_after
+        ) VALUES (1, 300, 300, NULL, 300);
+        """)
+        let orphaned = try db.runHealthChecksInternal()
+        XCTAssertEqual(orphaned.metrics["pending_work_blocks_overlap"], "0")
+        XCTAssertEqual(orphaned.metrics["pending_work_blocks_before_checkpoint"], "2")
+        XCTAssertNoThrow(try db.validatePendingWorkBlockIntervalsInternal())
+        _ = try awaitResult("insert mutable block after orphaned legacy overlap") { completion in
+            db.createManualWorkBlock(
+                startTime: 300,
+                endTime: 350,
+                title: "Current mutable work",
+                completion: completion
+            )
+        }.get()
+    }
+
+    func testHealthCheckReportsTodayCaptureReceiptCounts() {
+        let db = makeTestDatabase("health-capture-receipt")
+        let now = Int64(Date().timeIntervalSince1970)
+        let rawEventExpectation = XCTestExpectation(description: "today raw event")
+        let activityExpectation = XCTestExpectation(description: "today activity")
+
+        db.insertRawEvent(
+            RawEvent(
+                id: nil,
+                timestamp: now,
+                type: .appActivated,
+                bundleId: "com.example.receipt",
+                appName: "Receipt",
+                windowTitle: nil,
+                payload: nil
+            )
+        ) { result in
+            if case .failure(let error) = result {
+                XCTFail("Raw-event insert failed: \(error)")
+            }
+            rawEventExpectation.fulfill()
+        }
+        wait(for: [rawEventExpectation], timeout: 5)
+
+        db.insertActivity(
+            start: now - 60,
+            end: now,
+            appName: "Receipt",
+            windowTitle: nil,
+            isIdle: false,
+            tagId: nil,
+            bundleId: "com.example.receipt"
+        ) { result in
+            if case .failure(let error) = result {
+                XCTFail("Activity insert failed: \(error)")
+            }
+            activityExpectation.fulfill()
+        }
+        wait(for: [activityExpectation], timeout: 5)
+
+        let healthExpectation = XCTestExpectation(description: "capture receipt health metrics")
+        var report: HealthCheckReport?
+        db.runHealthChecks { result in
+            if case .success(let value) = result {
+                report = value
+            }
+            healthExpectation.fulfill()
+        }
+        wait(for: [healthExpectation], timeout: 5)
+
+        XCTAssertEqual(report?.metrics["today_raw_event_count"], "1")
+        XCTAssertEqual(report?.metrics["today_activity_session_count"], "1")
+    }
+
+    func testRawEventInsertUpdatesCaptureDeliveryMetrics() {
+        let baseline = RuntimePerformanceMonitor.shared.currentSnapshot()
+        let db = makeTestDatabase(
+            "capture-delivery-metrics",
+            rawEventWriteFailureCount: 1
+        )
+        let failedExpectation = XCTestExpectation(description: "one-shot raw event failure")
+        let retryExpectation = XCTestExpectation(description: "raw event retry")
+        var firstWriteFailed = false
+        var retryInserted = false
+
+        db.insertRawEvent(
+            RawEvent(
+                id: nil,
+                timestamp: 1_700_000_000,
+                type: .appActivated,
+                bundleId: "com.example.metrics",
+                appName: "Metrics",
+                windowTitle: nil,
+                payload: nil
+            )
+        ) { result in
+            if case .failure = result {
+                firstWriteFailed = true
+            }
+            failedExpectation.fulfill()
+        }
+
+        wait(for: [failedExpectation], timeout: 5)
+        db.insertRawEvent(
+            RawEvent(
+                id: nil,
+                timestamp: 1_700_000_001,
+                type: .appActivated,
+                bundleId: "com.example.metrics",
+                appName: "Metrics",
+                windowTitle: nil,
+                payload: nil
+            )
+        ) { result in
+            if case .success = result {
+                retryInserted = true
+            }
+            retryExpectation.fulfill()
+        }
+        wait(for: [retryExpectation], timeout: 5)
+        let measured = RuntimePerformanceMonitor.shared.currentSnapshot()
+        XCTAssertTrue(firstWriteFailed)
+        XCTAssertTrue(retryInserted, "The deterministic failure seam must be one-shot.")
+        XCTAssertGreaterThanOrEqual(
+            measured.captureWriteSampleCount,
+            baseline.captureWriteSampleCount + 2
+        )
+        XCTAssertGreaterThanOrEqual(
+            measured.captureWriteFailureCount,
+            baseline.captureWriteFailureCount + 1
+        )
+        XCTAssertGreaterThanOrEqual(measured.captureWriteLastLatencyMs, 0)
+        XCTAssertEqual(measured.captureWriteBacklog, 0)
     }
 
     func testHealthCheckAugmentsRuntimePerformanceMetrics() {
-        let previousRuntimePerformance = AppState.shared.runtimePerformance
-        defer { AppState.shared.runtimePerformance = previousRuntimePerformance }
-
-        AppState.shared.runtimePerformance = RuntimePerformanceSnapshot(
+        let runtimePerformance = RuntimePerformanceSnapshot(
             dbWriteBacklog: 2,
             dbWriteLastLatencyMs: 40,
             dbWriteAverageLatencyMs: 30,
             dbWriteMaxLatencyMs: 60,
             dbWriteSampleCount: 3,
+            captureWriteBacklog: 0,
+            captureWriteLastLatencyMs: 45,
+            captureWriteAverageLatencyMs: 35,
+            captureWriteMaxLatencyMs: 70,
+            captureWriteSampleCount: 4,
+            captureWriteFailureCount: 0,
+            captureProjectionFailureCount: 0,
             aggregationBacklog: 1,
             aggregationLastLatencyMs: 80,
             aggregationAverageLatencyMs: 50,
@@ -3707,13 +4979,408 @@ final class ChronicleTests: XCTestCase {
         )
 
         let report = HealthCheckService.augmentedReport(
-            from: HealthCheckReport(checkedAt: Date(timeIntervalSince1970: 0), issues: [], metrics: [:])
+            from: HealthCheckReport(checkedAt: Date(timeIntervalSince1970: 0), issues: [], metrics: [:]),
+            runtimePerformance: runtimePerformance,
+            normalizationAdjustments: (merged: 2, dropped: 1),
+            shortcutStatus: .configured
         )
 
         XCTAssertEqual(report.metrics["runtime_db_write_backlog"], "2")
         XCTAssertEqual(report.metrics["runtime_db_write_average_latency_ms"], "30")
+        XCTAssertEqual(report.metrics["runtime_capture_write_status"], "healthy")
+        XCTAssertEqual(report.metrics["runtime_capture_write_sample_count"], "4")
+        XCTAssertEqual(report.metrics["runtime_capture_write_failure_count"], "0")
+        XCTAssertEqual(report.metrics["runtime_capture_projection_failure_count"], "0")
+        XCTAssertEqual(report.metrics["runtime_capture_delivery_failure_count"], "0")
         XCTAssertEqual(report.metrics["runtime_aggregation_backlog"], "1")
         XCTAssertEqual(report.metrics["runtime_aggregation_average_latency_ms"], "50")
+        XCTAssertEqual(report.metrics["today_normalization_merged_count"], "2")
+        XCTAssertEqual(report.metrics["today_normalization_dropped_count"], "1")
+        XCTAssertEqual(report.metrics["quick_capture_shortcut_status"], "configured")
+
+        let shortcutWarningReport = HealthCheckService.augmentedReport(
+            from: HealthCheckReport(checkedAt: Date(timeIntervalSince1970: 0), issues: [], metrics: [:]),
+            runtimePerformance: runtimePerformance,
+            normalizationAdjustments: (merged: 0, dropped: 0),
+            shortcutStatus: .unavailable
+        )
+        XCTAssertTrue(
+            shortcutWarningReport.issues.contains {
+                $0.message == "Global Quick Note shortcut is unavailable."
+            }
+        )
+    }
+
+    func testRuntimeCaptureActivationWaitsForCompletedOnboarding() {
+        XCTAssertFalse(RuntimeServiceActivationPolicy.shouldStartRuntime(
+            archiveReady: false,
+            runtimeServicesDisabled: false
+        ))
+        XCTAssertFalse(RuntimeServiceActivationPolicy.shouldStartRuntime(
+            archiveReady: true,
+            runtimeServicesDisabled: true
+        ))
+        XCTAssertTrue(RuntimeServiceActivationPolicy.shouldStartRuntime(
+            archiveReady: true,
+            runtimeServicesDisabled: false
+        ))
+        XCTAssertFalse(RuntimeServiceActivationPolicy.shouldStartActivityTracking(
+            onboardingCompleted: false,
+            runtimeServicesDisabled: false
+        ))
+        XCTAssertFalse(RuntimeServiceActivationPolicy.shouldStartActivityTracking(
+            onboardingCompleted: true,
+            runtimeServicesDisabled: true
+        ))
+        XCTAssertTrue(RuntimeServiceActivationPolicy.shouldStartActivityTracking(
+            onboardingCompleted: true,
+            runtimeServicesDisabled: false
+        ))
+
+        func report(_ context: CaptureRuntimeHealthContext) -> HealthCheckReport {
+            HealthCheckService.augmentedReport(
+                from: HealthCheckReport(
+                    checkedAt: Date(timeIntervalSince1970: 0),
+                    issues: [],
+                    metrics: [:]
+                ),
+                runtimePerformance: .zero,
+                normalizationAdjustments: (merged: 0, dropped: 0),
+                shortcutStatus: .configured,
+                captureRuntime: context
+            )
+        }
+
+        let awaitingSetup = report(CaptureRuntimeHealthContext(
+            activationExpected: false,
+            trackerIsRunning: false,
+            trackingPaused: false
+        ))
+        XCTAssertFalse(awaitingSetup.issues.contains {
+            $0.message == "Activity tracker is not running."
+        })
+        XCTAssertEqual(awaitingSetup.metrics["tracking_activation_expected"], "false")
+
+        let missingTracker = report(CaptureRuntimeHealthContext(
+            activationExpected: true,
+            trackerIsRunning: false,
+            trackingPaused: false
+        ))
+        XCTAssertTrue(missingTracker.issues.contains {
+            $0.severity == .error && $0.message == "Activity tracker is not running."
+        })
+
+        let paused = report(CaptureRuntimeHealthContext(
+            activationExpected: true,
+            trackerIsRunning: true,
+            trackingPaused: true
+        ))
+        XCTAssertTrue(paused.issues.contains {
+            $0.severity == .warning && $0.message == "Activity capture is paused."
+        })
+        XCTAssertEqual(paused.metrics["tracking_paused"], "true")
+    }
+
+    func testCaptureEntryAvailabilityRequiresReadyNonterminalArchive() {
+        XCTAssertFalse(CaptureEntryAvailabilityPolicy.isAvailable(
+            onboardingCompleted: true,
+            archiveReady: false,
+            isUITestMode: false,
+            requiresUnconditionalTermination: false
+        ))
+        XCTAssertFalse(CaptureEntryAvailabilityPolicy.isAvailable(
+            onboardingCompleted: true,
+            archiveReady: true,
+            isUITestMode: false,
+            requiresUnconditionalTermination: true
+        ))
+        XCTAssertFalse(CaptureEntryAvailabilityPolicy.isAvailable(
+            onboardingCompleted: false,
+            archiveReady: false,
+            isUITestMode: true,
+            requiresUnconditionalTermination: false
+        ))
+        XCTAssertTrue(CaptureEntryAvailabilityPolicy.isAvailable(
+            onboardingCompleted: false,
+            archiveReady: true,
+            isUITestMode: true,
+            requiresUnconditionalTermination: false
+        ))
+        XCTAssertTrue(CaptureEntryAvailabilityPolicy.isAvailable(
+            onboardingCompleted: true,
+            archiveReady: true,
+            isUITestMode: false,
+            requiresUnconditionalTermination: false
+        ))
+    }
+
+    func testCaptureRuntimePresentationNeverClaimsRecordingAfterDeliveryFailure() {
+        XCTAssertEqual(
+            CaptureRuntimePresentationState.resolve(
+                archiveReady: true,
+                archiveErrorMessage: nil,
+                onboardingCompleted: true,
+                trackingPaused: false,
+                captureDeliveryFailureCount: 0
+            ),
+            .recording
+        )
+        XCTAssertEqual(
+            CaptureRuntimePresentationState.resolve(
+                archiveReady: true,
+                archiveErrorMessage: nil,
+                onboardingCompleted: true,
+                trackingPaused: false,
+                captureDeliveryFailureCount: 1
+            ),
+            .captureSaveFailed
+        )
+        XCTAssertEqual(
+            CaptureRuntimePresentationState.resolve(
+                archiveReady: true,
+                archiveErrorMessage: nil,
+                onboardingCompleted: true,
+                trackingPaused: true,
+                captureDeliveryFailureCount: 1
+            ),
+            .captureSaveFailed,
+            "Pausing after data loss must not hide the failure state."
+        )
+        XCTAssertEqual(
+            CaptureRuntimePresentationState.resolve(
+                archiveReady: false,
+                archiveErrorMessage: "safe startup failure",
+                onboardingCompleted: true,
+                trackingPaused: false,
+                captureDeliveryFailureCount: 1
+            ),
+            .archiveUnavailable,
+            "Archive recovery remains the highest-priority state."
+        )
+        XCTAssertEqual(
+            CaptureRuntimePresentationState.resolve(
+                archiveReady: true,
+                archiveErrorMessage: nil,
+                onboardingCompleted: false,
+                trackingPaused: false,
+                captureDeliveryFailureCount: 1
+            ),
+            .setupRequired,
+            "First-run consent remains the boundary before capture status is meaningful."
+        )
+
+        XCTAssertEqual(
+            RuntimePerformanceSnapshot.zero
+                .replacingCaptureWriteFailureCount(-1)
+                .captureWriteFailureCount,
+            0
+        )
+    }
+
+    func testSuccessfulSessionProjectionDoesNotIncreaseCaptureFailureCount() {
+        let monitor = RuntimePerformanceMonitor.makeTestInstance()
+        let db = makeTestDatabase("capture-projection-success-health")
+        let normalizer = SessionNormalizer.makeTestInstance(
+            database: db,
+            runtimePerformanceMonitor: monitor
+        )
+        normalizer.updateAggregationConfig(minDuration: 1, mergeGap: 0, debounce: 0)
+        normalizer.onRawEvent(
+            RawEvent(
+                id: nil,
+                timestamp: 17_000,
+                type: .appActivated,
+                bundleId: "com.example.projection-success",
+                appName: "Projection Success",
+                windowTitle: nil,
+                payload: nil
+            ),
+            immediate: true
+        )
+
+        let checkpoint = awaitResult("checkpoint successful projection") { completion in
+            normalizer.checkpointCurrentSession(
+                at: Date(timeIntervalSince1970: 17_010),
+                completion: completion
+            )
+        }
+        if case .failure(let error) = checkpoint {
+            XCTFail("Projection checkpoint failed: \(error)")
+        }
+
+        let pause = awaitResult("close successful projection boundary") { completion in
+            normalizer.pauseTracking(
+                at: Date(timeIntervalSince1970: 17_060),
+                completion: completion
+            )
+        }
+        if case .failure(let error) = pause {
+            XCTFail("Projection boundary failed: \(error)")
+        }
+
+        let snapshot = monitor.currentSnapshot()
+        XCTAssertEqual(snapshot.captureWriteFailureCount, 0)
+        XCTAssertEqual(snapshot.captureProjectionFailureCount, 0)
+        XCTAssertEqual(snapshot.captureDeliveryFailureCount, 0)
+        XCTAssertEqual(
+            CaptureRuntimePresentationState.resolve(
+                archiveReady: true,
+                archiveErrorMessage: nil,
+                onboardingCompleted: true,
+                trackingPaused: false,
+                captureDeliveryFailureCount: snapshot.captureDeliveryFailureCount
+            ),
+            .recording
+        )
+    }
+
+    func testSessionProjectionBoundaryFailureMakesCaptureRuntimeNonGreen() {
+        let monitor = RuntimePerformanceMonitor.makeTestInstance()
+        let db = makeTestDatabase("capture-projection-failure-health")
+        let normalizer = SessionNormalizer.makeTestInstance(
+            database: db,
+            pauseActivityEndUpdater: { _, _, completion in
+                completion(.failure(NSError(
+                    domain: "ChronicleTests.CaptureProjection",
+                    code: 1
+                )))
+            },
+            runtimePerformanceMonitor: monitor
+        )
+        normalizer.updateAggregationConfig(minDuration: 1, mergeGap: 0, debounce: 0)
+        normalizer.onRawEvent(
+            RawEvent(
+                id: nil,
+                timestamp: 18_000,
+                type: .appActivated,
+                bundleId: "com.example.projection-failure",
+                appName: "Projection Failure",
+                windowTitle: nil,
+                payload: nil
+            ),
+            immediate: true
+        )
+
+        let checkpoint = awaitResult("checkpoint before projection failure") { completion in
+            normalizer.checkpointCurrentSession(
+                at: Date(timeIntervalSince1970: 18_010),
+                completion: completion
+            )
+        }
+        if case .failure(let error) = checkpoint {
+            XCTFail("Projection setup failed: \(error)")
+        }
+
+        let pause = awaitResult("fail projection boundary update") { completion in
+            normalizer.pauseTracking(
+                at: Date(timeIntervalSince1970: 18_060),
+                completion: completion
+            )
+        }
+        if case .success = pause {
+            XCTFail("Expected projection boundary failure")
+        }
+
+        let snapshot = monitor.currentSnapshot()
+        XCTAssertEqual(snapshot.captureWriteFailureCount, 0)
+        XCTAssertEqual(snapshot.captureProjectionFailureCount, 1)
+        XCTAssertEqual(snapshot.captureDeliveryFailureCount, 1)
+        XCTAssertEqual(
+            HealthCheckService.captureDeliveryHealthStatus(for: snapshot),
+            .failed
+        )
+        XCTAssertEqual(
+            CaptureRuntimePresentationState.resolve(
+                archiveReady: true,
+                archiveErrorMessage: nil,
+                onboardingCompleted: true,
+                trackingPaused: false,
+                captureDeliveryFailureCount: snapshot.captureDeliveryFailureCount
+            ),
+            .captureSaveFailed
+        )
+    }
+
+    func testHealthCheckClassifiesCaptureDeliveryWithoutFalseGreenState() {
+        func snapshot(
+            backlog: Int = 0,
+            averageLatencyMs: Int = 0,
+            sampleCount: Int = 0,
+            failureCount: Int = 0,
+            projectionFailureCount: Int = 0
+        ) -> RuntimePerformanceSnapshot {
+            RuntimePerformanceSnapshot(
+                dbWriteBacklog: backlog,
+                dbWriteLastLatencyMs: averageLatencyMs,
+                dbWriteAverageLatencyMs: averageLatencyMs,
+                dbWriteMaxLatencyMs: averageLatencyMs,
+                dbWriteSampleCount: sampleCount,
+                captureWriteBacklog: backlog,
+                captureWriteLastLatencyMs: averageLatencyMs,
+                captureWriteAverageLatencyMs: averageLatencyMs,
+                captureWriteMaxLatencyMs: averageLatencyMs,
+                captureWriteSampleCount: sampleCount,
+                captureWriteFailureCount: failureCount,
+                captureProjectionFailureCount: projectionFailureCount,
+                aggregationBacklog: 0,
+                aggregationLastLatencyMs: 0,
+                aggregationAverageLatencyMs: 0,
+                aggregationMaxLatencyMs: 0,
+                aggregationSampleCount: 0
+            )
+        }
+
+        XCTAssertEqual(
+            HealthCheckService.captureDeliveryHealthStatus(for: snapshot()),
+            .notObserved
+        )
+        XCTAssertEqual(
+            HealthCheckService.captureDeliveryHealthStatus(for: snapshot(averageLatencyMs: 120, sampleCount: 4)),
+            .healthy
+        )
+        XCTAssertEqual(
+            HealthCheckService.captureDeliveryHealthStatus(for: snapshot(backlog: 8, sampleCount: 1)),
+            .delayed
+        )
+        XCTAssertEqual(
+            HealthCheckService.captureDeliveryHealthStatus(for: snapshot(averageLatencyMs: 750, sampleCount: 3)),
+            .delayed
+        )
+        XCTAssertEqual(
+            HealthCheckService.captureDeliveryHealthStatus(for: snapshot(failureCount: 1)),
+            .failed
+        )
+        XCTAssertEqual(
+            HealthCheckService.captureDeliveryHealthStatus(
+                for: snapshot(projectionFailureCount: 1)
+            ),
+            .failed
+        )
+
+        let failedReport = HealthCheckService.augmentedReport(
+            from: HealthCheckReport(checkedAt: Date(timeIntervalSince1970: 0), issues: [], metrics: [:]),
+            runtimePerformance: snapshot(failureCount: 1),
+            normalizationAdjustments: (merged: 0, dropped: 0)
+        )
+        XCTAssertTrue(failedReport.hasErrors)
+        XCTAssertTrue(
+            failedReport.issues.contains { $0.message == "Captured activity could not be saved since launch." }
+        )
+
+        let projectionFailedReport = HealthCheckService.augmentedReport(
+            from: HealthCheckReport(checkedAt: Date(timeIntervalSince1970: 0), issues: [], metrics: [:]),
+            runtimePerformance: snapshot(projectionFailureCount: 1),
+            normalizationAdjustments: (merged: 0, dropped: 0)
+        )
+        XCTAssertTrue(projectionFailedReport.hasErrors)
+        XCTAssertEqual(
+            projectionFailedReport.metrics["runtime_capture_projection_failure_count"],
+            "1"
+        )
+        XCTAssertEqual(
+            projectionFailedReport.metrics["runtime_capture_delivery_failure_count"],
+            "1"
+        )
     }
 
     func testInitializationIsIdempotentAndSeedsDefaults() {
@@ -3743,6 +5410,7 @@ final class ChronicleTests: XCTestCase {
             "WorkBlockStructuralEdits",
             "WorkBlockEvidence",
             "ReviewSnapshotBlocks",
+            "ReviewSnapshotNotes",
             "ActivitySplitAliases"
         ] {
             XCTAssertTrue(try first.tableExists(table), "Missing migrated table: \(table)")
@@ -3752,7 +5420,9 @@ final class ChronicleTests: XCTestCase {
         XCTAssertTrue(try first.fetchAppliedMigrationIds().contains("2026_09_review_snapshot_tag_name"))
         XCTAssertTrue(try first.fetchAppliedMigrationIds().contains("2026_10_activity_split_aliases"))
         XCTAssertTrue(try first.fetchAppliedMigrationIds().contains("2026_11_work_block_structural_edits"))
+        XCTAssertTrue(try first.fetchAppliedMigrationIds().contains("2026_13_review_snapshot_notes"))
         XCTAssertTrue(try first.reviewSnapshotBlocksColumnExists("tag_name"))
+        XCTAssertTrue(try first.reviewSnapshotsColumnExists("notes_capture_version"))
         XCTAssertTrue(try first.fetchIndexNames(table: "WorkBlocks").isSuperset(of: [
             "idx_work_blocks_range",
             "idx_work_blocks_review_range",
@@ -3770,11 +5440,17 @@ final class ChronicleTests: XCTestCase {
         XCTAssertTrue(try first.fetchIndexNames(table: "ActivitySplitAliases").contains(
             "idx_activity_split_aliases_source"
         ))
+        XCTAssertTrue(try first.fetchIndexNames(table: "ReviewSnapshotNotes").isSuperset(of: [
+            "idx_review_snapshot_notes_snapshot_ordinal",
+            "idx_review_snapshot_notes_range"
+        ]))
 
         try first.createActivitySplitAliasesTableIfNeeded()
         try first.createActivitySplitAliasesTableIfNeeded()
         try first.createWorkBlockStructuralEditsTableIfNeeded()
         try first.createWorkBlockStructuralEditsTableIfNeeded()
+        try first.createReviewSnapshotNotesTableIfNeeded()
+        try first.createReviewSnapshotNotesTableIfNeeded()
 
         // Model an archive that already recorded the review-domain migration
         // before structural-edit protection existed.
@@ -3794,6 +5470,7 @@ final class ChronicleTests: XCTestCase {
         XCTAssertTrue(try second.tableExists("ReviewSnapshotBlocks"))
         XCTAssertTrue(try second.tableExists("ActivitySplitAliases"))
         XCTAssertTrue(try second.tableExists("WorkBlockStructuralEdits"))
+        XCTAssertTrue(try second.tableExists("ReviewSnapshotNotes"))
         XCTAssertEqual(
             try second.fetchAppliedMigrationIds().filter { $0 == "2026_06_review_domain" }.count,
             1
@@ -3809,6 +5486,12 @@ final class ChronicleTests: XCTestCase {
         XCTAssertEqual(
             try second.fetchAppliedMigrationIds().filter {
                 $0 == "2026_11_work_block_structural_edits"
+            }.count,
+            1
+        )
+        XCTAssertEqual(
+            try second.fetchAppliedMigrationIds().filter {
+                $0 == "2026_13_review_snapshot_notes"
             }.count,
             1
         )
@@ -3958,6 +5641,228 @@ final class ChronicleTests: XCTestCase {
         }.get()
         XCTAssertEqual(persistedOverride?.userTitle, "User title")
         XCTAssertEqual(persistedOverride?.tagMode, .cleared)
+    }
+
+    func testDraftReplacementClipsProjectionAroundManualBlockWithoutAttachingEvidence() throws {
+        let db = makeTestDatabase("review-domain-manual-projection-exclusion")
+        let spanningActivityID = try insertTestActivity(
+            db: db,
+            start: 1_000,
+            end: 1_300,
+            appName: "Observed across manual work"
+        )
+        let manualID = try awaitResult("insert protected manual work") { completion in
+            db.createManualWorkBlock(
+                startTime: 1_100,
+                endTime: 1_200,
+                title: "User-authored focus",
+                completion: completion
+            )
+        }.get()
+
+        let rows = try awaitResult("project across manual work") { completion in
+            db.replaceDraftWorkBlocks(
+                rangeStart: 1_000,
+                rangeEnd: 1_300,
+                drafts: [
+                    InferredWorkBlockDraft(
+                        startTime: 1_000,
+                        endTime: 1_300,
+                        algorithmVersion: "manual-exclusion-v1",
+                        inferredTitle: "Continuous observed context",
+                        primaryAppName: "Xcode",
+                        evidence: [
+                            WorkBlockEvidenceInput(
+                                activityId: spanningActivityID,
+                                contributionStart: 1_000,
+                                contributionEnd: 1_300,
+                                ordinal: 0
+                            )
+                        ]
+                    )
+                ],
+                completion: completion
+            )
+        }.get()
+
+        XCTAssertEqual(rows.map(\.startTime), [1_000, 1_100, 1_200])
+        XCTAssertEqual(rows.map(\.endTime), [1_100, 1_200, 1_300])
+        XCTAssertEqual(rows.map(\.source), [.inferred, .manual, .inferred])
+        XCTAssertEqual(rows[1].id, manualID)
+
+        let prefixEvidence = try awaitResult("fetch clipped inferred prefix evidence") { completion in
+            db.fetchWorkBlockEvidence(workBlockId: rows[0].id, completion: completion)
+        }.get()
+        XCTAssertEqual(prefixEvidence.map(\.activityId), [spanningActivityID])
+        XCTAssertEqual(prefixEvidence.map(\.contributionStart), [1_000])
+        XCTAssertEqual(prefixEvidence.map(\.contributionEnd), [1_100])
+        XCTAssertEqual(prefixEvidence.map(\.ordinal), [0])
+
+        let manualEvidence = try awaitResult("fetch protected manual evidence") { completion in
+            db.fetchWorkBlockEvidence(workBlockId: manualID, completion: completion)
+        }.get()
+        XCTAssertTrue(manualEvidence.isEmpty)
+
+        let tailEvidence = try awaitResult("fetch clipped inferred tail evidence") { completion in
+            db.fetchWorkBlockEvidence(workBlockId: rows[2].id, completion: completion)
+        }.get()
+        XCTAssertEqual(tailEvidence.map(\.activityId), [spanningActivityID])
+        XCTAssertEqual(tailEvidence.map(\.contributionStart), [1_200])
+        XCTAssertEqual(tailEvidence.map(\.contributionEnd), [1_300])
+        XCTAssertEqual(tailEvidence.map(\.ordinal), [0])
+
+        XCTAssertEqual(
+            (prefixEvidence + tailEvidence).map(\.activityId),
+            [spanningActivityID, spanningActivityID]
+        )
+    }
+
+    func testBatchWorkBlockTagOverridesPreserveTitlesBoundariesAndEvidence() throws {
+        let db = makeTestDatabase("review-domain-batch-tags")
+        let targetTagID = try awaitResult("insert batch target tag") { completion in
+            db.insertTag(name: "Client work", color: nil, completion: completion)
+        }.get()
+        let rows = try awaitResult("insert batch tag work blocks") { completion in
+            db.replaceDraftWorkBlocks(
+                rangeStart: 1_000,
+                rangeEnd: 1_400,
+                drafts: [
+                    InferredWorkBlockDraft(
+                        startTime: 1_000,
+                        endTime: 1_100,
+                        algorithmVersion: "batch-v1",
+                        inferredTitle: "First focus",
+                        evidence: [
+                            WorkBlockEvidenceInput(
+                                activityId: nil,
+                                contributionStart: 1_000,
+                                contributionEnd: 1_100,
+                                ordinal: 0
+                            )
+                        ]
+                    ),
+                    InferredWorkBlockDraft(
+                        startTime: 1_200,
+                        endTime: 1_300,
+                        algorithmVersion: "batch-v1",
+                        inferredTitle: "Second focus"
+                    )
+                ],
+                completion: completion
+            )
+        }.get()
+        XCTAssertEqual(rows.count, 2)
+        let first = try XCTUnwrap(rows.first)
+        let second = try XCTUnwrap(rows.last)
+
+        _ = try awaitResult("set preexisting batch override") { completion in
+            db.setWorkBlockOverride(
+                workBlockId: first.id,
+                override: WorkBlockOverrideInput(
+                    userTitle: "Edited focus",
+                    userStartTime: 1_005,
+                    userEndTime: 1_095,
+                    tagMode: .cleared
+                ),
+                completion: completion
+            )
+        }.get()
+
+        let updated = try awaitResult("batch categorize work blocks") { completion in
+            db.setWorkBlockTagOverrides(
+                workBlockIDs: [first.id, second.id, first.id],
+                tagMode: .set,
+                userTagId: targetTagID,
+                completion: completion
+            )
+        }.get()
+        XCTAssertEqual(updated, 2)
+
+        let firstOverride = try awaitResult("fetch first batch override") { completion in
+            db.fetchWorkBlockOverride(workBlockId: first.id, completion: completion)
+        }.get()
+        XCTAssertEqual(firstOverride?.userTitle, "Edited focus")
+        XCTAssertEqual(firstOverride?.userStartTime, 1_005)
+        XCTAssertEqual(firstOverride?.userEndTime, 1_095)
+        XCTAssertEqual(firstOverride?.tagMode, .set)
+        XCTAssertEqual(firstOverride?.userTagId, targetTagID)
+
+        let secondOverride = try awaitResult("fetch second batch override") { completion in
+            db.fetchWorkBlockOverride(workBlockId: second.id, completion: completion)
+        }.get()
+        XCTAssertNil(secondOverride?.userTitle)
+        XCTAssertNil(secondOverride?.userStartTime)
+        XCTAssertNil(secondOverride?.userEndTime)
+        XCTAssertEqual(secondOverride?.tagMode, .set)
+        XCTAssertEqual(secondOverride?.userTagId, targetTagID)
+
+        let firstEvidence = try awaitResult("fetch evidence after batch tag") { completion in
+            db.fetchWorkBlockEvidence(workBlockId: first.id, completion: completion)
+        }.get()
+        XCTAssertEqual(firstEvidence.count, 1)
+        XCTAssertEqual(firstEvidence.first?.contributionStart, 1_000)
+        XCTAssertEqual(firstEvidence.first?.contributionEnd, 1_100)
+    }
+
+    func testBatchWorkBlockTagOverridesRollBackEveryBlockOnFailure() throws {
+        let db = makeTestDatabase("review-domain-batch-tags-rollback")
+        let targetTagID = try awaitResult("insert rollback target tag") { completion in
+            db.insertTag(name: "Research", color: nil, completion: completion)
+        }.get()
+        let rows = try awaitResult("insert rollback work blocks") { completion in
+            db.replaceDraftWorkBlocks(
+                rangeStart: 2_000,
+                rangeEnd: 2_400,
+                drafts: [
+                    InferredWorkBlockDraft(
+                        startTime: 2_000,
+                        endTime: 2_100,
+                        algorithmVersion: "batch-rollback-v1",
+                        inferredTitle: "Keep first"
+                    ),
+                    InferredWorkBlockDraft(
+                        startTime: 2_200,
+                        endTime: 2_300,
+                        algorithmVersion: "batch-rollback-v1",
+                        inferredTitle: "Keep second"
+                    )
+                ],
+                completion: completion
+            )
+        }.get()
+        let first = try XCTUnwrap(rows.first)
+        let second = try XCTUnwrap(rows.last)
+        _ = try awaitResult("set rollback sentinel override") { completion in
+            db.setWorkBlockOverride(
+                workBlockId: first.id,
+                override: WorkBlockOverrideInput(userTitle: "Sentinel", tagMode: .cleared),
+                completion: completion
+            )
+        }.get()
+
+        let result = awaitResult("reject unknown block in tag batch") { completion in
+            db.setWorkBlockTagOverrides(
+                workBlockIDs: [first.id, second.id, Int64.max],
+                tagMode: .set,
+                userTagId: targetTagID,
+                completion: completion
+            )
+        }
+        XCTAssertThrowsError(try result.get()) { error in
+            XCTAssertEqual(error as? ReviewDomainError, .workBlockNotFound)
+        }
+
+        let firstOverride = try awaitResult("fetch rolled-back first override") { completion in
+            db.fetchWorkBlockOverride(workBlockId: first.id, completion: completion)
+        }.get()
+        XCTAssertEqual(firstOverride?.userTitle, "Sentinel")
+        XCTAssertEqual(firstOverride?.tagMode, .cleared)
+        XCTAssertNil(firstOverride?.userTagId)
+
+        let secondOverride = try awaitResult("fetch rolled-back second override") { completion in
+            db.fetchWorkBlockOverride(workBlockId: second.id, completion: completion)
+        }.get()
+        XCTAssertNil(secondOverride)
     }
 
     func testProjectionPreservesOverrideAndMaterializesNewSameContextTail() throws {
@@ -4269,7 +6174,304 @@ final class ChronicleTests: XCTestCase {
         XCTAssertEqual(Set(frozenEvidence.compactMap(\.activityId)), [protectedActivityID, tailActivityID])
     }
 
+    func testDashboardDepartureGateProtectsUnsavedDraftsEditorsAndBusyOperations() {
+        XCTAssertEqual(
+            DashboardDepartureGate.decision(
+                isLeaving: true,
+                protection: .clean
+            ),
+            .proceed
+        )
+
+        let unsavedDraft = DashboardDepartureProtection(
+            hasUnsavedChanges: true,
+            hasPresentedEditor: false,
+            isBusy: false
+        )
+        XCTAssertEqual(
+            DashboardDepartureGate.decision(
+                isLeaving: true,
+                protection: unsavedDraft
+            ),
+            .confirmDiscard
+        )
+        XCTAssertEqual(
+            DashboardDepartureGate.decision(
+                isLeaving: false,
+                protection: unsavedDraft
+            ),
+            .proceed,
+            "Reopening the current destination must not trigger a discard prompt"
+        )
+
+        let busy = DashboardDepartureProtection(
+            hasUnsavedChanges: true,
+            hasPresentedEditor: true,
+            isBusy: true
+        )
+        XCTAssertEqual(
+            DashboardDepartureGate.decision(
+                isLeaving: true,
+                protection: busy
+            ),
+            .waitUntilIdle
+        )
+
+        let presentedEditor = DashboardDepartureProtection(
+            hasUnsavedChanges: false,
+            hasPresentedEditor: true,
+            isBusy: false
+        )
+        XCTAssertEqual(
+            DashboardDepartureGate.decision(
+                isLeaving: true,
+                protection: presentedEditor
+            ),
+            .stayInPresentedEditor,
+            "A sheet-local draft must remain visible until the user saves or cancels it"
+        )
+
+        let preferencesDraft = PreferencesDepartureProtection(
+            hasUnsavedChanges: true,
+            hasPresentedEditor: false,
+            isBusy: false
+        )
+        XCTAssertEqual(
+            PreferencesDepartureGate.decision(
+                isLeaving: true,
+                protection: preferencesDraft
+            ),
+            .confirmDiscard
+        )
+        XCTAssertEqual(
+            PreferencesDepartureGate.decision(
+                isLeaving: false,
+                protection: preferencesDraft
+            ),
+            .proceed
+        )
+        XCTAssertEqual(
+            PreferencesDepartureGate.decision(
+                isLeaving: true,
+                protection: PreferencesDepartureProtection(
+                    hasUnsavedChanges: true,
+                    hasPresentedEditor: true,
+                    isBusy: true
+                )
+            ),
+            .waitUntilIdle
+        )
+        XCTAssertEqual(
+            PreferencesDepartureProtection.combining([
+                .clean,
+                PreferencesDepartureProtection(
+                    hasUnsavedChanges: true,
+                    hasPresentedEditor: false,
+                    isBusy: false
+                ),
+                PreferencesDepartureProtection(
+                    hasUnsavedChanges: false,
+                    hasPresentedEditor: true,
+                    isBusy: true
+                )
+            ]),
+            PreferencesDepartureProtection(
+                hasUnsavedChanges: true,
+                hasPresentedEditor: true,
+                isBusy: true
+            )
+        )
+
+        let originalTag = TagRow(id: 7, name: "Writing", color: " #336699 ")
+        XCTAssertEqual(
+            TagEditorDraftSnapshot(tag: originalTag),
+            TagEditorDraftSnapshot(name: " Writing ", colorHex: "#336699")
+        )
+        XCTAssertNotEqual(
+            TagEditorDraftSnapshot(tag: originalTag),
+            TagEditorDraftSnapshot(name: "Deep Work", colorHex: "#336699")
+        )
+
+        let originalRule = RuleRow(
+            id: 9,
+            name: "Writing apps",
+            enabled: true,
+            matchBundleId: "com.example.writer",
+            matchAppName: nil,
+            matchWindowTitle: " Draft ",
+            matchMode: .contains,
+            tagId: 7,
+            priority: 2
+        )
+        XCTAssertEqual(
+            RuleEditorDraftSnapshot(rule: originalRule),
+            RuleEditorDraftSnapshot(
+                originalName: originalRule.name,
+                name: "   ",
+                enabled: true,
+                matchBundleId: " com.example.writer ",
+                matchAppName: "",
+                matchWindowTitle: "Draft",
+                matchMode: .contains,
+                tagId: 7,
+                priority: 2
+            ),
+            "Whitespace-only values should match the exact normalized save payload."
+        )
+        XCTAssertNotEqual(
+            RuleEditorDraftSnapshot(rule: originalRule),
+            RuleEditorDraftSnapshot(
+                originalName: originalRule.name,
+                name: originalRule.name,
+                enabled: false,
+                matchBundleId: originalRule.matchBundleId,
+                matchAppName: originalRule.matchAppName,
+                matchWindowTitle: originalRule.matchWindowTitle,
+                matchMode: originalRule.matchMode,
+                tagId: originalRule.tagId,
+                priority: originalRule.priority
+            )
+        )
+    }
+
+    func testPendingReviewProjectionUpdateWaitsForDraftThenAdvancesCutoff() throws {
+        var state = PendingReviewProjectionUpdateState()
+
+        XCTAssertNil(state.receive(
+            completedProjection: CompletedWorkBlockProjection(cutoff: 200, revision: 1),
+            currentCutoff: 100,
+            canApply: false
+        ))
+        XCTAssertEqual(state.pendingCutoff, 200)
+        XCTAssertTrue(state.hasPending)
+
+        XCTAssertNil(state.receive(
+            completedProjection: CompletedWorkBlockProjection(cutoff: 180, revision: 2),
+            currentCutoff: 100,
+            canApply: false
+        ))
+        XCTAssertEqual(state.pendingCutoff, 200, "A later observer must not shrink queued work")
+        XCTAssertNil(state.takePendingIfReady(currentCutoff: 100, canApply: false))
+
+        let queued = state.takePendingIfReady(currentCutoff: 100, canApply: true)
+        XCTAssertEqual(queued, CompletedWorkBlockProjection(cutoff: 200, revision: 2))
+        XCTAssertNil(state.pendingCutoff)
+        XCTAssertTrue(state.markApplied(
+            try XCTUnwrap(queued),
+            loadedCutoff: 200
+        ))
+
+        let sameCutoffUpdate = state.receive(
+            completedProjection: CompletedWorkBlockProjection(cutoff: 200, revision: 3),
+            currentCutoff: 200,
+            canApply: true
+        )
+        XCTAssertEqual(
+            sameCutoffUpdate,
+            CompletedWorkBlockProjection(cutoff: 200, revision: 3),
+            "A newer projection in the same second must still reload changed content"
+        )
+        state.restore(try XCTUnwrap(sameCutoffUpdate))
+        XCTAssertTrue(state.hasPending, "A failed read must retain the exact projection revision")
+        let retried = state.takePendingIfReady(currentCutoff: 200, canApply: true)
+        XCTAssertEqual(retried, sameCutoffUpdate)
+        XCTAssertTrue(state.markApplied(
+            try XCTUnwrap(retried),
+            loadedCutoff: 200
+        ))
+        XCTAssertFalse(state.hasPending)
+        XCTAssertNil(state.receive(
+            completedProjection: CompletedWorkBlockProjection(cutoff: 250, revision: 3),
+            currentCutoff: 200,
+            canApply: true
+        ), "An already applied projection revision must not replay")
+
+        XCTAssertNil(state.receive(
+            completedProjection: CompletedWorkBlockProjection(cutoff: 300, revision: 4),
+            currentCutoff: 250,
+            canApply: false
+        ))
+        XCTAssertTrue(state.hasPending)
+        let coalescedLargerUpdate = try XCTUnwrap(
+            state.takePendingIfReady(currentCutoff: 250, canApply: true)
+        )
+        state.restore(coalescedLargerUpdate)
+        XCTAssertFalse(
+            state.markApplied(coalescedLargerUpdate, loadedCutoff: 250),
+            "A smaller caller cutoff must not acknowledge a coalesced larger projection"
+        )
+        XCTAssertTrue(state.hasPending)
+
+        let deferredReload = PendingReviewDeferredInboxReload(
+            cutoff: 200,
+            reprojectAfterOverlapRepair: false
+        ).merging(cutoff: 250, reprojectAfterOverlapRepair: true)
+        XCTAssertEqual(deferredReload.cutoff, 250)
+        XCTAssertTrue(deferredReload.reprojectAfterOverlapRepair)
+
+        XCTAssertEqual(
+            PendingReviewRecoveryState.afterPersistedInboxLoadFailure(
+                requiresConfirmation: true
+            ),
+            .refreshFailed,
+            "A failed changed-review fallback must leave the busy state"
+        )
+        XCTAssertEqual(
+            PendingReviewRecoveryState.afterPersistedInboxLoadFailure(
+                requiresConfirmation: false
+            ),
+            .ready
+        )
+    }
+
+    func testPendingReviewEmptyCaptureStateNeverPresentsFailureAsRecording() {
+        XCTAssertEqual(
+            PendingReviewEmptyCaptureMode.resolve(.captureSaveFailed),
+            .captureFailed
+        )
+        XCTAssertEqual(
+            PendingReviewEmptyCaptureMode.resolve(.paused),
+            .paused
+        )
+        XCTAssertEqual(
+            PendingReviewEmptyCaptureMode.resolve(.recording),
+            .recording
+        )
+    }
+
     func testPendingReviewCompletionRequiresPersistedDrafts() {
+        let start = Date(timeIntervalSince1970: 100)
+        let end = Date(timeIntervalSince1970: 200)
+        let now = Date(timeIntervalSince1970: 300)
+        XCTAssertTrue(ManualWorkBlockSubmissionGate.canSubmit(
+            title: "Manual context",
+            start: start,
+            end: end,
+            now: now,
+            isSaving: false
+        ))
+        XCTAssertFalse(ManualWorkBlockSubmissionGate.canSubmit(
+            title: "Manual context",
+            start: start,
+            end: end,
+            now: now,
+            isSaving: true
+        ))
+        XCTAssertFalse(ManualWorkBlockSubmissionGate.canSubmit(
+            title: "   ",
+            start: start,
+            end: end,
+            now: now,
+            isSaving: false
+        ))
+        XCTAssertFalse(ManualWorkBlockSubmissionGate.canSubmit(
+            title: "Manual context",
+            start: end,
+            end: start,
+            now: now,
+            isSaving: false
+        ))
+
         XCTAssertTrue(PendingReviewCompletionGate.canComplete(
             hasPendingWork: true,
             isLoading: false,
@@ -4294,6 +6496,24 @@ final class ChronicleTests: XCTestCase {
             dirtyBlockCount: 0,
             savingBlockCount: 1
         ))
+        XCTAssertFalse(PendingReviewCompletionGate.canComplete(
+            hasPendingWork: true,
+            isLoading: true,
+            isCompleting: false,
+            isApplyingStructuralEdit: false,
+            dirtyBlockCount: 0,
+            savingBlockCount: 0
+        ))
+        XCTAssertFalse(
+            PendingReviewCompletedHandoffPresentation.showsAction(
+                hasCompletedReviewFocus: false
+            )
+        )
+        XCTAssertTrue(
+            PendingReviewCompletedHandoffPresentation.showsAction(
+                hasCompletedReviewFocus: true
+            )
+        )
 
         let persisted = ReviewInboxBlock(
             id: 1,
@@ -4313,6 +6533,546 @@ final class ChronicleTests: XCTestCase {
             hasUserOverride: false,
             hasBoundaryOverride: false
         )
+        let adjacent = ReviewInboxBlock(
+            id: 2,
+            originalStartTime: 200,
+            originalEndTime: 250,
+            startTime: 200,
+            endTime: 250,
+            title: "Adjacent",
+            tagId: nil,
+            tagName: nil,
+            source: .manual,
+            algorithmVersion: "manual-v1",
+            inferredTitle: "Adjacent",
+            inferredTagId: nil,
+            primaryAppName: nil,
+            evidenceCount: 0,
+            hasUserOverride: false,
+            hasBoundaryOverride: false
+        )
+        let gapped = ReviewInboxBlock(
+            id: 3,
+            originalStartTime: 201,
+            originalEndTime: 250,
+            startTime: 201,
+            endTime: 250,
+            title: "Gapped",
+            tagId: nil,
+            tagName: nil,
+            source: .manual,
+            algorithmVersion: "manual-v1",
+            inferredTitle: "Gapped",
+            inferredTagId: nil,
+            primaryAppName: nil,
+            evidenceCount: 0,
+            hasUserOverride: false,
+            hasBoundaryOverride: false
+        )
+
+        XCTAssertFalse(ManualWorkBlockSubmissionGate.canSubmit(
+            title: "Before checkpoint",
+            start: Date(timeIntervalSince1970: 100),
+            end: Date(timeIntervalSince1970: 150),
+            now: now,
+            isSaving: false,
+            earliestAllowed: Date(timeIntervalSince1970: 120)
+        ))
+        XCTAssertFalse(ManualWorkBlockSubmissionGate.canSubmit(
+            title: "Overlapping",
+            start: Date(timeIntervalSince1970: 150),
+            end: Date(timeIntervalSince1970: 225),
+            now: now,
+            isSaving: false,
+            occupiedRanges: [100..<200]
+        ))
+        XCTAssertTrue(ManualWorkBlockSubmissionGate.canSubmit(
+            title: "Exactly adjacent",
+            start: Date(timeIntervalSince1970: 200),
+            end: Date(timeIntervalSince1970: 250),
+            now: now,
+            isSaving: false,
+            occupiedRanges: [100..<200]
+        ))
+        XCTAssertEqual(
+            ManualWorkBlockSuggestion.latestAvailable(
+                now: 400,
+                searchStart: 100,
+                occupiedRanges: [100..<200, 250..<400]
+            ),
+            ManualWorkBlockSuggestion(start: 200, end: 250)
+        )
+        XCTAssertEqual(
+            ManualWorkBlockSuggestion.latestAvailable(
+                now: 400,
+                searchStart: 100,
+                occupiedRanges: [100..<200, 250..<300]
+            ),
+            ManualWorkBlockSuggestion(start: 300, end: 400)
+        )
+        XCTAssertNil(ManualWorkBlockSuggestion.latestAvailable(
+            now: 400,
+            searchStart: 100,
+            occupiedRanges: [100..<400]
+        ))
+        XCTAssertEqual(
+            ManualWorkBlockSuggestion.latestAvailable(
+                now: 4_000,
+                searchStart: nil,
+                occupiedRanges: []
+            ),
+            ManualWorkBlockSuggestion(start: 400, end: 4_000)
+        )
+        XCTAssertEqual(
+            ManualWorkBlockSuggestion.reviewSearchStart(
+                checkpoint: nil,
+                rangeStart: 400,
+                hasBlocks: true
+            ),
+            -3_200
+        )
+        XCTAssertEqual(
+            ManualWorkBlockSuggestion.reviewSearchStart(
+                checkpoint: 100,
+                rangeStart: 400,
+                hasBlocks: true
+            ),
+            100
+        )
+        XCTAssertNil(ManualWorkBlockSuggestion.reviewSearchStart(
+            checkpoint: nil,
+            rangeStart: 400,
+            hasBlocks: false
+        ))
+        XCTAssertEqual(
+            ManualWorkBlockSuggestion.latestAvailable(
+                now: 4_010,
+                searchStart: -3_200,
+                occupiedRanges: [400..<4_000]
+            ),
+            ManualWorkBlockSuggestion(start: -3_200, end: 400)
+        )
+
+        XCTAssertTrue(PendingReviewMergeGate.canMerge(
+            selectedBlockCount: 2,
+            blocks: [persisted, adjacent]
+        ))
+        XCTAssertFalse(PendingReviewMergeGate.canMerge(
+            selectedBlockCount: 2,
+            blocks: [persisted, gapped]
+        ))
+        XCTAssertFalse(PendingReviewMergeGate.canMerge(
+            selectedBlockCount: 3,
+            blocks: [persisted, adjacent]
+        ))
+
+        XCTAssertEqual(
+            PendingReviewBoundaryOverrideIntent.make(
+                originalStart: 100,
+                originalEnd: 200,
+                effectiveStart: 100,
+                effectiveEnd: 200
+            ),
+            PendingReviewBoundaryOverrideIntent(startTime: nil, endTime: nil)
+        )
+        XCTAssertEqual(
+            PendingReviewBoundaryOverrideIntent.make(
+                originalStart: 100,
+                originalEnd: 200,
+                effectiveStart: 110,
+                effectiveEnd: 200
+            ),
+            PendingReviewBoundaryOverrideIntent(startTime: 110, endTime: 200)
+        )
+        XCTAssertEqual(
+            PendingReviewBoundaryOverrideIntent.make(
+                originalStart: 100,
+                originalEnd: 200,
+                effectiveStart: 100,
+                effectiveEnd: 190
+            ),
+            PendingReviewBoundaryOverrideIntent(startTime: 100, endTime: 190)
+        )
+
+        let clippedTail = ReviewInboxBlock(
+            id: 7,
+            originalStartTime: 100,
+            originalEndTime: 200,
+            startTime: 100,
+            endTime: 200,
+            title: "Still continuing",
+            tagId: nil,
+            tagName: nil,
+            source: .inferred,
+            algorithmVersion: "preview-v1",
+            inferredTitle: "Still continuing",
+            inferredTagId: nil,
+            primaryAppName: nil,
+            evidenceCount: 0,
+            hasUserOverride: false,
+            hasBoundaryOverride: false,
+            unclippedOriginalStartTime: 100,
+            unclippedOriginalEndTime: 260,
+            unclippedStartTime: 100,
+            unclippedEndTime: 260
+        )
+        XCTAssertTrue(clippedTail.hasClippedBoundary)
+        XCTAssertEqual(
+            PendingReviewBoundarySubmission.make(
+                block: clippedTail,
+                submittedStart: 110,
+                submittedEnd: 200
+            ),
+            PendingReviewBoundarySubmission(startTime: 110, endTime: 260)
+        )
+        XCTAssertEqual(
+            PendingReviewBoundarySubmission.make(
+                block: clippedTail,
+                submittedStart: 100,
+                submittedEnd: 190
+            ),
+            PendingReviewBoundarySubmission(startTime: 100, endTime: 190)
+        )
+        XCTAssertEqual(
+            PendingReviewBoundarySubmission.observed(block: clippedTail),
+            PendingReviewBoundarySubmission(startTime: 100, endTime: 260)
+        )
+
+        let changedPersistedTail = ReviewInboxBlock(
+            id: 7,
+            originalStartTime: 100,
+            originalEndTime: 200,
+            startTime: 100,
+            endTime: 200,
+            title: "Still continuing",
+            tagId: nil,
+            tagName: nil,
+            source: .inferred,
+            algorithmVersion: "preview-v1",
+            inferredTitle: "Still continuing",
+            inferredTagId: nil,
+            primaryAppName: nil,
+            evidenceCount: 0,
+            hasUserOverride: false,
+            hasBoundaryOverride: false,
+            unclippedOriginalStartTime: 100,
+            unclippedOriginalEndTime: 270,
+            unclippedStartTime: 100,
+            unclippedEndTime: 270
+        )
+        XCTAssertTrue(changedPersistedTail.matchesVisiblePreview(clippedTail))
+        XCTAssertNotEqual(changedPersistedTail, clippedTail)
+
+        let shiftedFirst = ReviewInboxBlock(
+            id: 12,
+            originalStartTime: 100,
+            originalEndTime: 200,
+            startTime: 110,
+            endTime: 200,
+            title: "Shifted first block",
+            tagId: nil,
+            tagName: nil,
+            source: .inferred,
+            algorithmVersion: "preview-v1",
+            inferredTitle: "Shifted first block",
+            inferredTagId: nil,
+            primaryAppName: nil,
+            evidenceCount: 0,
+            hasUserOverride: true,
+            hasBoundaryOverride: true,
+            unclippedOriginalStartTime: 100,
+            unclippedOriginalEndTime: 260,
+            unclippedStartTime: 110,
+            unclippedEndTime: 260
+        )
+        let observedFirstWindow = PendingReviewBoundaryWindow.make(
+            block: shiftedFirst,
+            blocks: [shiftedFirst],
+            rangeStart: 110,
+            rangeEnd: 200
+        )
+        XCTAssertFalse(observedFirstWindow.requiresRecovery)
+        XCTAssertEqual(observedFirstWindow.minimum, 100)
+        XCTAssertTrue(observedFirstWindow.allowsObservedEndBeyondMaximum)
+        XCTAssertTrue(PendingReviewObservedBoundaryAvailability.canUse(
+            block: shiftedFirst,
+            window: observedFirstWindow
+        ))
+
+        let checkpointWindow = PendingReviewBoundaryWindow.make(
+            block: shiftedFirst,
+            blocks: [shiftedFirst],
+            rangeStart: 110,
+            rangeEnd: 200,
+            checkpoint: 110
+        )
+        XCTAssertEqual(checkpointWindow.minimum, 110)
+        XCTAssertFalse(PendingReviewObservedBoundaryAvailability.canUse(
+            block: shiftedFirst,
+            window: checkpointWindow
+        ))
+
+        let previousNeighbor = ReviewInboxBlock(
+            id: 13,
+            originalStartTime: 50,
+            originalEndTime: 110,
+            startTime: 50,
+            endTime: 110,
+            title: "Previous neighbor",
+            tagId: nil,
+            tagName: nil,
+            source: .manual,
+            algorithmVersion: "manual-v1",
+            inferredTitle: "Previous neighbor",
+            inferredTagId: nil,
+            primaryAppName: nil,
+            evidenceCount: 0,
+            hasUserOverride: false,
+            hasBoundaryOverride: false
+        )
+        let neighborWindow = PendingReviewBoundaryWindow.make(
+            block: shiftedFirst,
+            blocks: [previousNeighbor, shiftedFirst],
+            rangeStart: 50,
+            rangeEnd: 200
+        )
+        XCTAssertFalse(neighborWindow.requiresRecovery)
+        XCTAssertEqual(neighborWindow.minimum, 110)
+        XCTAssertFalse(PendingReviewObservedBoundaryAvailability.canUse(
+            block: shiftedFirst,
+            window: neighborWindow
+        ))
+
+        let exactPreviousNeighbor = ReviewInboxBlock(
+            id: 14,
+            originalStartTime: 50,
+            originalEndTime: 100,
+            startTime: 50,
+            endTime: 100,
+            title: "Exactly adjacent previous neighbor",
+            tagId: nil,
+            tagName: nil,
+            source: .manual,
+            algorithmVersion: "manual-v1",
+            inferredTitle: "Exactly adjacent previous neighbor",
+            inferredTagId: nil,
+            primaryAppName: nil,
+            evidenceCount: 0,
+            hasUserOverride: false,
+            hasBoundaryOverride: false
+        )
+        let exactNeighborWindow = PendingReviewBoundaryWindow.make(
+            block: shiftedFirst,
+            blocks: [exactPreviousNeighbor, shiftedFirst],
+            rangeStart: 50,
+            rangeEnd: 200
+        )
+        XCTAssertEqual(exactNeighborWindow.minimum, 100)
+        XCTAssertTrue(PendingReviewObservedBoundaryAvailability.canUse(
+            block: shiftedFirst,
+            window: exactNeighborWindow
+        ))
+        XCTAssertFalse(PendingReviewObservedBoundaryAvailability.canUse(
+            block: clippedTail,
+            window: observedFirstWindow
+        ))
+
+        let legacyOverlap = ReviewInboxBlock(
+            id: 4,
+            originalStartTime: 100,
+            originalEndTime: 200,
+            startTime: 100,
+            endTime: 200,
+            title: "Legacy overlap",
+            tagId: nil,
+            tagName: nil,
+            source: .inferred,
+            algorithmVersion: "legacy-v1",
+            inferredTitle: "Legacy overlap",
+            inferredTagId: nil,
+            primaryAppName: nil,
+            evidenceCount: 0,
+            hasUserOverride: false,
+            hasBoundaryOverride: false
+        )
+        let overlappingPrevious = ReviewInboxBlock(
+            id: 5,
+            originalStartTime: 50,
+            originalEndTime: 120,
+            startTime: 50,
+            endTime: 120,
+            title: "Previous",
+            tagId: nil,
+            tagName: nil,
+            source: .inferred,
+            algorithmVersion: "legacy-v1",
+            inferredTitle: "Previous",
+            inferredTagId: nil,
+            primaryAppName: nil,
+            evidenceCount: 0,
+            hasUserOverride: false,
+            hasBoundaryOverride: false
+        )
+        let recoveryWindow = PendingReviewBoundaryWindow.make(
+            block: legacyOverlap,
+            blocks: [overlappingPrevious, legacyOverlap, adjacent],
+            rangeStart: 0,
+            rangeEnd: 300
+        )
+        XCTAssertEqual(recoveryWindow.minimum, 120)
+        XCTAssertEqual(recoveryWindow.maximum, 200)
+        XCTAssertEqual(recoveryWindow.suggestedStart, 120)
+        XCTAssertEqual(recoveryWindow.suggestedEnd, 200)
+        XCTAssertTrue(recoveryWindow.requiresRecovery)
+        XCTAssertEqual(
+            PendingReviewOverlapRecovery.affectedBlockIDs(
+                in: [overlappingPrevious, legacyOverlap, adjacent]
+            ),
+            Set([overlappingPrevious.id, legacyOverlap.id])
+        )
+
+        let nestedCover = ReviewInboxBlock(
+            id: 8,
+            originalStartTime: 0,
+            originalEndTime: 300,
+            startTime: 0,
+            endTime: 300,
+            title: "Nested cover",
+            tagId: nil,
+            tagName: nil,
+            source: .inferred,
+            algorithmVersion: "legacy-v1",
+            inferredTitle: "Nested cover",
+            inferredTagId: nil,
+            primaryAppName: nil,
+            evidenceCount: 0,
+            hasUserOverride: false,
+            hasBoundaryOverride: false
+        )
+        let nestedInterior = ReviewInboxBlock(
+            id: 9,
+            originalStartTime: 100,
+            originalEndTime: 150,
+            startTime: 100,
+            endTime: 150,
+            title: "Nested interior",
+            tagId: nil,
+            tagName: nil,
+            source: .inferred,
+            algorithmVersion: "legacy-v1",
+            inferredTitle: "Nested interior",
+            inferredTagId: nil,
+            primaryAppName: nil,
+            evidenceCount: 0,
+            hasUserOverride: false,
+            hasBoundaryOverride: false
+        )
+        let nestedTarget = ReviewInboxBlock(
+            id: 10,
+            originalStartTime: 160,
+            originalEndTime: 200,
+            startTime: 160,
+            endTime: 200,
+            title: "Nested target",
+            tagId: nil,
+            tagName: nil,
+            source: .inferred,
+            algorithmVersion: "legacy-v1",
+            inferredTitle: "Nested target",
+            inferredTagId: nil,
+            primaryAppName: nil,
+            evidenceCount: 0,
+            hasUserOverride: false,
+            hasBoundaryOverride: false
+        )
+        let afterNested = ReviewInboxBlock(
+            id: 11,
+            originalStartTime: 400,
+            originalEndTime: 450,
+            startTime: 400,
+            endTime: 450,
+            title: "After nested",
+            tagId: nil,
+            tagName: nil,
+            source: .inferred,
+            algorithmVersion: "legacy-v1",
+            inferredTitle: "After nested",
+            inferredTagId: nil,
+            primaryAppName: nil,
+            evidenceCount: 0,
+            hasUserOverride: false,
+            hasBoundaryOverride: false
+        )
+        let nestedWindow = PendingReviewBoundaryWindow.make(
+            block: nestedTarget,
+            blocks: [nestedTarget, afterNested, nestedInterior, nestedCover],
+            rangeStart: 0,
+            rangeEnd: 500
+        )
+        XCTAssertEqual(nestedWindow.minimum, 300)
+        XCTAssertEqual(nestedWindow.maximum, 400)
+        XCTAssertEqual(nestedWindow.suggestedStart, 300)
+        XCTAssertEqual(nestedWindow.suggestedEnd, 301)
+        XCTAssertTrue(nestedWindow.requiresRecovery)
+        XCTAssertEqual(
+            PendingReviewOverlapRecovery.affectedBlockIDs(
+                in: [nestedTarget, nestedInterior, nestedCover]
+            ),
+            Set([nestedCover.id, nestedInterior.id, nestedTarget.id])
+        )
+        XCTAssertTrue(PendingReviewOverlapRecovery.shouldLoadPersistedInbox(
+            after: ReviewDomainError.pendingWorkBlocksOverlap
+        ))
+        XCTAssertFalse(PendingReviewOverlapRecovery.shouldLoadPersistedInbox(
+            after: ReviewDomainError.invalidRange
+        ))
+        XCTAssertTrue(PendingReviewOverlapRecovery.shouldReproject(
+            wasRepairing: true,
+            stillRepairing: false,
+            afterSuccessfulRepairSave: true
+        ))
+        for state in [
+            (wasRepairing: false, stillRepairing: false, afterSave: true),
+            (wasRepairing: true, stillRepairing: true, afterSave: true),
+            (wasRepairing: true, stillRepairing: false, afterSave: false)
+        ] {
+            XCTAssertFalse(PendingReviewOverlapRecovery.shouldReproject(
+                wasRepairing: state.wasRepairing,
+                stillRepairing: state.stillRepairing,
+                afterSuccessfulRepairSave: state.afterSave
+            ))
+        }
+
+        let degenerateWindow = PendingReviewBoundaryWindow.make(
+            block: legacyOverlap,
+            blocks: [
+                ReviewInboxBlock(
+                    id: 6,
+                    originalStartTime: 40,
+                    originalEndTime: 240,
+                    startTime: 40,
+                    endTime: 240,
+                    title: "Wide previous",
+                    tagId: nil,
+                    tagName: nil,
+                    source: .inferred,
+                    algorithmVersion: "legacy-v1",
+                    inferredTitle: "Wide previous",
+                    inferredTagId: nil,
+                    primaryAppName: nil,
+                    evidenceCount: 0,
+                    hasUserOverride: false,
+                    hasBoundaryOverride: false
+                ),
+                legacyOverlap,
+                gapped
+            ],
+            rangeStart: 0,
+            rangeEnd: 300
+        )
+        XCTAssertEqual(degenerateWindow.minimum, 0)
+        XCTAssertEqual(degenerateWindow.maximum, 300)
+        XCTAssertTrue(degenerateWindow.requiresRecovery)
         XCTAssertFalse(
             PendingReviewBlockDraft(title: "Persisted title", tagID: nil)
                 .isDirty(comparedTo: persisted)
@@ -4415,9 +7175,34 @@ final class ChronicleTests: XCTestCase {
             )
         }.get()
 
+        let pointNoteID = try awaitResult("insert point note for review snapshot") { completion in
+            db.insertMarker(
+                timestamp: 2_020,
+                text: "Decision captured at review time",
+                completion: completion
+            )
+        }.get()
+        let intervalNoteID = try awaitResult("start interval note for review snapshot") { completion in
+            db.insertMarkerSpan(
+                startTime: 2_030,
+                text: "Customer call context",
+                completion: completion
+            )
+        }.get()
+        XCTAssertEqual(
+            try awaitResult("finish interval note for review snapshot") { completion in
+                db.endMarkerSpan(id: intervalNoteID, endTime: 2_070, completion: completion)
+            }.get(),
+            1
+        )
+
         let reviewedInbox = try awaitResult("preview exact review inbox") { completion in
             db.fetchReviewInbox(through: 2_200, completion: completion)
         }.get()
+        XCTAssertEqual(reviewedInbox.notes.map(\.text), [
+            "Decision captured at review time",
+            "Customer call context"
+        ])
 
         let detail = try awaitResult("complete review") { completion in
             db.completeReview(
@@ -4432,7 +7217,20 @@ final class ChronicleTests: XCTestCase {
         XCTAssertEqual(detail.snapshot.completedAt, 9_999)
         XCTAssertEqual(detail.snapshot.overallNote, "Weekly note")
         XCTAssertEqual(detail.snapshot.checkpointAfter, 2_200)
+        XCTAssertEqual(detail.snapshot.notesCaptureVersion, 1)
         XCTAssertEqual(detail.blocks.count, 1)
+        XCTAssertEqual(detail.notes.count, 2)
+        XCTAssertEqual(detail.notes.map(\.kind), [.point, .interval])
+        XCTAssertEqual(detail.notes.map(\.sourceID), [pointNoteID, intervalNoteID])
+        XCTAssertEqual(detail.notes.map(\.text), [
+            "Decision captured at review time",
+            "Customer call context"
+        ])
+        XCTAssertNil(detail.notes[0].endTime)
+        XCTAssertEqual(detail.notes[1].sourceStartTime, 2_030)
+        XCTAssertEqual(detail.notes[1].sourceEndTime, 2_070)
+        XCTAssertEqual(detail.notes[1].startTime, 2_030)
+        XCTAssertEqual(detail.notes[1].endTime, 2_070)
 
         let frozenBlock = try XCTUnwrap(detail.blocks.first)
         XCTAssertEqual(frozenBlock.sourceWorkBlockId, workBlock.id)
@@ -4501,6 +7299,123 @@ final class ChronicleTests: XCTestCase {
         }.get()
         XCTAssertEqual(snapshots.count, 1)
 
+        _ = try awaitResult("edit live point note after review") { completion in
+            db.updatePointNote(
+                id: pointNoteID,
+                expectedTimestamp: 2_020,
+                expectedText: "Decision captured at review time",
+                newTimestamp: 2_040,
+                newText: "  Edited only in Notes  ",
+                completion: completion
+            )
+        }.get()
+        let stalePointEdit = awaitResult("reject stale point note editor") { completion in
+            db.updatePointNote(
+                id: pointNoteID,
+                expectedTimestamp: 2_020,
+                expectedText: "Decision captured at review time",
+                newTimestamp: 2_050,
+                newText: "Stale overwrite",
+                completion: completion
+            )
+        }
+        XCTAssertThrowsError(try stalePointEdit.get()) { error in
+            XCTAssertEqual(error as? NoteUpdateError, .changedOrMissing)
+        }
+        let invalidPointEdit = awaitResult("reject blank point note edit") { completion in
+            db.updatePointNote(
+                id: pointNoteID,
+                expectedTimestamp: 2_040,
+                expectedText: "Edited only in Notes",
+                newTimestamp: 2_040,
+                newText: "   ",
+                completion: completion
+            )
+        }
+        XCTAssertThrowsError(try invalidPointEdit.get()) { error in
+            XCTAssertEqual(error as? NoteUpdateError, .invalidContent)
+        }
+
+        _ = try awaitResult("edit live interval note after review") { completion in
+            db.updateIntervalNote(
+                id: intervalNoteID,
+                expectedStartTime: 2_030,
+                expectedEndTime: 2_070,
+                expectedText: "Customer call context",
+                newStartTime: 2_035,
+                newEndTime: 2_075,
+                newText: "  Edited interval only in Notes  ",
+                completion: completion
+            )
+        }.get()
+        let staleIntervalEdit = awaitResult("reject stale interval note editor") { completion in
+            db.updateIntervalNote(
+                id: intervalNoteID,
+                expectedStartTime: 2_030,
+                expectedEndTime: 2_070,
+                expectedText: "Customer call context",
+                newStartTime: 2_045,
+                newEndTime: 2_080,
+                newText: "Stale interval overwrite",
+                completion: completion
+            )
+        }
+        XCTAssertThrowsError(try staleIntervalEdit.get()) { error in
+            XCTAssertEqual(error as? NoteUpdateError, .changedOrMissing)
+        }
+        let invalidIntervalEdit = awaitResult("reject inverted interval note edit") { completion in
+            db.updateIntervalNote(
+                id: intervalNoteID,
+                expectedStartTime: 2_035,
+                expectedEndTime: 2_075,
+                expectedText: "Edited interval only in Notes",
+                newStartTime: 2_080,
+                newEndTime: 2_080,
+                newText: "Invalid interval",
+                completion: completion
+            )
+        }
+        XCTAssertThrowsError(try invalidIntervalEdit.get()) { error in
+            XCTAssertEqual(error as? NoteUpdateError, .invalidContent)
+        }
+
+        let editedPoint = try XCTUnwrap(
+            fetchMarkers(db: db, rangeStart: 2_000, rangeEnd: 2_200).first
+        )
+        XCTAssertEqual(editedPoint.id, pointNoteID)
+        XCTAssertEqual(editedPoint.timestamp, 2_040)
+        XCTAssertEqual(editedPoint.text, "Edited only in Notes")
+        let editedInterval = try XCTUnwrap(
+            fetchMarkerSpans(db: db, rangeStart: 2_000, rangeEnd: 2_200).first
+        )
+        XCTAssertEqual(editedInterval.id, intervalNoteID)
+        XCTAssertEqual(editedInterval.startTime, 2_035)
+        XCTAssertEqual(editedInterval.endTime, 2_075)
+        XCTAssertEqual(editedInterval.text, "Edited interval only in Notes")
+        let frozenAfterLiveEdits = try XCTUnwrap(
+            try awaitResult("fetch frozen snapshot after live note edits") { completion in
+                db.fetchReviewSnapshot(id: detail.snapshot.id, completion: completion)
+            }.get()
+        )
+        XCTAssertEqual(frozenAfterLiveEdits, detail)
+
+        _ = try awaitResult("delete live point note after review") { completion in
+            db.deleteMarker(id: pointNoteID, completion: completion)
+        }.get()
+        _ = try awaitResult("delete live interval note after review") { completion in
+            db.deleteMarkerSpan(id: intervalNoteID, completion: completion)
+        }.get()
+        let frozenNoteHistory = try awaitResult("fetch frozen note timeline") { completion in
+            db.fetchReviewNoteHistory(
+                rangeStart: 2_000,
+                rangeEnd: 2_200,
+                completion: completion
+            )
+        }.get()
+        XCTAssertEqual(frozenNoteHistory, detail.notes)
+        XCTAssertTrue(fetchMarkers(db: db, rangeStart: 2_000, rangeEnd: 2_200).isEmpty)
+        XCTAssertTrue(fetchMarkerSpans(db: db, rangeStart: 2_000, rangeEnd: 2_200).isEmpty)
+
         let fetchedDetail = try awaitResult("fetch frozen snapshot") { completion in
             db.fetchReviewSnapshot(id: detail.snapshot.id, completion: completion)
         }.get()
@@ -4539,6 +7454,60 @@ final class ChronicleTests: XCTestCase {
         XCTAssertThrowsError(try result.get()) { error in
             XCTAssertEqual(error as? ReviewDomainError, .reviewInboxChanged)
         }
+
+        let blockRefresh = try awaitResult("refresh preview after block edit") { completion in
+            db.fetchReviewInbox(through: 250, completion: completion)
+        }.get()
+        XCTAssertEqual(blockRefresh.blocks.map(\.title), ["Changed after preview"])
+        let pointNoteID = try awaitResult("add note after refreshed preview") { completion in
+            db.insertMarker(
+                timestamp: 150,
+                text: "Added after preview",
+                completion: completion
+            )
+        }.get()
+        let addedNoteResult = awaitResult("reject preview after note was added") { completion in
+            db.completeReview(reviewedInbox: blockRefresh, completion: completion)
+        }
+        XCTAssertThrowsError(try addedNoteResult.get()) { error in
+            XCTAssertEqual(error as? ReviewDomainError, .reviewInboxChanged)
+        }
+
+        let notePreview = try awaitResult("preview review with point note") { completion in
+            db.fetchReviewInbox(through: 250, completion: completion)
+        }.get()
+        XCTAssertEqual(notePreview.notes.map(\.text), ["Added after preview"])
+        _ = try awaitResult("edit note after preview") { completion in
+            db.updatePointNote(
+                id: pointNoteID,
+                expectedTimestamp: 150,
+                expectedText: "Added after preview",
+                newTimestamp: 160,
+                newText: "Changed after preview",
+                completion: completion
+            )
+        }.get()
+        let editedNoteResult = awaitResult("reject preview after note was edited") { completion in
+            db.completeReview(reviewedInbox: notePreview, completion: completion)
+        }
+        XCTAssertThrowsError(try editedNoteResult.get()) { error in
+            XCTAssertEqual(error as? ReviewDomainError, .reviewInboxChanged)
+        }
+
+        let editedNotePreview = try awaitResult("preview edited point note") { completion in
+            db.fetchReviewInbox(through: 250, completion: completion)
+        }.get()
+        XCTAssertEqual(editedNotePreview.notes.map(\.text), ["Changed after preview"])
+        _ = try awaitResult("delete note after preview") { completion in
+            db.deleteMarker(id: pointNoteID, completion: completion)
+        }.get()
+        let deletedNoteResult = awaitResult("reject preview after note was deleted") { completion in
+            db.completeReview(reviewedInbox: editedNotePreview, completion: completion)
+        }
+        XCTAssertThrowsError(try deletedNoteResult.get()) { error in
+            XCTAssertEqual(error as? ReviewDomainError, .reviewInboxChanged)
+        }
+
         let checkpoint = try awaitResult("checkpoint remains unchanged") { completion in
             db.latestReviewCheckpoint(completion: completion)
         }.get()
@@ -4931,6 +7900,120 @@ final class ChronicleTests: XCTestCase {
         )
     }
 
+    func testStructuralEditsRejectStaleOpenEditorBoundariesAtomically() throws {
+        XCTAssertTrue(PendingReviewStructuralEditRecovery.shouldReload(
+            after: ReviewDomainError.workBlockChanged
+        ))
+        XCTAssertFalse(PendingReviewStructuralEditRecovery.shouldReload(
+            after: ReviewDomainError.splitPointOutsideEffectiveRange
+        ))
+
+        let splitDB = makeTestDatabase("review-domain-stale-split-boundary")
+        let splitID = try awaitResult("insert stale split source") { completion in
+            splitDB.createManualWorkBlock(
+                startTime: 1_000,
+                endTime: 1_200,
+                title: "Split source",
+                completion: completion
+            )
+        }.get()
+        let staleSplitBoundary = WorkBlockBoundaryExpectation(
+            workBlockId: splitID,
+            startTime: 1_000,
+            endTime: 1_200
+        )
+        _ = try awaitResult("change split source after editor opens") { completion in
+            splitDB.setWorkBlockOverride(
+                workBlockId: splitID,
+                override: WorkBlockOverrideInput(
+                    userStartTime: 990,
+                    userEndTime: 1_210
+                ),
+                completion: completion
+            )
+        }.get()
+
+        let staleSplit = awaitResult("reject stale split boundary") { completion in
+            splitDB.splitWorkBlock(
+                workBlockID: splitID,
+                at: 1_100,
+                expectedBoundary: staleSplitBoundary,
+                completion: completion
+            )
+        }
+        XCTAssertThrowsError(try staleSplit.get()) { error in
+            XCTAssertEqual(error as? ReviewDomainError, .workBlockChanged)
+        }
+        let splitInbox = try awaitResult("verify stale split rolled back") { completion in
+            splitDB.fetchReviewInbox(through: 1_300, completion: completion)
+        }.get()
+        XCTAssertEqual(splitInbox.blocks.map(\.id), [splitID])
+        XCTAssertEqual(splitInbox.blocks.map(\.startTime), [990])
+        XCTAssertEqual(splitInbox.blocks.map(\.endTime), [1_210])
+
+        let mergeDB = makeTestDatabase("review-domain-stale-merge-boundary")
+        let firstMergeID = try awaitResult("insert first stale merge source") { completion in
+            mergeDB.createManualWorkBlock(
+                startTime: 2_000,
+                endTime: 2_100,
+                title: "First merge source",
+                completion: completion
+            )
+        }.get()
+        let secondMergeID = try awaitResult("insert second stale merge source") { completion in
+            mergeDB.createManualWorkBlock(
+                startTime: 2_100,
+                endTime: 2_200,
+                title: "Second merge source",
+                completion: completion
+            )
+        }.get()
+        let staleMergeBoundaries = [
+            WorkBlockBoundaryExpectation(
+                workBlockId: firstMergeID,
+                startTime: 2_000,
+                endTime: 2_100
+            ),
+            WorkBlockBoundaryExpectation(
+                workBlockId: secondMergeID,
+                startTime: 2_100,
+                endTime: 2_200
+            )
+        ]
+        _ = try awaitResult("change merge source after editor opens") { completion in
+            mergeDB.setWorkBlockOverride(
+                workBlockId: firstMergeID,
+                override: WorkBlockOverrideInput(
+                    userStartTime: 1_990,
+                    userEndTime: 2_100
+                ),
+                completion: completion
+            )
+        }.get()
+
+        let staleMerge = awaitResult("reject stale merge boundaries") { completion in
+            mergeDB.mergeWorkBlocks(
+                workBlockIDs: [firstMergeID, secondMergeID],
+                input: WorkBlockMergeInput(userTitle: "Merged stale range"),
+                expectedBoundaries: staleMergeBoundaries,
+                completion: completion
+            )
+        }
+        XCTAssertThrowsError(try staleMerge.get()) { error in
+            XCTAssertEqual(error as? ReviewDomainError, .workBlockChanged)
+        }
+        let mergeInbox = try awaitResult("verify stale merge rolled back") { completion in
+            mergeDB.fetchReviewInbox(through: 2_300, completion: completion)
+        }.get()
+        XCTAssertEqual(mergeInbox.blocks.map(\.id), [firstMergeID, secondMergeID])
+        XCTAssertEqual(mergeInbox.blocks.map(\.startTime), [1_990, 2_100])
+        XCTAssertEqual(mergeInbox.blocks.map(\.endTime), [2_100, 2_200])
+        XCTAssertEqual(
+            try mergeDB.fetchCount(sql: "SELECT COUNT(*) FROM WorkBlockStructuralEdits;"),
+            0
+        )
+    }
+
     func testCompleteReviewRefreshPreservesSplitWithoutSemanticOverride() throws {
         let db = makeTestDatabase("review-completion-structural-split")
         let normalizer = SessionNormalizer.makeTestInstance(database: db)
@@ -5036,7 +8119,7 @@ final class ChronicleTests: XCTestCase {
         )
     }
 
-    func testMergeWorkBlocksDeduplicatesEvidenceAndAppliesEffectiveValues() throws {
+    func testMergeWorkBlocksCombinesAdjacentEvidenceAndAppliesEffectiveValues() throws {
         let db = makeTestDatabase("review-domain-merge-values")
         let firstActivityID = try insertTestActivity(
             db: db,
@@ -5047,7 +8130,7 @@ final class ChronicleTests: XCTestCase {
         let sharedActivityID = try insertTestActivity(
             db: db,
             start: 350,
-            end: 370,
+            end: 390,
             appName: "Shared"
         )
         let lastActivityID = try insertTestActivity(
@@ -5076,21 +8159,21 @@ final class ChronicleTests: XCTestCase {
                             WorkBlockEvidenceInput(
                                 activityId: sharedActivityID,
                                 contributionStart: 350,
-                                contributionEnd: 370,
+                                contributionEnd: 380,
                                 ordinal: 1
                             )
                         ]
                     ),
                     InferredWorkBlockDraft(
-                        startTime: 350,
+                        startTime: 380,
                         endTime: 420,
                         algorithmVersion: "merge-source-v2",
                         inferredTitle: "Second",
                         evidence: [
                             WorkBlockEvidenceInput(
                                 activityId: sharedActivityID,
-                                contributionStart: 350,
-                                contributionEnd: 370,
+                                contributionStart: 380,
+                                contributionEnd: 390,
                                 ordinal: 0
                             ),
                             WorkBlockEvidenceInput(
@@ -5112,7 +8195,7 @@ final class ChronicleTests: XCTestCase {
                 override: WorkBlockOverrideInput(
                     userTitle: "First refined",
                     userStartTime: 305,
-                    userEndTime: 375,
+                    userEndTime: 380,
                     tagMode: .cleared
                 ),
                 completion: completion
@@ -5152,10 +8235,13 @@ final class ChronicleTests: XCTestCase {
         let evidence = try awaitResult("fetch merged evidence") { completion in
             db.fetchWorkBlockEvidence(workBlockId: merged.id, completion: completion)
         }.get()
-        XCTAssertEqual(evidence.map(\.activityId), [firstActivityID, sharedActivityID, lastActivityID])
-        XCTAssertEqual(evidence.map(\.contributionStart), [305, 350, 390])
-        XCTAssertEqual(evidence.map(\.contributionEnd), [340, 370, 420])
-        XCTAssertEqual(evidence.map(\.ordinal), [0, 1, 2])
+        XCTAssertEqual(
+            evidence.map(\.activityId),
+            [firstActivityID, sharedActivityID, sharedActivityID, lastActivityID]
+        )
+        XCTAssertEqual(evidence.map(\.contributionStart), [305, 350, 380, 390])
+        XCTAssertEqual(evidence.map(\.contributionEnd), [340, 380, 390, 420])
+        XCTAssertEqual(evidence.map(\.ordinal), [0, 1, 2, 3])
 
         let remaining = try awaitResult("fetch only merged draft") { completion in
             db.fetchDraftWorkBlocks(rangeStart: 300, rangeEnd: 430, completion: completion)
@@ -5174,7 +8260,576 @@ final class ChronicleTests: XCTestCase {
             [ReviewSnapshotEvidence].self,
             from: Data(try XCTUnwrap(snapshot.blocks.first?.evidenceSummaryJSON).utf8)
         )
-        XCTAssertEqual(snapshotEvidence.count, 3)
+        XCTAssertEqual(snapshotEvidence.count, 4)
+    }
+
+    func testMergeWorkBlocksRejectsPositiveGapWithoutPartialChanges() throws {
+        let db = makeTestDatabase("review-domain-merge-gap")
+        let firstID = try awaitResult("insert first gapped block") { completion in
+            db.createManualWorkBlock(
+                startTime: 600,
+                endTime: 650,
+                title: "First",
+                completion: completion
+            )
+        }.get()
+        let secondID = try awaitResult("insert second gapped block") { completion in
+            db.createManualWorkBlock(
+                startTime: 651,
+                endTime: 700,
+                title: "Second",
+                completion: completion
+            )
+        }.get()
+
+        let rejected = awaitResult("reject merge across empty time") { completion in
+            db.mergeWorkBlocks(
+                workBlockIDs: [firstID, secondID],
+                input: WorkBlockMergeInput(userTitle: "Would invent one second"),
+                completion: completion
+            )
+        }
+        XCTAssertThrowsError(try rejected.get()) { error in
+            XCTAssertEqual(error as? ReviewDomainError, .workBlocksNotMergeable)
+        }
+
+        let unchanged = try awaitResult("fetch blocks after rejected gapped merge") { completion in
+            db.fetchDraftWorkBlocks(rangeStart: 600, rangeEnd: 700, completion: completion)
+        }.get()
+        XCTAssertEqual(unchanged.map(\.id), [firstID, secondID])
+        XCTAssertEqual(unchanged.map(\.startTime), [600, 651])
+        XCTAssertEqual(unchanged.map(\.endTime), [650, 700])
+    }
+
+    func testManualWorkBlockRejectsOverlapAndAllowsExactAdjacency() throws {
+        let db = makeTestDatabase("review-domain-manual-overlap")
+        let firstID = try awaitResult("insert manual interval") { completion in
+            db.createManualWorkBlock(
+                startTime: 1_000,
+                endTime: 1_100,
+                title: "Existing",
+                completion: completion
+            )
+        }.get()
+
+        let rejected = awaitResult("reject overlapping manual interval") { completion in
+            db.createManualWorkBlock(
+                startTime: 1_099,
+                endTime: 1_200,
+                title: "Overlapping",
+                completion: completion
+            )
+        }
+        XCTAssertThrowsError(try rejected.get()) { error in
+            XCTAssertEqual(error as? ReviewDomainError, .pendingWorkBlocksOverlap)
+            XCTAssertEqual(error.localizedDescription, L("user_error.review.pending_overlap"))
+        }
+
+        let adjacentID = try awaitResult("insert exactly adjacent manual interval") { completion in
+            db.createManualWorkBlock(
+                startTime: 1_100,
+                endTime: 1_200,
+                title: "Adjacent",
+                completion: completion
+            )
+        }.get()
+        let rows = try awaitResult("fetch nonoverlapping manual intervals") { completion in
+            db.fetchDraftWorkBlocks(rangeStart: 1_000, rangeEnd: 1_200, completion: completion)
+        }.get()
+        XCTAssertEqual(rows.map(\.id), [firstID, adjacentID])
+        XCTAssertEqual(rows.map(\.startTime), [1_000, 1_100])
+        XCTAssertEqual(rows.map(\.endTime), [1_100, 1_200])
+    }
+
+    func testBoundaryOverrideRejectsOverlapAtomicallyAndAllowsExactAdjacency() throws {
+        let db = makeTestDatabase("review-domain-boundary-overlap")
+        let firstID = try awaitResult("insert first adjacent boundary block") { completion in
+            db.createManualWorkBlock(
+                startTime: 2_000,
+                endTime: 2_100,
+                title: "First",
+                completion: completion
+            )
+        }.get()
+        _ = try awaitResult("insert second adjacent boundary block") { completion in
+            db.createManualWorkBlock(
+                startTime: 2_100,
+                endTime: 2_200,
+                title: "Second",
+                completion: completion
+            )
+        }.get()
+
+        let rejected = awaitResult("reject overlapping boundary edit") { completion in
+            db.setWorkBlockOverride(
+                workBlockId: firstID,
+                override: WorkBlockOverrideInput(
+                    userStartTime: 2_000,
+                    userEndTime: 2_101
+                ),
+                completion: completion
+            )
+        }
+        XCTAssertThrowsError(try rejected.get()) { error in
+            XCTAssertEqual(error as? ReviewDomainError, .pendingWorkBlocksOverlap)
+        }
+        XCTAssertNil(try awaitResult("overlapping boundary edit rolled back") { completion in
+            db.fetchWorkBlockOverride(workBlockId: firstID, completion: completion)
+        }.get())
+
+        let adjacent = try awaitResult("accept boundary that remains exactly adjacent") { completion in
+            db.setWorkBlockOverride(
+                workBlockId: firstID,
+                override: WorkBlockOverrideInput(
+                    userStartTime: 2_010,
+                    userEndTime: 2_100
+                ),
+                completion: completion
+            )
+        }.get()
+        XCTAssertEqual(adjacent?.userStartTime, 2_010)
+        XCTAssertEqual(adjacent?.userEndTime, 2_100)
+
+        let continuationDB = makeTestDatabase("review-domain-boundary-live-continuation")
+        let initialRows = try awaitResult("project initial continuing block") { completion in
+            continuationDB.replaceDraftWorkBlocks(
+                rangeStart: 100,
+                rangeEnd: 260,
+                drafts: [
+                    InferredWorkBlockDraft(
+                        startTime: 100,
+                        endTime: 260,
+                        algorithmVersion: "continuation-v1",
+                        inferredTitle: "Continuing focus"
+                    )
+                ],
+                completion: completion
+            )
+        }.get()
+        let continuingID = try XCTUnwrap(initialRows.first?.id)
+        let stalePreview = try awaitResult("fetch clipped continuing preview") { completion in
+            continuationDB.fetchReviewInbox(through: 200, completion: completion)
+        }.get()
+        let staleBlock = try XCTUnwrap(stalePreview.blocks.first)
+        XCTAssertEqual(staleBlock.id, continuingID)
+        XCTAssertEqual(staleBlock.endTime, 200)
+        XCTAssertEqual(staleBlock.unclippedEndTime, 260)
+
+        let extendedRows = try awaitResult("extend continuing block behind open preview") { completion in
+            continuationDB.replaceDraftWorkBlocks(
+                rangeStart: 100,
+                rangeEnd: 300,
+                drafts: [
+                    InferredWorkBlockDraft(
+                        startTime: 100,
+                        endTime: 300,
+                        algorithmVersion: "continuation-v1",
+                        inferredTitle: "Continuing focus"
+                    )
+                ],
+                completion: completion
+            )
+        }.get()
+        XCTAssertEqual(extendedRows.first?.id, continuingID)
+        XCTAssertEqual(extendedRows.first?.endTime, 300)
+
+        let staleSubmission = PendingReviewBoundarySubmission.make(
+            block: staleBlock,
+            submittedStart: 110,
+            submittedEnd: staleBlock.endTime
+        )
+        XCTAssertEqual(staleSubmission.endTime, 260)
+        let preservedContinuation = try awaitResult("preserve live tail during start-only edit") { completion in
+            continuationDB.setWorkBlockOverride(
+                workBlockId: continuingID,
+                override: WorkBlockOverrideInput(
+                    userStartTime: staleSubmission.startTime,
+                    userEndTime: staleSubmission.endTime
+                ),
+                preserveCurrentStart: false,
+                preserveCurrentEnd: true,
+                completion: completion
+            )
+        }.get()
+        XCTAssertEqual(preservedContinuation?.userStartTime, 110)
+        XCTAssertEqual(preservedContinuation?.userEndTime, 300)
+        let effectiveContinuation = try awaitResult("fetch preserved live tail") { completion in
+            continuationDB.fetchReviewInbox(through: 300, completion: completion)
+        }.get()
+        XCTAssertEqual(effectiveContinuation.rangeStart, 110)
+        XCTAssertEqual(effectiveContinuation.blocks.first?.startTime, 110)
+        XCTAssertEqual(effectiveContinuation.blocks.first?.endTime, 300)
+
+        let clearedBoundary = try awaitResult("reset one endpoint without losing preserved tail") { completion in
+            continuationDB.setWorkBlockOverride(
+                workBlockId: continuingID,
+                override: WorkBlockOverrideInput(),
+                preserveCurrentStart: false,
+                preserveCurrentEnd: true,
+                completion: completion
+            )
+        }.get()
+        XCTAssertNil(clearedBoundary)
+
+        _ = try awaitResult("set a newer current start before stale end-only edit") { completion in
+            continuationDB.setWorkBlockOverride(
+                workBlockId: continuingID,
+                override: WorkBlockOverrideInput(
+                    userStartTime: 120,
+                    userEndTime: 300
+                ),
+                completion: completion
+            )
+        }.get()
+        let preservedStart = try awaitResult("preserve current start during stale end-only edit") { completion in
+            continuationDB.setWorkBlockOverride(
+                workBlockId: continuingID,
+                override: WorkBlockOverrideInput(
+                    userStartTime: 100,
+                    userEndTime: 290
+                ),
+                preserveCurrentStart: true,
+                preserveCurrentEnd: false,
+                completion: completion
+            )
+        }.get()
+        XCTAssertEqual(preservedStart?.userStartTime, 120)
+        XCTAssertEqual(preservedStart?.userEndTime, 290)
+
+        let restoredObservedBoundaries = try awaitResult("restore both observed boundaries") { completion in
+            continuationDB.setWorkBlockOverride(
+                workBlockId: continuingID,
+                override: WorkBlockOverrideInput(),
+                completion: completion
+            )
+        }.get()
+        XCTAssertNil(restoredObservedBoundaries)
+        let restoredContinuation = try awaitResult("fetch restored observed boundaries") { completion in
+            continuationDB.fetchReviewInbox(through: 300, completion: completion)
+        }.get()
+        XCTAssertEqual(restoredContinuation.rangeStart, 100)
+        XCTAssertEqual(restoredContinuation.blocks.first?.startTime, 100)
+        XCTAssertEqual(restoredContinuation.blocks.first?.endTime, 300)
+        XCTAssertFalse(try XCTUnwrap(restoredContinuation.blocks.first).hasBoundaryOverride)
+
+        let resetOverlapDB = makeTestDatabase("review-domain-boundary-reset-overlap")
+        let resetOverlapTargetID = try awaitResult("create reset-overlap target") { completion in
+            resetOverlapDB.createManualWorkBlock(
+                startTime: 100,
+                endTime: 200,
+                title: "Reset-overlap target",
+                completion: completion
+            )
+        }.get()
+        _ = try awaitResult("move target away from predecessor") { completion in
+            resetOverlapDB.setWorkBlockOverride(
+                workBlockId: resetOverlapTargetID,
+                override: WorkBlockOverrideInput(
+                    userStartTime: 120,
+                    userEndTime: 200
+                ),
+                completion: completion
+            )
+        }.get()
+        _ = try awaitResult("create predecessor before shifted target") { completion in
+            resetOverlapDB.createManualWorkBlock(
+                startTime: 50,
+                endTime: 110,
+                title: "Reset-overlap predecessor",
+                completion: completion
+            )
+        }.get()
+        let rejectedOverlapReset = awaitResult("reject reset that creates overlap") { completion in
+            resetOverlapDB.setWorkBlockOverride(
+                workBlockId: resetOverlapTargetID,
+                override: WorkBlockOverrideInput(),
+                completion: completion
+            )
+        }
+        XCTAssertThrowsError(try rejectedOverlapReset.get()) { error in
+            XCTAssertEqual(error as? ReviewDomainError, .pendingWorkBlocksOverlap)
+        }
+        let retainedOverlapOverride = try awaitResult("retain override after overlap rejection") { completion in
+            resetOverlapDB.fetchWorkBlockOverride(
+                workBlockId: resetOverlapTargetID,
+                completion: completion
+            )
+        }.get()
+        XCTAssertEqual(retainedOverlapOverride?.userStartTime, 120)
+        XCTAssertEqual(retainedOverlapOverride?.userEndTime, 200)
+
+        let checkpointDB = makeTestDatabase("review-domain-boundary-checkpoint-reset")
+        let checkpointTargetID = try awaitResult("create checkpoint-spanning target") { completion in
+            checkpointDB.createManualWorkBlock(
+                startTime: 150,
+                endTime: 300,
+                title: "Checkpoint-spanning target",
+                completion: completion
+            )
+        }.get()
+        _ = try awaitResult("shift target to checkpoint boundary") { completion in
+            checkpointDB.setWorkBlockOverride(
+                workBlockId: checkpointTargetID,
+                override: WorkBlockOverrideInput(
+                    userStartTime: 200,
+                    userEndTime: 300
+                ),
+                completion: completion
+            )
+        }.get()
+        _ = try awaitResult("create completed prefix") { completion in
+            checkpointDB.createManualWorkBlock(
+                startTime: 100,
+                endTime: 200,
+                title: "Completed prefix",
+                completion: completion
+            )
+        }.get()
+        _ = try awaitResult("complete prefix through checkpoint") { completion in
+            checkpointDB.completeReview(
+                rangeStart: 100,
+                rangeEnd: 200,
+                completion: completion
+            )
+        }.get()
+
+        let rejectedCheckpointReset = awaitResult("reject reset before review checkpoint") { completion in
+            checkpointDB.setWorkBlockOverride(
+                workBlockId: checkpointTargetID,
+                override: WorkBlockOverrideInput(),
+                completion: completion
+            )
+        }
+        XCTAssertThrowsError(try rejectedCheckpointReset.get()) { error in
+            XCTAssertEqual(error as? ReviewDomainError, .reviewedRangeIsFrozen(checkpoint: 200))
+        }
+        let retainedCheckpointOverride = try awaitResult("retain override after checkpoint rejection") { completion in
+            checkpointDB.fetchWorkBlockOverride(
+                workBlockId: checkpointTargetID,
+                completion: completion
+            )
+        }.get()
+        XCTAssertEqual(retainedCheckpointOverride?.userStartTime, 200)
+        XCTAssertEqual(retainedCheckpointOverride?.userEndTime, 300)
+    }
+
+    func testLegacyOverlapsCanBeRepairedOneBoundaryAtATimeWithoutNewConflicts() throws {
+        let db = makeTestDatabase("review-domain-legacy-overlap-recovery")
+        try db.openDatabaseIfNeeded()
+        try db.execute(sql: """
+        INSERT INTO WorkBlocks (
+            start_time, end_time, source, algorithm_version, inferred_title,
+            inferred_tag_id, primary_app_name, reviewed_snapshot_id, created_at, updated_at
+        ) VALUES
+            (900, 950, 'manual', 'legacy-v1', 'Risk neighbor', NULL, NULL, NULL, 1, 1),
+            (1000, 1100, 'manual', 'legacy-v1', 'First A', NULL, NULL, NULL, 1, 1),
+            (1050, 1150, 'manual', 'legacy-v1', 'First B', NULL, NULL, NULL, 1, 1),
+            (2000, 2100, 'manual', 'legacy-v1', 'Second A', NULL, NULL, NULL, 1, 1),
+            (2050, 2150, 'manual', 'legacy-v1', 'Second B', NULL, NULL, NULL, 1, 1);
+        """)
+        let legacyRows = try awaitResult("fetch legacy overlapping blocks") { completion in
+            db.fetchDraftWorkBlocks(rangeStart: 900, rangeEnd: 2_200, completion: completion)
+        }.get()
+        let firstA = try XCTUnwrap(legacyRows.first { $0.inferredTitle == "First A" })
+        let firstB = try XCTUnwrap(legacyRows.first { $0.inferredTitle == "First B" })
+        let secondA = try XCTUnwrap(legacyRows.first { $0.inferredTitle == "Second A" })
+
+        XCTAssertEqual(
+            try db.runHealthChecksInternal().metrics["pending_work_blocks_overlap"],
+            "2"
+        )
+        let tradedConflict = awaitResult("reject repair that introduces a new conflict") { completion in
+            db.setWorkBlockOverride(
+                workBlockId: firstA.id,
+                override: WorkBlockOverrideInput(
+                    userStartTime: 940,
+                    userEndTime: 1_050
+                ),
+                completion: completion
+            )
+        }
+        XCTAssertThrowsError(try tradedConflict.get()) { error in
+            XCTAssertEqual(error as? ReviewDomainError, .pendingWorkBlocksOverlap)
+        }
+        XCTAssertNil(try awaitResult("conflict-trading boundary rolled back") { completion in
+            db.fetchWorkBlockOverride(workBlockId: firstA.id, completion: completion)
+        }.get())
+
+        let firstRepair = try awaitResult("repair first legacy overlap") { completion in
+            db.setWorkBlockOverride(
+                workBlockId: firstA.id,
+                override: WorkBlockOverrideInput(
+                    userStartTime: 1_000,
+                    userEndTime: 1_050
+                ),
+                completion: completion
+            )
+        }.get()
+        XCTAssertEqual(firstRepair?.userEndTime, 1_050)
+        XCTAssertEqual(
+            try db.runHealthChecksInternal().metrics["pending_work_blocks_overlap"],
+            "1"
+        )
+
+        let unrelatedEdit = awaitResult("reject edit that leaves legacy overlap unchanged") { completion in
+            db.setWorkBlockOverride(
+                workBlockId: firstB.id,
+                override: WorkBlockOverrideInput(userTitle: "Not a repair"),
+                completion: completion
+            )
+        }
+        XCTAssertThrowsError(try unrelatedEdit.get()) { error in
+            XCTAssertEqual(error as? ReviewDomainError, .pendingWorkBlocksOverlap)
+        }
+        XCTAssertNil(try awaitResult("unchanged legacy edit rolled back") { completion in
+            db.fetchWorkBlockOverride(workBlockId: firstB.id, completion: completion)
+        }.get())
+
+        let finalRepair = try awaitResult("repair second legacy overlap") { completion in
+            db.setWorkBlockOverride(
+                workBlockId: secondA.id,
+                override: WorkBlockOverrideInput(
+                    userStartTime: 2_000,
+                    userEndTime: 2_050
+                ),
+                completion: completion
+            )
+        }.get()
+        XCTAssertEqual(finalRepair?.userEndTime, 2_050)
+        XCTAssertEqual(
+            try db.runHealthChecksInternal().metrics["pending_work_blocks_overlap"],
+            "0"
+        )
+
+        let normalEdit = try awaitResult("allow normal edit after overlap recovery") { completion in
+            db.setWorkBlockOverride(
+                workBlockId: firstB.id,
+                override: WorkBlockOverrideInput(userTitle: "Recovered title"),
+                completion: completion
+            )
+        }.get()
+        XCTAssertEqual(normalEdit?.userTitle, "Recovered title")
+    }
+
+    func testDraftReplacementRejectsOverlappingIntervalsAtomically() throws {
+        let db = makeTestDatabase("review-domain-replacement-overlap")
+        let original = try awaitResult("insert original adjacent projection") { completion in
+            db.replaceDraftWorkBlocks(
+                rangeStart: 3_000,
+                rangeEnd: 3_200,
+                drafts: [
+                    InferredWorkBlockDraft(
+                        startTime: 3_000,
+                        endTime: 3_100,
+                        algorithmVersion: "original-v1",
+                        inferredTitle: "First"
+                    ),
+                    InferredWorkBlockDraft(
+                        startTime: 3_100,
+                        endTime: 3_200,
+                        algorithmVersion: "original-v1",
+                        inferredTitle: "Second"
+                    )
+                ],
+                completion: completion
+            )
+        }.get()
+
+        let rejected = awaitResult("reject overlapping projection replacement") { completion in
+            db.replaceDraftWorkBlocks(
+                rangeStart: 3_000,
+                rangeEnd: 3_200,
+                drafts: [
+                    InferredWorkBlockDraft(
+                        startTime: 3_000,
+                        endTime: 3_150,
+                        algorithmVersion: "overlap-v1",
+                        inferredTitle: "Overlapping first"
+                    ),
+                    InferredWorkBlockDraft(
+                        startTime: 3_100,
+                        endTime: 3_200,
+                        algorithmVersion: "overlap-v1",
+                        inferredTitle: "Overlapping second"
+                    )
+                ],
+                completion: completion
+            )
+        }
+        XCTAssertThrowsError(try rejected.get()) { error in
+            XCTAssertEqual(error as? ReviewDomainError, .pendingWorkBlocksOverlap)
+        }
+
+        let unchanged = try awaitResult("fetch projection after overlap rollback") { completion in
+            db.fetchDraftWorkBlocks(rangeStart: 3_000, rangeEnd: 3_200, completion: completion)
+        }.get()
+        XCTAssertEqual(unchanged, original)
+    }
+
+    func testCompleteReviewRejectsOverlappingPendingIntervalsWithoutSnapshot() throws {
+        let db = makeTestDatabase("review-domain-completion-overlap")
+        _ = try awaitResult("insert first completion interval") { completion in
+            db.createManualWorkBlock(
+                startTime: 4_000,
+                endTime: 4_100,
+                title: "First",
+                completion: completion
+            )
+        }.get()
+        let secondID = try awaitResult("insert second completion interval") { completion in
+            db.createManualWorkBlock(
+                startTime: 4_100,
+                endTime: 4_200,
+                title: "Second",
+                completion: completion
+            )
+        }.get()
+        try db.execute(sql: """
+        UPDATE WorkBlocks
+        SET start_time = 4050
+        WHERE id = \(secondID);
+        """)
+
+        let inbox = try awaitResult("fetch legacy overlapping inbox") { completion in
+            db.fetchReviewInbox(through: 4_300, completion: completion)
+        }.get()
+        let rejected = awaitResult("reject overlapping review completion") { completion in
+            db.completeReview(reviewedInbox: inbox, completion: completion)
+        }
+        XCTAssertThrowsError(try rejected.get()) { error in
+            XCTAssertEqual(error as? ReviewDomainError, .pendingWorkBlocksOverlap)
+        }
+        XCTAssertNil(try awaitResult("overlap leaves checkpoint unchanged") { completion in
+            db.latestReviewCheckpoint(completion: completion)
+        }.get())
+        XCTAssertTrue(try awaitResult("overlap leaves no snapshot") { completion in
+            db.fetchReviewSnapshots(completion: completion)
+        }.get().isEmpty)
+    }
+
+    func testExactlyAdjacentSplitHalvesCanMergeWithoutChangingDuration() throws {
+        let db = makeTestDatabase("review-domain-adjacent-split-merge")
+        let originalID = try awaitResult("insert block to split and merge") { completion in
+            db.createManualWorkBlock(
+                startTime: 5_000,
+                endTime: 5_200,
+                title: "Continuous focus",
+                completion: completion
+            )
+        }.get()
+        let halves = try awaitResult("split into exact half-open neighbors") { completion in
+            db.splitWorkBlock(workBlockID: originalID, at: 5_100, completion: completion)
+        }.get()
+        XCTAssertEqual(halves.map(\.startTime), [5_000, 5_100])
+        XCTAssertEqual(halves.map(\.endTime), [5_100, 5_200])
+
+        let merged = try awaitResult("merge exact half-open neighbors") { completion in
+            db.mergeWorkBlocks(workBlockIDs: halves.map(\.id), completion: completion)
+        }.get()
+        XCTAssertEqual(merged.id, originalID)
+        XCTAssertEqual(merged.startTime, 5_000)
+        XCTAssertEqual(merged.endTime, 5_200)
+        XCTAssertEqual(merged.endTime - merged.startTime, 200)
     }
 
     func testMergeWorkBlocksRejectsInterveningDraftWithoutPartialChanges() throws {
@@ -5281,15 +8936,77 @@ final class ChronicleTests: XCTestCase {
     func testReviewRevisionPreviewCommitPreservesAncestorAndSupportsSplitMerge() throws {
         let db = makeTestDatabase("review-revision-split-merge")
         let rangeStart: Int64 = 10_000
+        let pointNoteID = try awaitResult("insert revision point note") { completion in
+            db.insertMarker(
+                timestamp: rangeStart + 20,
+                text: "Frozen revision decision",
+                completion: completion
+            )
+        }.get()
+        let intervalNoteID = try awaitResult("insert revision interval note") { completion in
+            db.insertMarkerSpan(
+                startTime: rangeStart + 50,
+                text: "Frozen revision context",
+                completion: completion
+            )
+        }.get()
+        XCTAssertEqual(
+            try awaitResult("finish revision interval note") { completion in
+                db.endMarkerSpan(
+                    id: intervalNoteID,
+                    endTime: rangeStart + 140,
+                    completion: completion
+                )
+            }.get(),
+            1
+        )
         let base = try makeReviewRevisionFixture(db: db, rangeStart: rangeStart)
         XCTAssertEqual(base.blocks.count, 3)
+        XCTAssertEqual(base.snapshot.notesCaptureVersion, 1)
+        XCTAssertEqual(base.notes.map(\.kind), [.point, .interval])
+        XCTAssertEqual(base.notes.map(\.sourceID), [pointNoteID, intervalNoteID])
+        XCTAssertEqual(base.notes.map(\.text), [
+            "Frozen revision decision",
+            "Frozen revision context"
+        ])
+        let baseReferenceCounts = try awaitResult("fetch base note reference counts") { completion in
+            db.fetchCurrentReviewNoteReferenceCounts(completion: completion)
+        }.get()
+        XCTAssertEqual(
+            Dictionary(uniqueKeysWithValues: baseReferenceCounts.map { ($0.id, $0.savedReviewCount) }),
+            ["point:\(pointNoteID)": 1, "interval:\(intervalNoteID)": 1]
+        )
         guard base.blocks.count == 3 else { return }
+
+        _ = try awaitResult("edit live revision point source") { completion in
+            db.updatePointNote(
+                id: pointNoteID,
+                expectedTimestamp: rangeStart + 20,
+                expectedText: "Frozen revision decision",
+                newTimestamp: rangeStart + 25,
+                newText: "Live point changed after base review",
+                completion: completion
+            )
+        }.get()
+        _ = try awaitResult("edit live revision interval source") { completion in
+            db.updateIntervalNote(
+                id: intervalNoteID,
+                expectedStartTime: rangeStart + 50,
+                expectedEndTime: rangeStart + 140,
+                expectedText: "Frozen revision context",
+                newStartTime: rangeStart + 55,
+                newEndTime: rangeStart + 145,
+                newText: "Live interval changed after base review",
+                completion: completion
+            )
+        }.get()
 
         let preview = try awaitResult("fetch review revision preview") { completion in
             db.fetchReviewRevisionPreview(snapshotID: base.snapshot.id, completion: completion)
         }.get()
         XCTAssertEqual(preview.baseSnapshot, base.snapshot)
         XCTAssertEqual(preview.sourceBlocks, base.blocks)
+        XCTAssertEqual(preview.notes, base.notes)
         XCTAssertEqual(
             preview.proposedRevision.blocks.map(\.sourceSnapshotBlockIds),
             base.blocks.map { [$0.id] }
@@ -5343,7 +9060,26 @@ final class ChronicleTests: XCTestCase {
         XCTAssertEqual(revision.snapshot.rangeEnd, base.snapshot.rangeEnd)
         XCTAssertEqual(revision.snapshot.checkpointAfter, base.snapshot.checkpointAfter)
         XCTAssertEqual(revision.snapshot.overallNote, "Revised note")
+        XCTAssertEqual(revision.snapshot.notesCaptureVersion, base.snapshot.notesCaptureVersion)
         XCTAssertEqual(revision.blocks.count, 3)
+        XCTAssertEqual(revision.notes.map(\.ordinal), base.notes.map(\.ordinal))
+        XCTAssertEqual(revision.notes.map(\.kind), base.notes.map(\.kind))
+        XCTAssertEqual(revision.notes.map(\.sourceID), base.notes.map(\.sourceID))
+        XCTAssertEqual(revision.notes.map(\.sourceStartTime), base.notes.map(\.sourceStartTime))
+        XCTAssertEqual(revision.notes.map(\.sourceEndTime), base.notes.map(\.sourceEndTime))
+        XCTAssertEqual(revision.notes.map(\.startTime), base.notes.map(\.startTime))
+        XCTAssertEqual(revision.notes.map(\.endTime), base.notes.map(\.endTime))
+        XCTAssertEqual(revision.notes.map(\.text), base.notes.map(\.text))
+        XCTAssertTrue(revision.notes.allSatisfy { $0.snapshotId == revision.snapshot.id })
+        let ancestorNoteIDs = Set(base.notes.map(\.id))
+        XCTAssertTrue(revision.notes.allSatisfy { !ancestorNoteIDs.contains($0.id) })
+        let revisionReferenceCounts = try awaitResult("fetch revision note reference counts") { completion in
+            db.fetchCurrentReviewNoteReferenceCounts(completion: completion)
+        }.get()
+        XCTAssertEqual(
+            Dictionary(uniqueKeysWithValues: revisionReferenceCounts.map { ($0.id, $0.savedReviewCount) }),
+            ["point:\(pointNoteID)": 1, "interval:\(intervalNoteID)": 1]
+        )
         XCTAssertEqual(revision.blocks.map(\.title), ["First half", "Second half", "Merged remainder"])
         XCTAssertEqual(revision.blocks.map(\.startTime), [rangeStart, rangeStart + 30, rangeStart + 60])
         XCTAssertEqual(revision.blocks.map(\.endTime), [rangeStart + 30, rangeStart + 60, rangeStart + 180])
@@ -6248,6 +9984,145 @@ final class ChronicleTests: XCTestCase {
         )
     }
 
+    func testMaintenanceRebuildPreparesLiveBoundaryAndClampsFutureRange() throws {
+        var steps: [String] = []
+        var observedBoundary: Date?
+        var observedRange: (start: Int64, end: Int64)?
+        let coordinator = MaintenanceRebuildCoordinator(
+            now: { Date(timeIntervalSince1970: 250.75) },
+            prepareLiveBoundary: { boundary, completion in
+                steps.append("boundary")
+                observedBoundary = boundary
+                completion(.success(()))
+            },
+            rebuildSessions: { start, end, completion in
+                steps.append("rebuild")
+                observedRange = (start, end)
+                completion(.success(SessionNormalizer.ReplaySummary(
+                    insertedCount: 2,
+                    mergedCount: 1,
+                    droppedCount: 0
+                )))
+            }
+        )
+
+        let summary = try awaitResult("coordinate live-safe maintenance rebuild") { completion in
+            coordinator.run(rangeStart: 100, rangeEnd: 1_000, completion: completion)
+        }.get()
+
+        XCTAssertEqual(steps, ["boundary", "rebuild"])
+        XCTAssertEqual(
+            try XCTUnwrap(observedBoundary).timeIntervalSince1970,
+            250.75,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(observedRange?.start, 100)
+        XCTAssertEqual(observedRange?.end, 250)
+        XCTAssertEqual(summary.insertedCount, 2)
+    }
+
+    func testMaintenanceRebuildBoundaryFailureSkipsMutationAndCanRetry() throws {
+        var boundaryAttempts = 0
+        var rebuildCalls = 0
+        let coordinator = MaintenanceRebuildCoordinator(
+            now: { Date(timeIntervalSince1970: 500) },
+            prepareLiveBoundary: { _, completion in
+                boundaryAttempts += 1
+                if boundaryAttempts == 1 {
+                    completion(.failure(NSError(
+                        domain: "ChronicleTests.MaintenanceBoundary",
+                        code: 1
+                    )))
+                } else {
+                    completion(.success(()))
+                }
+            },
+            rebuildSessions: { _, _, completion in
+                rebuildCalls += 1
+                completion(.success(SessionNormalizer.ReplaySummary(
+                    insertedCount: 1,
+                    mergedCount: 0,
+                    droppedCount: 0
+                )))
+            }
+        )
+
+        let first = awaitResult("reject rebuild after boundary failure") { completion in
+            coordinator.run(rangeStart: 100, rangeEnd: 400, completion: completion)
+        }
+        if case .success = first {
+            XCTFail("Expected the failed live boundary to block the rebuild")
+        }
+        XCTAssertEqual(rebuildCalls, 0)
+
+        let retried = try awaitResult("retry rebuild after boundary recovery") { completion in
+            coordinator.run(rangeStart: 100, rangeEnd: 400, completion: completion)
+        }.get()
+        XCTAssertEqual(boundaryAttempts, 2)
+        XCTAssertEqual(rebuildCalls, 1)
+        XCTAssertEqual(retried.insertedCount, 1)
+    }
+
+    func testMaintenanceBoundaryKeepsLiveContinuationWritableAcrossRebuild() throws {
+        let db = makeTestDatabase("maintenance-live-continuation")
+        let activation = RawEvent(
+            id: nil,
+            timestamp: 100,
+            type: .appActivated,
+            bundleId: "com.example.maintenance-live",
+            appName: "Maintenance Live",
+            windowTitle: nil,
+            payload: nil
+        )
+        insertRawEvents([activation], into: db)
+
+        let normalizer = SessionNormalizer.makeTestInstance(database: db)
+        normalizer.updateAggregationConfig(minDuration: 1, mergeGap: 0, debounce: 0)
+        normalizer.onRawEvent(activation, immediate: true)
+        _ = try awaitResult("checkpoint live activity before maintenance") { completion in
+            normalizer.checkpointCurrentSession(
+                at: Date(timeIntervalSince1970: 150),
+                completion: completion
+            )
+        }.get()
+
+        let rollover = try XCTUnwrap(try awaitResult("split live maintenance boundary") { completion in
+            normalizer.rolloverCurrentSession(
+                at: Date(timeIntervalSince1970: 200),
+                completion: completion
+            )
+        }.get())
+
+        _ = try awaitResult("rebuild before live continuation") { completion in
+            db.rebuildSessionsFromRawEvents(
+                rangeStart: 0,
+                rangeEnd: 200,
+                completion: completion
+            )
+        }.get()
+
+        let checkpointedID = try XCTUnwrap(try awaitResult(
+            "checkpoint live continuation after maintenance"
+        ) { completion in
+            normalizer.checkpointCurrentSession(
+                at: Date(timeIntervalSince1970: 250),
+                completion: completion
+            )
+        }.get())
+        XCTAssertEqual(checkpointedID, rollover.resumedActivityId)
+
+        let rows = fetchActivities(db: db, rangeStart: 0, rangeEnd: 251)
+            .sorted { $0.startTime < $1.startTime }
+        XCTAssertTrue(rows.contains {
+            $0.startTime == 100 && $0.endTime == 200
+        })
+        XCTAssertTrue(rows.contains {
+            $0.id == rollover.resumedActivityId
+                && $0.startTime == 200
+                && $0.endTime == 250
+        })
+    }
+
     func testReviewedCheckpointClampsRawReplayRebuild() throws {
         let db = makeTestDatabase("review-boundary-rebuild")
         let protectedID = try insertTestActivity(
@@ -6913,7 +10788,9 @@ final class ChronicleTests: XCTestCase {
             "2026_08_export_history",
             "2026_09_review_snapshot_tag_name",
             "2026_10_activity_split_aliases",
-            "2026_11_work_block_structural_edits"
+            "2026_11_work_block_structural_edits",
+            "2026_12_archive_content_identity",
+            "2026_13_review_snapshot_notes"
         ]
         let appliedMigrations = try database.queue.sync { try database.fetchAppliedMigrationIds() }
         XCTAssertEqual(appliedMigrations, expectedMigrations)
@@ -6923,9 +10800,11 @@ final class ChronicleTests: XCTestCase {
             "WorkBlockOverrides",
             "WorkBlockEvidence",
             "ReviewSnapshotBlocks",
+            "ReviewSnapshotNotes",
             "ExportRecords",
             "ActivitySplitAliases",
-            "WorkBlockStructuralEdits"
+            "WorkBlockStructuralEdits",
+            SQLCipherDatabase.archiveContentIdentityTable
         ]
         for table in requiredNewTables {
             XCTAssertTrue(try database.queue.sync { try database.tableExists(table) }, table)
@@ -6964,9 +10843,12 @@ final class ChronicleTests: XCTestCase {
             upgradedReportSettings.lastCsvExportAt,
             legacyCsvStatusDate.timeIntervalSince1970
         )
-        XCTAssertEqual(upgradedReportSettings.lastDailyExportMessage, "V105_DAILY_STATUS")
-        XCTAssertEqual(upgradedReportSettings.lastWeeklyExportMessage, "V105_WEEKLY_STATUS")
-        XCTAssertEqual(upgradedReportSettings.lastCsvExportMessage, "V105_CSV_STATUS")
+        XCTAssertNil(upgradedReportSettings.lastDailyExportFileName)
+        XCTAssertNil(upgradedReportSettings.lastWeeklyExportFileName)
+        XCTAssertNil(upgradedReportSettings.lastCsvExportFileName)
+        XCTAssertNil(reportDefaults.string(forKey: "reports.lastDailyExportMessage"))
+        XCTAssertNil(reportDefaults.string(forKey: "reports.lastWeeklyExportMessage"))
+        XCTAssertNil(reportDefaults.string(forKey: "reports.lastCsvExportMessage"))
         XCTAssertTrue(upgradedReportSettings.lastDailyExportIsError)
         XCTAssertFalse(upgradedReportSettings.lastWeeklyExportIsError)
         XCTAssertTrue(upgradedReportSettings.lastCsvExportIsError)
@@ -7051,22 +10933,20 @@ final class ChronicleTests: XCTestCase {
         let restoredCsvStatusDate = Date(timeIntervalSince1970: 1_700_004_103)
         upgradedReportSettings.lastExportedDay = ReportService.dayKey(for: legacyActivityDate)
         upgradedReportSettings.lastExportedWeek = ReportService.weekKey(for: legacyActivityDate)
-        upgradedReportSettings.recordExportResult(
+        upgradedReportSettings.recordExportSuccess(
             kind: .daily,
-            message: "RESTORED_DAILY_SUCCESS",
-            isError: false,
+            fileName: "RESTORED_DAILY_SUCCESS.md",
             date: restoredDailyStatusDate
         )
-        upgradedReportSettings.recordExportResult(
+        upgradedReportSettings.recordExportSuccess(
             kind: .weekly,
-            message: "RESTORED_WEEKLY_SUCCESS",
-            isError: false,
+            fileName: "RESTORED_WEEKLY_SUCCESS.md",
             date: restoredWeeklyStatusDate
         )
-        upgradedReportSettings.recordExportResult(
+        upgradedReportSettings.recordExportSuccess(
             kind: .csv,
-            message: "RESTORED_CSV_SUCCESS",
-            isError: false,
+            fileName: "RESTORED_CSV_SUCCESS.csv",
+            disposition: .updatedOwnedFile,
             date: restoredCsvStatusDate
         )
         XCTAssertTrue(reportDefaults.synchronize())
@@ -7092,9 +10972,10 @@ final class ChronicleTests: XCTestCase {
             restoredReportSettings.lastCsvExportAt,
             restoredCsvStatusDate.timeIntervalSince1970
         )
-        XCTAssertEqual(restoredReportSettings.lastDailyExportMessage, "RESTORED_DAILY_SUCCESS")
-        XCTAssertEqual(restoredReportSettings.lastWeeklyExportMessage, "RESTORED_WEEKLY_SUCCESS")
-        XCTAssertEqual(restoredReportSettings.lastCsvExportMessage, "RESTORED_CSV_SUCCESS")
+        XCTAssertEqual(restoredReportSettings.lastDailyExportFileName, "RESTORED_DAILY_SUCCESS.md")
+        XCTAssertEqual(restoredReportSettings.lastWeeklyExportFileName, "RESTORED_WEEKLY_SUCCESS.md")
+        XCTAssertEqual(restoredReportSettings.lastCsvExportFileName, "RESTORED_CSV_SUCCESS.csv")
+        XCTAssertEqual(restoredReportSettings.lastCsvExportDisposition, .updatedOwnedFile)
         XCTAssertFalse(restoredReportSettings.lastDailyExportIsError)
         XCTAssertFalse(restoredReportSettings.lastWeeklyExportIsError)
         XCTAssertFalse(restoredReportSettings.lastCsvExportIsError)
@@ -7311,6 +11192,66 @@ final class ChronicleTests: XCTestCase {
         XCTAssertEqual(fetchTags(db: restarted).count, DatabaseService.defaultTags.count)
     }
 
+    func testArchiveRecoveryNoticePersistsUntilMatchingExplicitAcknowledgement() throws {
+        let suiteName = "chronicle-tests-archive-recovery-notice-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let firstID = "11111111-1111-4111-8111-111111111111"
+        let secondID = "22222222-2222-4222-8222-222222222222"
+        let firstObservedAt = Date(timeIntervalSince1970: 1_735_689_600)
+        let secondObservedAt = Date(timeIntervalSince1970: 1_735_693_200)
+
+        let state = AppState.makeTestInstance(defaults: defaults)
+        XCTAssertFalse(state.presentArchiveRecoveryNotice(transactionIDs: ["not-a-uuid"]))
+        XCTAssertNil(state.archiveRecoveryNotice)
+        XCTAssertTrue(state.presentArchiveRecoveryNotice(
+            transactionIDs: [firstID, "not-a-uuid", firstID],
+            observedAt: firstObservedAt
+        ))
+        let firstNotice = try XCTUnwrap(state.archiveRecoveryNotice)
+        XCTAssertEqual(firstNotice.transactionIDs, [firstID])
+        XCTAssertEqual(state.archiveRecoveryObservedCount, 1)
+        XCTAssertEqual(state.lastArchiveRecoveryObservedAt, firstObservedAt)
+        XCTAssertTrue(state.shouldAnnounceArchiveRecoveryNotice(id: firstNotice.id))
+        XCTAssertFalse(state.shouldAnnounceArchiveRecoveryNotice(id: firstNotice.id))
+        XCTAssertFalse(state.presentArchiveRecoveryNotice(transactionIDs: [firstID]))
+
+        let beforeAcknowledgementRelaunch = AppState.makeTestInstance(defaults: defaults)
+        XCTAssertTrue(beforeAcknowledgementRelaunch.presentArchiveRecoveryNotice(
+            transactionIDs: [firstID]
+        ))
+        XCTAssertEqual(
+            beforeAcknowledgementRelaunch.archiveRecoveryNotice?.transactionIDs,
+            [firstID]
+        )
+        XCTAssertEqual(beforeAcknowledgementRelaunch.archiveRecoveryObservedCount, 1)
+        XCTAssertEqual(
+            beforeAcknowledgementRelaunch.lastArchiveRecoveryObservedAt,
+            firstObservedAt
+        )
+
+        XCTAssertTrue(state.presentArchiveRecoveryNotice(
+            transactionIDs: [secondID, firstID],
+            observedAt: secondObservedAt
+        ))
+        let combinedNotice = try XCTUnwrap(state.archiveRecoveryNotice)
+        XCTAssertEqual(combinedNotice.transactionIDs, [firstID, secondID])
+        XCTAssertEqual(state.archiveRecoveryObservedCount, 2)
+        XCTAssertEqual(state.lastArchiveRecoveryObservedAt, secondObservedAt)
+        state.dismissArchiveRecoveryNotice(id: firstNotice.id)
+        XCTAssertEqual(state.archiveRecoveryNotice, combinedNotice)
+
+        state.dismissArchiveRecoveryNotice(id: combinedNotice.id)
+        XCTAssertNil(state.archiveRecoveryNotice)
+
+        let acknowledgedRelaunch = AppState.makeTestInstance(defaults: defaults)
+        XCTAssertFalse(acknowledgedRelaunch.presentArchiveRecoveryNotice(
+            transactionIDs: [firstID, secondID]
+        ))
+        XCTAssertNil(acknowledgedRelaunch.archiveRecoveryNotice)
+    }
+
     func testWindowTitleCaptureDefaults() {
         let suiteName = "chronicle-tests-window-title-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
@@ -7318,6 +11259,128 @@ final class ChronicleTests: XCTestCase {
         let state = AppState.makeTestInstance(defaults: defaults)
         XCTAssertFalse(state.windowTitleCaptureEnabled)
         XCTAssertEqual(state.windowTitlePrivacyMode, .hashed)
+    }
+
+    func testGlobalHotKeyShortcutRequiresSafeModifiersAndBuildsReadableLabels() throws {
+        XCTAssertEqual(GlobalHotKeyShortcut.default.displayName, "⌥⌘M")
+        XCTAssertTrue(GlobalHotKeyShortcut.default.isValid)
+        XCTAssertTrue(GlobalHotKeyShortcut.default.appKitModifierFlags.contains(.option))
+        XCTAssertTrue(GlobalHotKeyShortcut.default.appKitModifierFlags.contains(.command))
+
+        XCTAssertNil(GlobalHotKeyShortcut(
+            keyCode: UInt32(kVK_ANSI_K),
+            modifiers: UInt32(cmdKey),
+            keyLabel: "K"
+        ))
+        XCTAssertNil(GlobalHotKeyShortcut(
+            keyCode: UInt32(kVK_Escape),
+            modifiers: UInt32(optionKey | cmdKey),
+            keyLabel: "Escape"
+        ))
+
+        let recorded = try XCTUnwrap(GlobalHotKeyShortcut.recordingCandidate(
+            keyCode: UInt16(kVK_ANSI_K),
+            modifierFlags: [.control, .option],
+            charactersIgnoringModifiers: "k"
+        ))
+        XCTAssertEqual(recorded.displayName, "⌃⌥K")
+    }
+
+    func testQuickCaptureShortcutSettingsPersistWithoutRegisteringBeforeRuntimeStarts() throws {
+        let suiteName = "chronicle-tests-quick-capture-shortcut-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        var registrationAttempts: [GlobalHotKeyShortcut] = []
+        let manager = HotKeyManager.makeTestInstance { shortcut in
+            registrationAttempts.append(shortcut)
+            return noErr
+        }
+        let settings = QuickCaptureShortcutSettings.makeTestInstance(
+            defaults: defaults,
+            hotKeyManager: manager
+        )
+        XCTAssertTrue(settings.isEnabled)
+        XCTAssertEqual(settings.shortcut, .default)
+        XCTAssertEqual(settings.runtimeStatus, .configured)
+
+        let custom = try XCTUnwrap(GlobalHotKeyShortcut(
+            keyCode: UInt32(kVK_ANSI_K),
+            modifiers: UInt32(controlKey | optionKey),
+            keyLabel: "K"
+        ))
+        XCTAssertNoThrow(try settings.setShortcut(custom).get())
+        XCTAssertTrue(registrationAttempts.isEmpty)
+        XCTAssertNoThrow(try settings.setEnabled(false).get())
+
+        let reloaded = QuickCaptureShortcutSettings.makeTestInstance(
+            defaults: defaults,
+            hotKeyManager: manager
+        )
+        XCTAssertFalse(reloaded.isEnabled)
+        XCTAssertEqual(reloaded.shortcut, custom)
+        XCTAssertEqual(reloaded.runtimeStatus, .disabled)
+
+        defaults.set(Data("not-json".utf8), forKey: "settings.quickCaptureShortcut")
+        let recovered = QuickCaptureShortcutSettings.makeTestInstance(
+            defaults: defaults,
+            hotKeyManager: manager
+        )
+        XCTAssertEqual(recovered.shortcut, .default)
+    }
+
+    func testGlobalHotKeyConflictRestoresPreviousShortcutAndDoesNotPersistReplacement() throws {
+        let suiteName = "chronicle-tests-quick-capture-shortcut-conflict-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let conflictStatus: OSStatus = -9_878
+        let conflicting = try XCTUnwrap(GlobalHotKeyShortcut(
+            keyCode: UInt32(kVK_ANSI_K),
+            modifiers: UInt32(controlKey | optionKey),
+            keyLabel: "K"
+        ))
+        var attempts: [GlobalHotKeyShortcut] = []
+        let manager = HotKeyManager.makeTestInstance { shortcut in
+            attempts.append(shortcut)
+            return shortcut == conflicting ? conflictStatus : noErr
+        }
+        let settings = QuickCaptureShortcutSettings.makeTestInstance(
+            defaults: defaults,
+            hotKeyManager: manager
+        )
+        XCTAssertNoThrow(try settings.activate().get())
+
+        XCTAssertThrowsError(try settings.setShortcut(conflicting).get()) { error in
+            XCTAssertEqual(
+                error as? GlobalHotKeyRegistrationError,
+                .shortcutUnavailable(previousRestored: true)
+            )
+        }
+        XCTAssertEqual(settings.shortcut, .default)
+        XCTAssertEqual(settings.runtimeStatus, .registered)
+        XCTAssertEqual(manager.registeredShortcut, .default)
+        XCTAssertEqual(attempts, [.default, conflicting, .default])
+
+        let reloaded = QuickCaptureShortcutSettings.makeTestInstance(
+            defaults: defaults,
+            hotKeyManager: HotKeyManager.makeTestInstance { _ in noErr }
+        )
+        XCTAssertEqual(reloaded.shortcut, .default)
+
+        var fallbackAttempt = 0
+        let fallbackFailureManager = HotKeyManager.makeTestInstance { _ in
+            fallbackAttempt += 1
+            return fallbackAttempt == 1 ? noErr : conflictStatus
+        }
+        XCTAssertNoThrow(try fallbackFailureManager.register(.default).get())
+        XCTAssertThrowsError(try fallbackFailureManager.register(conflicting).get()) { error in
+            XCTAssertEqual(
+                error as? GlobalHotKeyRegistrationError,
+                .shortcutUnavailable(previousRestored: false)
+            )
+        }
+        XCTAssertNil(fallbackFailureManager.registeredShortcut)
     }
 
     func testTimelineFocusRangeIsTemporaryAndValidated() {
@@ -7335,6 +11398,22 @@ final class ChronicleTests: XCTestCase {
         XCTAssertEqual(
             state.timelineFocusRange,
             TimelineFocusRange(title: "Writing", startTime: 100, endTime: 200)
+        )
+
+        state.focusTimelineRange(
+            title: "Saved review",
+            startTime: 300,
+            endTime: 400,
+            source: .savedReview
+        )
+        XCTAssertEqual(
+            state.timelineFocusRange,
+            TimelineFocusRange(
+                title: "Saved review",
+                startTime: 300,
+                endTime: 400,
+                source: .savedReview
+            )
         )
 
         let reloaded = AppState.makeTestInstance(defaults: defaults)
@@ -7384,6 +11463,23 @@ final class ChronicleTests: XCTestCase {
     }
 
     func testDailyReviewReminderRequiresPendingReviewAfterScheduledTime() {
+        XCTAssertEqual(
+            DailyReviewReminderNotificationService.authorizationState(for: .authorized),
+            .available
+        )
+        XCTAssertEqual(
+            DailyReviewReminderNotificationService.authorizationState(for: .provisional),
+            .available
+        )
+        XCTAssertEqual(
+            DailyReviewReminderNotificationService.authorizationState(for: .denied),
+            .denied
+        )
+        XCTAssertEqual(
+            DailyReviewReminderNotificationService.authorizationState(for: .notDetermined),
+            .notDetermined
+        )
+
         XCTAssertFalse(DailyReviewReminderNotificationService.shouldShowReminder(
             enabled: false,
             nowMinutes: 18 * 60,
@@ -7410,6 +11506,74 @@ final class ChronicleTests: XCTestCase {
         ))
     }
 
+    func testDailyReviewReminderDispatchAcceptsOnlyLatestInboxEvaluation() {
+        var state = DailyReviewReminderDispatchState()
+        let firstEvaluation = state.beginEvaluation()
+        let latestEvaluation = state.beginEvaluation()
+
+        XCTAssertFalse(state.isCurrentEvaluation(firstEvaluation))
+        XCTAssertTrue(state.isCurrentEvaluation(latestEvaluation))
+        XCTAssertNil(state.claimNotification(
+            for: "2026-07-28",
+            evaluationIdentifier: firstEvaluation,
+            lastNotifiedDayKey: nil
+        ))
+
+        let currentClaim = state.claimNotification(
+            for: "2026-07-28",
+            evaluationIdentifier: latestEvaluation,
+            lastNotifiedDayKey: nil
+        )
+        XCTAssertNotNil(currentClaim)
+    }
+
+    func testDailyReviewReminderDispatchCoalescesAndInvalidatesNotificationCallbacks() {
+        var state = DailyReviewReminderDispatchState()
+        let firstEvaluation = state.beginEvaluation()
+        let firstClaim = state.claimNotification(
+            for: "2026-07-28",
+            evaluationIdentifier: firstEvaluation,
+            lastNotifiedDayKey: nil
+        )!
+
+        XCTAssertTrue(state.canSubmitNotification(firstClaim))
+        XCTAssertNil(state.claimNotification(
+            for: "2026-07-28",
+            evaluationIdentifier: firstEvaluation,
+            lastNotifiedDayKey: nil
+        ))
+
+        _ = state.beginEvaluation()
+        XCTAssertFalse(state.canSubmitNotification(firstClaim))
+
+        let latestEvaluation = state.latestEvaluationIdentifier
+        let latestClaim = state.claimNotification(
+            for: "2026-07-28",
+            evaluationIdentifier: latestEvaluation,
+            lastNotifiedDayKey: nil
+        )!
+        XCTAssertTrue(state.canSubmitNotification(latestClaim))
+        XCTAssertTrue(state.beginNotificationSubmission(latestClaim))
+        XCTAssertFalse(state.beginNotificationSubmission(latestClaim))
+        // A superseded authorization callback cannot release the replacement claim.
+        state.finishNotification(firstClaim)
+        XCTAssertTrue(state.canSubmitNotification(latestClaim))
+
+        let afterSubmissionEvaluation = state.beginEvaluation()
+        XCTAssertNil(state.claimNotification(
+            for: "2026-07-28",
+            evaluationIdentifier: afterSubmissionEvaluation,
+            lastNotifiedDayKey: nil
+        ))
+        state.finishNotification(latestClaim)
+
+        XCTAssertNil(state.claimNotification(
+            for: "2026-07-28",
+            evaluationIdentifier: afterSubmissionEvaluation,
+            lastNotifiedDayKey: "2026-07-28"
+        ))
+    }
+
     func testDockFallbackAndTrackingPauseDefaultsAndPersists() {
         let suiteName = "chronicle-tests-dock-pause-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
@@ -7430,6 +11594,347 @@ final class ChronicleTests: XCTestCase {
     func testDashboardDefaultsToPendingReviewForFirstUse() {
         XCTAssertEqual(DashboardView.Section.defaultSelection, .pendingReview)
         XCTAssertEqual(DashboardView.Section.allCases.first, .pendingReview)
+        XCTAssertEqual(DashboardView.Section.validated(rawValue: "reports"), .integrations)
+        XCTAssertEqual(DashboardView.Section.validated(rawValue: "unknown"), .pendingReview)
+
+        XCTAssertEqual(
+            OnboardingStepProgressState.resolve(isCurrent: true, hasBeenVisited: true),
+            .current
+        )
+        XCTAssertEqual(
+            OnboardingStepProgressState.resolve(isCurrent: true, hasBeenVisited: false),
+            .current
+        )
+        XCTAssertEqual(
+            OnboardingStepProgressState.resolve(isCurrent: false, hasBeenVisited: true),
+            .viewed
+        )
+        XCTAssertEqual(
+            OnboardingStepProgressState.resolve(isCurrent: false, hasBeenVisited: false),
+            .upcoming
+        )
+
+        XCTAssertEqual(
+            OnboardingReadinessPresentation.resolve(.running).primaryAction,
+            .waiting
+        )
+        XCTAssertEqual(
+            OnboardingReadinessPresentation.resolve(.preparing).primaryAction,
+            .waiting
+        )
+        XCTAssertEqual(
+            OnboardingReadinessPresentation.resolve(.archiveBlocked).primaryAction,
+            .openRecovery
+        )
+        XCTAssertEqual(
+            OnboardingReadinessPresentation.resolve(.blocked).primaryAction,
+            .openHealthReport
+        )
+        XCTAssertEqual(
+            OnboardingReadinessPresentation.resolve(.blocked).titleLocalizationKey,
+            "onboarding.v2.ready.state.blocked.title"
+        )
+        XCTAssertEqual(
+            OnboardingReadinessPresentation.resolve(.failed).primaryAction,
+            .continueWithoutCheck
+        )
+        XCTAssertEqual(
+            OnboardingReadinessPresentation.resolve(.failed).titleLocalizationKey,
+            "onboarding.v2.ready.state.failed.title"
+        )
+        XCTAssertEqual(
+            OnboardingReadinessPresentation.resolve(.notRun).primaryAction,
+            .continueWithoutCheck
+        )
+        XCTAssertEqual(
+            OnboardingReadinessPresentation.resolve(.attention).primaryAction,
+            .continueWithWarning
+        )
+        XCTAssertEqual(
+            OnboardingReadinessPresentation.resolve(.ready).primaryAction,
+            .openPendingReview
+        )
+
+        XCTAssertTrue(LaunchAtLoginStatus.enabled.isEffectivelyEnabled)
+        XCTAssertFalse(LaunchAtLoginStatus.disabled.isEffectivelyEnabled)
+        XCTAssertFalse(LaunchAtLoginStatus.requiresApproval.isEffectivelyEnabled)
+        XCTAssertTrue(LaunchAtLoginStatus.enabled.isRegisteredOrPending)
+        XCTAssertTrue(LaunchAtLoginStatus.requiresApproval.isRegisteredOrPending)
+        XCTAssertFalse(LaunchAtLoginStatus.disabled.isRegisteredOrPending)
+
+        #if DEBUG
+        let launchManager = LaunchAtLoginManager(uiTestStatus: .requiresApproval)
+        XCTAssertEqual(launchManager.currentStatus(), .requiresApproval)
+        launchManager.openSystemSettings()
+        XCTAssertEqual(launchManager.currentStatus(), .requiresApproval)
+        XCTAssertEqual(launchManager.uiTestActions, [.openSystemSettings])
+        XCTAssertEqual(try? launchManager.setEnabled(false), .disabled)
+        XCTAssertEqual(launchManager.currentStatus(), .disabled)
+        XCTAssertEqual(try? launchManager.setEnabled(true), .enabled)
+        XCTAssertEqual(launchManager.currentStatus(), .enabled)
+        XCTAssertEqual(
+            launchManager.uiTestActions,
+            [.openSystemSettings, .unregister, .register]
+        )
+        #endif
+    }
+
+    func testOnboardingAllowedAppSelectionBlocksDuplicatePanelsAndStaleChoices() throws {
+        var state = OnboardingAllowedAppSelectionState()
+        let first = try XCTUnwrap(state.begin(
+            id: UUID(uuidString: "10000000-0000-0000-0000-000000000001")!
+        ))
+
+        XCTAssertTrue(state.isPresentingPanel)
+        XCTAssertNil(state.begin(
+            id: UUID(uuidString: "10000000-0000-0000-0000-000000000002")!
+        ))
+
+        state.invalidatePendingResult()
+        XCTAssertTrue(state.isPresentingPanel, "A newer choice must not allow a second panel.")
+        XCTAssertEqual(state.finish(ticket: first), false)
+        XCTAssertFalse(state.isPresentingPanel)
+
+        let second = try XCTUnwrap(state.begin(
+            id: UUID(uuidString: "10000000-0000-0000-0000-000000000003")!
+        ))
+        XCTAssertEqual(state.finish(ticket: second), true)
+
+        let replacement = try XCTUnwrap(state.begin(
+            id: UUID(uuidString: "10000000-0000-0000-0000-000000000004")!
+        ))
+        XCTAssertNil(state.finish(ticket: second), "A duplicate callback must not release a newer panel.")
+        XCTAssertEqual(state.activeTicket, replacement)
+        XCTAssertEqual(state.finish(ticket: replacement), true)
+    }
+
+    func testSystemFolderPickerBlocksOverlappingPanelsAndStaleCallbacks() throws {
+        var state = SystemFolderPickerPresentationState()
+        let first = try XCTUnwrap(state.begin(
+            id: UUID(uuidString: "20000000-0000-0000-0000-000000000001")!
+        ))
+
+        XCTAssertTrue(state.isPresenting)
+        XCTAssertNil(state.begin(
+            id: UUID(uuidString: "20000000-0000-0000-0000-000000000002")!
+        ))
+        XCTAssertTrue(state.finish(ticket: first))
+        XCTAssertFalse(state.isPresenting)
+
+        let second = try XCTUnwrap(state.begin(
+            id: UUID(uuidString: "20000000-0000-0000-0000-000000000003")!
+        ))
+        XCTAssertFalse(
+            state.finish(ticket: first),
+            "A duplicate callback from the old panel must not release the current panel."
+        )
+        XCTAssertEqual(state.activeTicket, second)
+        XCTAssertTrue(state.finish(ticket: second))
+        XCTAssertFalse(state.isPresenting)
+    }
+
+    func testPrivacyArchiveOperationGateSerializesWipeAndPortableArchiveWork() {
+        XCTAssertTrue(
+            PrivacyArchiveOperationGate.canBeginWipe(
+                isWiping: false,
+                isPortableArchiveOperationRunning: false
+            )
+        )
+        XCTAssertFalse(
+            PrivacyArchiveOperationGate.canBeginWipe(
+                isWiping: true,
+                isPortableArchiveOperationRunning: false
+            )
+        )
+        XCTAssertFalse(
+            PrivacyArchiveOperationGate.canBeginWipe(
+                isWiping: false,
+                isPortableArchiveOperationRunning: true
+            )
+        )
+
+        XCTAssertTrue(
+            PrivacyArchiveOperationGate.canBeginPortableArchiveOperation(
+                isWiping: false,
+                archiveWipeRequested: false,
+                isPortableArchiveOperationRunning: false
+            )
+        )
+        XCTAssertFalse(
+            PrivacyArchiveOperationGate.canBeginPortableArchiveOperation(
+                isWiping: true,
+                archiveWipeRequested: true,
+                isPortableArchiveOperationRunning: false
+            )
+        )
+        XCTAssertFalse(
+            PrivacyArchiveOperationGate.canBeginPortableArchiveOperation(
+                isWiping: false,
+                archiveWipeRequested: true,
+                isPortableArchiveOperationRunning: false
+            ),
+            "A failed wipe remains terminal for other archive operations while wipe retry stays available."
+        )
+        XCTAssertFalse(
+            PrivacyArchiveOperationGate.canBeginPortableArchiveOperation(
+                isWiping: false,
+                archiveWipeRequested: false,
+                isPortableArchiveOperationRunning: true
+            )
+        )
+    }
+
+    func testArchiveCriticalOperationCoordinatorDrainsAllLeasesAndBlocksNewWork() throws {
+        let coordinator = ArchiveCriticalOperationCoordinator()
+        let first = try XCTUnwrap(coordinator.begin(.portableArchiveCreate))
+        let second = try XCTUnwrap(coordinator.begin(.portableArchiveRestore))
+        let becameIdle = expectation(description: "all critical archive operations drained")
+        becameIdle.assertForOverFulfill = true
+        var callbackCount = 0
+
+        XCTAssertTrue(coordinator.requestTerminationWhenIdle {
+            callbackCount += 1
+            becameIdle.fulfill()
+        })
+        XCTAssertNil(
+            coordinator.begin(.archiveWipe),
+            "A pending Quit request must close admission for new destructive work."
+        )
+        first.finish()
+        XCTAssertEqual(callbackCount, 0)
+        second.finish()
+        second.finish()
+        wait(for: [becameIdle], timeout: 1)
+        XCTAssertEqual(callbackCount, 1)
+        XCTAssertNil(coordinator.begin(.portableArchiveCreate))
+
+        coordinator.cancelTerminationRequest()
+        let resumed = try XCTUnwrap(coordinator.begin(.portableArchiveCreate))
+        resumed.finish()
+        XCTAssertFalse(coordinator.isRunning)
+    }
+
+    func testArchiveCriticalOperationCoordinatorHandlesImmediateAndTerminalQuitStates() throws {
+        let cancellable = ArchiveCriticalOperationCoordinator()
+        XCTAssertFalse(cancellable.requestTerminationWhenIdle {
+            XCTFail("An already-idle coordinator must not retain an idle callback.")
+        })
+        XCTAssertNil(cancellable.begin(.archiveWipe))
+        cancellable.cancelTerminationRequest()
+        let resumed = try XCTUnwrap(cancellable.begin(.archiveWipe))
+        resumed.finish()
+
+        let terminal = ArchiveCriticalOperationCoordinator()
+        let destructive = try XCTUnwrap(terminal.begin(.archiveWipe))
+        destructive.finish(requiresUnconditionalTermination: true)
+        XCTAssertTrue(terminal.requiresUnconditionalTermination)
+        terminal.cancelTerminationRequest()
+        XCTAssertTrue(
+            terminal.requiresUnconditionalTermination,
+            "Cancelling an ordinary Quit prompt must not reopen a completed destructive archive state."
+        )
+        XCTAssertNil(terminal.begin(.portableArchiveCreate))
+
+        let pendingTerminal = ArchiveCriticalOperationCoordinator()
+        let recovery = try XCTUnwrap(pendingTerminal.begin(.archiveWipe))
+        let terminalIdle = expectation(description: "terminal recovery reaches idle")
+        XCTAssertTrue(pendingTerminal.requestTerminationWhenIdle {
+            XCTAssertTrue(
+                pendingTerminal.requiresUnconditionalTermination,
+                "The terminal flag must be visible before a pending Quit callback runs."
+            )
+            terminalIdle.fulfill()
+        })
+        recovery.finish(requiresUnconditionalTermination: true)
+        wait(for: [terminalIdle], timeout: 1)
+    }
+
+    func testArchiveWipeAtomicallyTakesOverOutputLeasesDefersQuitAndAllowsOnlyRetry() throws {
+        let coordinator = ArchiveCriticalOperationCoordinator()
+        let reportOutput = try XCTUnwrap(coordinator.begin(.reportExport))
+        let feedbackOutput = try XCTUnwrap(coordinator.begin(.feedbackBundleCreation))
+        let wipeStarted = expectation(description: "wipe starts after every output drains")
+        wipeStarted.assertForOverFulfill = true
+        let quitReachedIdle = expectation(description: "pending Quit runs after wipe finishes")
+        quitReachedIdle.assertForOverFulfill = true
+        let retryStarted = expectation(description: "failed wipe may be retried")
+        retryStarted.assertForOverFulfill = true
+        let failedAttemptStarted = expectation(description: "first wipe attempt starts")
+        failedAttemptStarted.assertForOverFulfill = true
+        var wipeLease: ArchiveCriticalOperationCoordinator.Lease?
+        var failedAttemptLease: ArchiveCriticalOperationCoordinator.Lease?
+        var retryLease: ArchiveCriticalOperationCoordinator.Lease?
+        var quitCallbackCount = 0
+
+        XCTAssertTrue(coordinator.requestArchiveWipeWhenIdle { lease in
+            XCTAssertTrue(
+                coordinator.isRunning,
+                "The wipe callback must receive an already-owned lease."
+            )
+            wipeLease = lease
+            wipeStarted.fulfill()
+        })
+        XCTAssertFalse(coordinator.requestArchiveWipeWhenIdle { lease in
+            lease.finish()
+            XCTFail("A duplicate pending wipe must not replace the first callback.")
+        })
+        XCTAssertNil(
+            coordinator.begin(.reviewMarkdownExport),
+            "Authorizing a wipe must immediately close new plaintext-output admission."
+        )
+        XCTAssertTrue(coordinator.requestTerminationWhenIdle {
+            quitCallbackCount += 1
+            XCTAssertFalse(coordinator.isRunning)
+            quitReachedIdle.fulfill()
+        })
+
+        reportOutput.finish()
+        XCTAssertTrue(coordinator.isRunning)
+        XCTAssertEqual(quitCallbackCount, 0)
+        feedbackOutput.finish(requiresUnconditionalTermination: true)
+        XCTAssertTrue(
+            coordinator.isRunning,
+            "The final output lease must hand off atomically to a wipe lease without an idle gap."
+        )
+        XCTAssertTrue(coordinator.requiresUnconditionalTermination)
+        XCTAssertFalse(
+            coordinator.permitsImmediateUnconditionalTermination,
+            "An earlier terminal result must not let Quit bypass the promoted wipe lease."
+        )
+        XCTAssertEqual(quitCallbackCount, 0)
+
+        wait(for: [wipeStarted], timeout: 1)
+        XCTAssertFalse(coordinator.requestArchiveWipeWhenIdle { lease in
+            lease.finish()
+            XCTFail("A live wipe lease must reject concurrent wipe requests.")
+        })
+        XCTAssertEqual(quitCallbackCount, 0)
+        wipeLease?.finish()
+        wait(for: [quitReachedIdle], timeout: 1)
+        XCTAssertEqual(quitCallbackCount, 1)
+        XCTAssertTrue(coordinator.requiresUnconditionalTermination)
+        XCTAssertTrue(coordinator.permitsImmediateUnconditionalTermination)
+        XCTAssertNil(coordinator.begin(.diagnosticsExport))
+
+        let retryCoordinator = ArchiveCriticalOperationCoordinator()
+        XCTAssertTrue(retryCoordinator.requestArchiveWipeWhenIdle { lease in
+            failedAttemptLease = lease
+            failedAttemptStarted.fulfill()
+        })
+        wait(for: [failedAttemptStarted], timeout: 1)
+        failedAttemptLease?.finish()
+        XCTAssertFalse(retryCoordinator.isRunning)
+        XCTAssertNil(retryCoordinator.begin(.telemetryExport))
+
+        XCTAssertTrue(retryCoordinator.requestArchiveWipeWhenIdle { lease in
+            retryLease = lease
+            retryStarted.fulfill()
+        })
+        XCTAssertTrue(retryCoordinator.isRunning)
+        wait(for: [retryStarted], timeout: 1)
+        XCTAssertNil(retryCoordinator.begin(.diagnosticsExport))
+        retryLease?.finish()
+        XCTAssertFalse(retryCoordinator.isRunning)
     }
 
     func testPreferencesUsesDashboardAsTheOnlyExportEntry() {
@@ -7437,16 +11942,33 @@ final class ChronicleTests: XCTestCase {
         XCTAssertTrue(DashboardView.Section.allCases.contains(.integrations))
     }
 
-    func testExportFormatsAndTemplatesWorkspaceExposesEveryFormatWithoutDashboardCloseout() {
+    func testReportsWorkspacesExposeOnlyTheirReachableSections() {
         XCTAssertEqual(
             ReportsWorkspaceMode.formatsAndTemplates.sections,
             [.exportReadiness, .csv, .dailyTemplate, .weeklyTemplate]
         )
-        XCTAssertFalse(ReportsWorkspaceMode.formatsAndTemplates.sections.contains(.closeout))
         XCTAssertEqual(
-            ReportsWorkspaceMode.dashboard.sections,
-            [.closeout, .dashboardWeekly, .reviewReminder]
+            ReportsWorkspaceMode.reviewReminder.sections,
+            [.reviewReminder]
         )
+    }
+
+    func testClipboardServiceRejectsEmptyContentAndPropagatesWriterOutcome() {
+        var receivedValue: String?
+        XCTAssertTrue(ClipboardService.copy("Chronicle summary") { value in
+            receivedValue = value
+            return true
+        })
+        XCTAssertEqual(receivedValue, "Chronicle summary")
+
+        XCTAssertFalse(ClipboardService.copy("Chronicle summary") { _ in false })
+
+        var emptyWriterWasCalled = false
+        XCTAssertFalse(ClipboardService.copy("") { _ in
+            emptyWriterWasCalled = true
+            return true
+        })
+        XCTAssertFalse(emptyWriterWasCalled)
     }
 
     func testDashboardNavigationDestinationSelectsReviewSurface() {
@@ -7474,6 +11996,37 @@ final class ChronicleTests: XCTestCase {
         defaults.set("appMappings", forKey: "preferences.tags.selectedSubsection")
         defaults.set("rules", forKey: "preferences.tagsRules.selectedSection")
 
+        XCTAssertTrue(
+            PreferencesNavigationDestination.tagsRules.changesSelection(
+                currentSectionRawValue: "tags",
+                currentTagsSubsectionRawValue: "appMappings",
+                currentTagsRulesSectionRawValue: "rules"
+            )
+        )
+        XCTAssertFalse(
+            PreferencesNavigationDestination.tagWizard.changesSelection(
+                currentSectionRawValue: "tags",
+                currentTagsSubsectionRawValue: "appMappings",
+                currentTagsRulesSectionRawValue: "rules"
+            ),
+            "Reopening the active mapping workbench must not ask to discard its draft."
+        )
+        XCTAssertTrue(
+            PreferencesNavigationDestination.tagsRules.changesSelection(
+                currentSectionRawValue: "tags",
+                currentTagsSubsectionRawValue: "tagsRules",
+                currentTagsRulesSectionRawValue: "rules"
+            ),
+            "The category route changes the nested rules selection and must remain protected."
+        )
+        XCTAssertFalse(
+            PreferencesNavigationDestination.tagsRules.changesSelection(
+                currentSectionRawValue: "tags",
+                currentTagsSubsectionRawValue: "tagsRules",
+                currentTagsRulesSectionRawValue: "tags"
+            )
+        )
+
         PreferencesNavigationDestination.tagsRules.apply(to: defaults)
 
         XCTAssertEqual(defaults.string(forKey: "preferences.selectedSection"), "tags")
@@ -7484,6 +12037,42 @@ final class ChronicleTests: XCTestCase {
 
         XCTAssertEqual(defaults.string(forKey: "preferences.selectedSection"), "tags")
         XCTAssertEqual(defaults.string(forKey: "preferences.tags.selectedSubsection"), "appMappings")
+
+        PreferencesNavigationDestination.idleDetection.apply(to: defaults)
+
+        XCTAssertEqual(defaults.string(forKey: "preferences.selectedSection"), "general")
+        XCTAssertEqual(
+            defaults.string(forKey: PreferencesScrollTarget.defaultsKey),
+            PreferencesScrollTarget.idleDetection
+        )
+
+        PreferencesNavigationDestination.general.apply(to: defaults)
+        XCTAssertNil(defaults.string(forKey: PreferencesScrollTarget.defaultsKey))
+
+        PreferencesNavigationDestination.portableArchiveRestore.apply(to: defaults)
+        XCTAssertEqual(defaults.string(forKey: "preferences.selectedSection"), "privacy")
+        XCTAssertEqual(
+            defaults.string(forKey: PreferencesScrollTarget.defaultsKey),
+            PreferencesScrollTarget.portableArchive
+        )
+        XCTAssertFalse(
+            defaults.string(forKey: PreferencesPortableArchiveRestoreRequest.defaultsKey)?.isEmpty
+                ?? true
+        )
+        let firstRestoreRequest = defaults.string(
+            forKey: PreferencesPortableArchiveRestoreRequest.defaultsKey
+        )
+        PreferencesNavigationDestination.portableArchiveRestore.apply(to: defaults)
+        XCTAssertNotEqual(
+            defaults.string(forKey: PreferencesPortableArchiveRestoreRequest.defaultsKey),
+            firstRestoreRequest
+        )
+
+        PreferencesNavigationDestination.privacy.apply(to: defaults)
+        XCTAssertNil(defaults.string(forKey: PreferencesScrollTarget.defaultsKey))
+        XCTAssertNil(
+            defaults.string(forKey: PreferencesPortableArchiveRestoreRequest.defaultsKey)
+        )
 
         defaults.removePersistentDomain(forName: suiteName)
     }
@@ -7585,12 +12174,15 @@ final class ChronicleTests: XCTestCase {
         let suiteName = "chronicle-tests-capture-profiles-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set(true, forKey: "settings.windowTitleCaptureEnabled")
 
         let state = AppState.makeTestInstance(defaults: defaults)
         XCTAssertEqual(state.currentCaptureTuningProfile, .balanced)
 
         state.applyCaptureTuningProfile(.batterySaver)
         XCTAssertTrue(state.matchesCaptureTuningProfile(.batterySaver))
+        XCTAssertTrue(state.windowTitleCaptureEnabled, "Capture profiles must not silently change Privacy choices")
         XCTAssertEqual(state.currentCaptureTuningProfile, .batterySaver)
         XCTAssertEqual(state.minSessionDurationSeconds, 15)
         XCTAssertEqual(state.idleCheckIntervalSeconds, 8)
@@ -7614,14 +12206,64 @@ final class ChronicleTests: XCTestCase {
         XCTAssertEqual(reloaded.currentCaptureTuningProfile, .balanced)
     }
 
+    func testNormalizationAdjustmentReceiptPersistsAndRollsOverByDay() throws {
+        let suiteName = "chronicle-tests-normalization-receipt-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let now = Date()
+        let state = AppState.makeTestInstance(defaults: defaults)
+        state.recordNormalizationAdjustment(merged: 2, dropped: 1, at: now)
+        state.recordNormalizationAdjustment(merged: 3, dropped: 0, at: now)
+        XCTAssertEqual(state.normalizationAdjustmentCounts(at: now).merged, 5)
+        XCTAssertEqual(state.normalizationAdjustmentCounts(at: now).dropped, 1)
+        state.recordIdleSuppressionReasons([.mediaPlaying, .frontmostAllowed], at: now)
+        state.recordIdleSuppressionReasons([.mediaPlaying], at: now)
+        XCTAssertEqual(
+            state.idleSuppressionReasonsSeen(at: now),
+            [.mediaPlaying, .frontmostAllowed]
+        )
+
+        let reloaded = AppState.makeTestInstance(defaults: defaults)
+        XCTAssertEqual(reloaded.normalizationAdjustmentCounts(at: now).merged, 5)
+        XCTAssertEqual(reloaded.normalizationAdjustmentCounts(at: now).dropped, 1)
+        XCTAssertEqual(
+            reloaded.idleSuppressionReasonsSeen(at: now),
+            [.mediaPlaying, .frontmostAllowed]
+        )
+
+        let tomorrow = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: 1, to: now))
+        reloaded.recordNormalizationAdjustment(merged: 0, dropped: 2, at: tomorrow)
+        XCTAssertEqual(reloaded.normalizationAdjustmentCounts(at: tomorrow).merged, 0)
+        XCTAssertEqual(reloaded.normalizationAdjustmentCounts(at: tomorrow).dropped, 2)
+        XCTAssertTrue(reloaded.idleSuppressionReasonsSeen(at: tomorrow).isEmpty)
+        reloaded.recordIdleSuppressionReasons([.resumeGrace], at: tomorrow)
+        XCTAssertEqual(reloaded.idleSuppressionReasonsSeen(at: tomorrow), [.resumeGrace])
+    }
+
     func testNewLocalizationKeysExistInSupportedBundles() {
         let keys = [
             "menu.open_dashboard",
+            "menu.welcome",
+            "actions.delete",
+            "stats.untagged",
+            "dashboard.window_title_format",
+            "pending_review.complete.view_timeline",
+            "pending_review.complete.focus_title",
+            "pending_review.manual.saving",
+            "pending_review.manual.range_invalid",
+            "pending_review.manual.review_changed",
+            "pending_review.manual.reviewed_range",
+            "timeline.work_blocks.accessibility.summary",
+            "timeline.work_blocks.accessibility.category",
+            "timeline.work_blocks.accessibility.no_category",
             "menu.quick_marker",
             "menu.closeout_today",
             "menu.about",
             "menu.status.recording",
             "menu.status.paused",
+            "menu.status.setup_required",
             "menu.export_now",
             "menu.next_step.resume_capture",
             "menu.next_step.choose_folder",
@@ -7629,9 +12271,29 @@ final class ChronicleTests: XCTestCase {
             "menu.next_step.review_saved_log",
             "menu.next_step.add_context",
             "menu.next_step.saving_daily_log",
+            "popover.idle_suppression.title",
+            "popover.idle_suppression.detail",
+            "popover.idle_suppression.title.today",
+            "popover.idle_suppression.detail.today",
+            "popover.idle_suppression.reason.media",
+            "popover.idle_suppression.reason.allowed_app",
+            "popover.idle_suppression.reason.resume_grace",
+            "popover.idle_suppression.reason.media_today",
+            "popover.idle_suppression.reason.allowed_app_today",
+            "popover.idle_suppression.reason.resume_grace_today",
+            "popover.idle_suppression.status.now",
+            "popover.idle_suppression.status.today",
+            "popover.idle_suppression.caveat",
+            "popover.idle_suppression.caveat.today",
+            "popover.idle_suppression.review",
             "about.credits",
             "status.action_completed",
+            "status.in_progress",
+            "status.clipboard_copy_failed",
             "status.needs_attention",
+            "actions.reset_filters",
+            "integrations.history.opened",
+            "integrations.history.open_failed",
             "date_navigation.previous",
             "date_navigation.next",
             "date_navigation.previous_range",
@@ -7647,11 +12309,139 @@ final class ChronicleTests: XCTestCase {
             "date_navigation.status.this_week",
             "date_navigation.status.past_week",
             "date_navigation.status.future_week",
+            "timeline.work_blocks.reset_filters_help",
+            "timeline.work_blocks.focus.title",
+            "timeline.work_blocks.focus.detail",
+            "timeline.work_blocks.focus.clear",
+            "timeline.work_blocks.focus.clear_help",
+            "timeline.work_blocks.focus.row_value",
+            "timeline.work_blocks.focus.saved_review.title",
+            "timeline.work_blocks.focus.saved_review.detail",
+            "timeline.work_blocks.focus.saved_review.clear_help",
+            "timeline.work_blocks.focus.saved_review.row_value",
             "date_navigation.status.this_month",
             "date_navigation.status.past_month",
             "date_navigation.status.future_month",
+            "date_navigation.status.this_year",
+            "date_navigation.status.past_year",
+            "date_navigation.status.future_year",
+            "range.year",
+            "range.selected_year",
+            "insights.work_blocks.monthly.title",
+            "insights.work_blocks.monthly.axis_month",
+            "insights.work_blocks.focus.title",
+            "insights.work_blocks.focus.detail",
+            "insights.work_blocks.focus.empty",
+            "insights.work_blocks.hotspots.title",
+            "insights.work_blocks.hotspots.detail",
+            "insights.work_blocks.hotspots.empty",
+            "insights.work_blocks.hotspots.value",
+            "insights.work_blocks.hotspots.focus_title",
+            "insights.work_blocks.open_timeline",
+            "insights.work_blocks.open_timeline.accessibility",
+            "insights.work_blocks.weekly_structure.title",
+            "insights.work_blocks.weekly_structure.detail",
+            "insights.work_blocks.weekly_structure.empty",
+            "insights.work_blocks.weekly_structure.axis_category",
+            "insights.work_blocks.weekly_structure.other",
+            "privacy.portable_archive.heading",
+            "privacy.portable_archive.create",
+            "privacy.portable_archive.restore",
+            "privacy.portable_archive.passphrase",
+            "privacy.portable_archive.restore_acknowledgement",
+            "privacy.portable_archive.restored",
+            "archive.recovery_notice.title",
+            "archive.recovery_notice.detail",
+            "archive.recovery_notice.retained",
+            "archive.recovery_notice.open_health",
+            "archive.recovery_notice.review_history",
+            "archive.recovery_notice.dismiss",
+            "user_error.portable_archive.passphrase_short",
+            "user_error.portable_archive.passphrase_long",
+            "user_error.portable_archive.passphrase_invalid",
+            "user_error.portable_archive.destination_exists",
+            "user_error.portable_archive.source_invalid",
+            "user_error.portable_archive.restart",
+            "preferences.shortcut.title",
+            "preferences.shortcut.enabled",
+            "preferences.shortcut.recorder.title",
+            "preferences.shortcut.recording_help",
+            "preferences.shortcut.status.saved",
+            "user_error.hotkey.invalid",
+            "user_error.hotkey.handler_unavailable",
+            "user_error.hotkey.unavailable_previous_restored",
+            "user_error.hotkey.unavailable",
+            "self_check.details.issue.shortcut_title",
+            "self_check.details.issue.shortcut_detail",
             "onboarding.privacy.title",
             "onboarding.finish.setup_title",
+            "onboarding.v2.privacy.titles.storage.title",
+            "onboarding.v2.privacy.titles.storage.detail",
+            "onboarding.v2.privacy.titles.invalid_app",
+            "pending_review.batch.title",
+            "pending_review.batch.detail",
+            "pending_review.batch.target",
+            "pending_review.batch.auto",
+            "pending_review.batch.no_tag",
+            "pending_review.batch.apply",
+            "pending_review.batch.applying",
+            "pending_review.batch.saved",
+            "onboarding.v2.ready.health.title",
+            "onboarding.v2.ready.health.status.preparing",
+            "onboarding.v2.ready.health.status.archive_blocked",
+            "onboarding.v2.ready.health.status.not_run",
+            "onboarding.v2.ready.health.status.running",
+            "onboarding.v2.ready.health.status.failed",
+            "onboarding.v2.ready.health.status.blocked",
+            "onboarding.v2.ready.health.status.attention",
+            "onboarding.v2.ready.health.status.ready",
+            "onboarding.v2.ready.health.detail.preparing",
+            "onboarding.v2.ready.health.detail.archive_blocked",
+            "onboarding.v2.ready.health.detail.not_run",
+            "onboarding.v2.ready.health.detail.running",
+            "onboarding.v2.ready.health.detail.failed",
+            "onboarding.v2.ready.health.detail.blocked",
+            "onboarding.v2.ready.health.detail.attention",
+            "onboarding.v2.ready.health.detail.ready",
+            "onboarding.v2.ready.health.action.run",
+            "onboarding.v2.ready.health.action.run_again",
+            "onboarding.v2.ready.health.action.retry_archive",
+            "onboarding.v2.ready.health.action.details",
+            "onboarding.v2.accessibility.viewed",
+            "onboarding.v2.ready.state.checking.title",
+            "onboarding.v2.ready.state.checking.summary",
+            "onboarding.v2.ready.state.unverified.title",
+            "onboarding.v2.ready.state.unverified.summary",
+            "onboarding.v2.ready.state.recovery.title",
+            "onboarding.v2.ready.state.recovery.summary",
+            "onboarding.v2.ready.state.blocked.title",
+            "onboarding.v2.ready.state.blocked.summary",
+            "onboarding.v2.ready.state.failed.title",
+            "onboarding.v2.ready.state.failed.summary",
+            "onboarding.v2.ready.state.warning.title",
+            "onboarding.v2.ready.state.warning.summary",
+            "onboarding.v2.focus.ready.check.title",
+            "onboarding.v2.focus.ready.check.detail",
+            "onboarding.v2.focus.ready.recovery.title",
+            "onboarding.v2.focus.ready.recovery.detail",
+            "onboarding.v2.focus.ready.warning.title",
+            "onboarding.v2.focus.ready.warning.detail",
+            "onboarding.v2.finish.waiting",
+            "onboarding.v2.finish.open_recovery",
+            "onboarding.v2.finish.open_health_report",
+            "archive.unavailable.restore_portable_archive",
+            "onboarding.v2.finish.continue_unverified",
+            "onboarding.v2.finish.continue_warning",
+            "preferences.readiness.headline.login_items",
+            "preferences.readiness.detail.login_items",
+            "preferences.readiness.status.login_items",
+            "preferences.readiness.action.login_items",
+            "preferences.status.login_items",
+            "login_items.open_settings",
+            "login_items.cancel_pending",
+            "reports.review_reminder.system_notification.permission_needed",
+            "reports.review_reminder.system_notification.authorization_failed",
+            "reports.review_reminder.system_notification.delivery_failed",
             "onboarding.path.subtitle",
             "onboarding.path.focus.first_day_title",
             "onboarding.path.focus.first_day_detail",
@@ -7782,6 +12572,27 @@ final class ChronicleTests: XCTestCase {
             "self_check.details.evidence.runtime",
             "self_check.details.evidence.runtime_ready",
             "self_check.details.evidence.runtime_active",
+            "self_check.details.evidence.tracking_pending_setup",
+            "self_check.details.evidence.tracking_paused",
+            "self_check.details.evidence.starts_after_setup",
+            "self_check.details.evidence.paused",
+            "self_check.details.evidence.capture",
+            "self_check.details.evidence.capture_not_observed",
+            "self_check.details.evidence.capture_ready",
+            "self_check.details.evidence.capture_delayed",
+            "self_check.details.evidence.capture_failed",
+            "self_check.details.evidence.capture_waiting",
+            "self_check.details.evidence.capture_saved_value",
+            "self_check.details.evidence.capture_delayed_value",
+            "self_check.details.evidence.capture_failed_value",
+            "self_check.details.evidence.capture_receipt",
+            "self_check.details.evidence.capture_receipt_ready",
+            "self_check.details.evidence.capture_receipt_empty",
+            "self_check.details.evidence.capture_receipt_value",
+            "self_check.details.evidence.normalization",
+            "self_check.details.evidence.normalization_adjusted",
+            "self_check.details.evidence.normalization_unchanged",
+            "self_check.details.evidence.normalization_value",
             "self_check.details.status.ready",
             "self_check.details.issue.not_run_detail",
             "self_check.details.issue_triage.title",
@@ -7792,6 +12603,7 @@ final class ChronicleTests: XCTestCase {
             "self_check.details.issue.severity.error",
             "self_check.details.issue.severity.warning",
             "self_check.details.issue.action.run_check",
+            "self_check.details.issue.action.resume_tracking",
             "self_check.details.issue.action.open_preferences",
             "self_check.details.issue.action.open_export_settings",
             "self_check.details.issue.action.grant_permission",
@@ -7803,6 +12615,12 @@ final class ChronicleTests: XCTestCase {
             "self_check.details.issue.storage_detail",
             "self_check.details.issue.tracker_title",
             "self_check.details.issue.tracker_detail",
+            "self_check.details.issue.capture_paused_title",
+            "self_check.details.issue.capture_paused_detail",
+            "self_check.details.issue.capture_failure_title",
+            "self_check.details.issue.capture_failure_detail",
+            "self_check.details.issue.capture_delay_title",
+            "self_check.details.issue.capture_delay_detail",
             "self_check.details.issue.permission_title",
             "self_check.details.issue.permission_detail",
             "self_check.details.issue.daily_export_title",
@@ -7905,6 +12723,7 @@ final class ChronicleTests: XCTestCase {
             "popover.daily_snapshot.guidance.status.exporting",
             "popover.tracking.title",
             "popover.tracking.paused_detail",
+            "popover.tracking.setup_required",
             "popover.tracking.current_app",
             "popover.tracking.current_unknown",
             "popover.tracking.current_waiting",
@@ -7914,10 +12733,11 @@ final class ChronicleTests: XCTestCase {
             "popover.tracking.open_timeline",
             "quick_marker.status.interval_started",
             "quick_marker.status.save_failed",
+            "quick_marker.status.no_change_title",
             "quick_marker.status.saved_title",
             "quick_marker.status.error_title",
             "quick_marker.status.open_health",
-            "quick_marker.status.open_timeline",
+            "quick_marker.status.open_notes",
             "quick_marker.status.review_daily_log",
             "quick_marker.status.open_daily_log",
             "quick_marker.status.set_log_folder",
@@ -8083,7 +12903,6 @@ final class ChronicleTests: XCTestCase {
             "tag.picker.choose_label",
             "tag.picker.auto_source",
             "tag.picker.manual_source",
-            "dashboard.timeline.search",
             "dashboard.debug.description",
             "debug.issue.title",
             "debug.issue.detail",
@@ -8132,8 +12951,27 @@ final class ChronicleTests: XCTestCase {
             "debug.maintenance.current_idle",
             "debug.maintenance.queued",
             "debug.maintenance.last_completed",
+            "debug.maintenance.last_result",
             "debug.maintenance.last_error",
-            "debug.maintenance.cancel_current",
+            "debug.maintenance.clear_queue",
+            "maintenance.job.rebuild.title",
+            "maintenance.job.recompute.title",
+            "maintenance.job.compaction.title",
+            "maintenance.status.queued",
+            "maintenance.status.running",
+            "maintenance.status.succeeded",
+            "maintenance.status.failed",
+            "maintenance.message.queued",
+            "maintenance.message.preparing",
+            "maintenance.message.rebuilding",
+            "maintenance.message.recomputing",
+            "maintenance.message.compacting",
+            "maintenance.message.finalizing",
+            "maintenance.message.invalid_range",
+            "maintenance.message.rebuild_succeeded",
+            "maintenance.message.recompute_succeeded",
+            "maintenance.message.compaction_succeeded",
+            "reports.status.previous_failure",
             "debug.health.title",
             "debug.health.heading",
             "debug.health.detail",
@@ -8182,12 +13020,6 @@ final class ChronicleTests: XCTestCase {
             "timeline.filters.chip.idle",
             "timeline.filters.chip.idle_hidden",
             "timeline.filters.chip.work_block",
-            "timeline.batch.title",
-            "timeline.batch.queue_title",
-            "timeline.batch.status.empty",
-            "timeline.batch.ready_unlabeled",
-            "timeline.batch.selected_visible",
-            "timeline.batch.selection_cleared",
             "timeline.summary.title",
             "timeline.summary.full_title",
             "timeline.summary.full_detail",
@@ -8260,104 +13092,6 @@ final class ChronicleTests: XCTestCase {
             "timeline.row.closeout_cue",
             "timeline.row.focus_block",
             "timeline.row.running_focus",
-            "markers.capture.title",
-            "markers.capture.empty_headline",
-            "markers.capture.empty_detail",
-            "markers.capture.ready_headline",
-            "markers.capture.ready_detail",
-            "markers.capture.live_headline",
-            "markers.capture.live_detail",
-            "markers.capture.saved_headline",
-            "markers.capture.saved_detail",
-            "markers.capture.failed_headline",
-            "markers.capture.failed_detail",
-            "markers.capture.loading_headline",
-            "markers.capture.loading_detail",
-            "markers.capture.error_headline",
-            "markers.capture.error_detail",
-            "markers.capture.status.empty",
-            "markers.capture.status.ready_format",
-            "markers.capture.status.live_format",
-            "markers.capture.status.loading",
-            "markers.capture.status.error",
-            "markers.capture.status.saved",
-            "markers.capture.status.failed",
-            "markers.capture.add_cue",
-            "markers.capture.add_first_cue",
-            "markers.capture.check_live",
-            "markers.capture.retry_summary",
-            "markers.capture.open_health",
-            "markers.capture.support_details",
-            "markers.capture.open_timeline",
-            "markers.capture.closeout",
-            "markers.capture.set_log_folder",
-            "markers.capture.open_log_folder",
-            "markers.capture.retry_daily_log",
-            "markers.capture.open_log_settings",
-            "markers.capture.progress.title",
-            "markers.capture.progress.loading",
-            "markers.capture.progress.error",
-            "markers.capture.progress.failed",
-            "markers.capture.summary.notes",
-            "markers.capture.summary.sessions",
-            "markers.capture.summary.ongoing",
-            "markers.capture.summary.duration",
-            "markers.summary.groups",
-            "markers.summary.notes_metric",
-            "markers.summary.sessions_metric",
-            "markers.summary.duration_metric",
-            "markers.summary.ongoing_metric",
-            "markers.review.title",
-            "markers.review.empty_title",
-            "markers.review.empty_detail",
-            "markers.review.filtered_title",
-            "markers.review.filtered_detail",
-            "markers.review.live_headline",
-            "markers.review.live_headline_detail",
-            "markers.review.crowded_headline",
-            "markers.review.crowded_headline_detail",
-            "markers.review.ready_title",
-            "markers.review.ready_detail",
-            "markers.review.status.empty",
-            "markers.review.status.filtered",
-            "markers.review.status.live",
-            "markers.review.status.dense",
-            "markers.review.status.ready",
-            "markers.review.find_title",
-            "markers.review.find_detail",
-            "markers.review.search_active",
-            "markers.review.all_visible",
-            "markers.review.open_closeout",
-            "markers.review.clear_search",
-            "markers.review.live_title",
-            "markers.review.live_detail",
-            "markers.review.ongoing_count",
-            "markers.review.none_ongoing",
-            "markers.review.expand_ongoing",
-            "markers.review.density_title",
-            "markers.review.density_detail",
-            "markers.review.crowded_count",
-            "markers.review.no_crowding",
-            "markers.review.expand_crowded",
-            "markers.review.collapse_crowded",
-            "markers.timeline.name_column",
-            "markers.visible_groups",
-            "markers.grid",
-            "markers.timeline.empty",
-            "markers.timeline.empty_detail",
-            "markers.timeline.empty_open_today",
-            "markers.timeline.empty_resume_capture",
-            "markers.timeline.empty_check_capture",
-            "markers.timeline.empty_filtered",
-            "markers.timeline.empty_filtered_detail",
-            "markers.group.mix",
-            "markers.group.purpose.closeout",
-            "markers.group.purpose.focus",
-            "markers.group.purpose.mixed",
-            "markers.group.purpose.finish",
-            "markers.ongoing_count",
-            "markers.expand_lanes",
-            "markers.collapse_lanes",
             "dashboard.sidebar.overview",
             "dashboard.sidebar.timeline",
             "dashboard.sidebar.markers",
@@ -8410,296 +13144,14 @@ final class ChronicleTests: XCTestCase {
             "preferences.debug.action.open_support",
             "preferences.debug.action.turn_on",
             "preferences.debug.action.turn_off",
-            "dashboard.stats.review.title",
-            "dashboard.stats.review.capture_title",
-            "dashboard.stats.review.check_capture",
-            "dashboard.stats.review.resume_capture",
-            "dashboard.stats.review.review_labels",
-            "dashboard.stats.review.failed_headline",
-            "dashboard.stats.review.failed_detail",
-            "dashboard.stats.review.status.failed",
-            "dashboard.stats.review.add_cue",
-            "dashboard.stats.review.open_today",
-            "dashboard.stats.review.open_timeline",
-            "dashboard.stats.review.set_log_folder",
-            "dashboard.stats.review.retry_daily_log",
-            "dashboard.stats.review.open_log_settings",
-            "dashboard.stats.review.open_log_folder",
-            "dashboard.stats.activity_mix",
-            "dashboard.stats.data_quality.raw_events",
-            "dashboard.stats.data_quality.pipeline_title",
-            "dashboard.stats.data_quality.pipeline_detail.waiting",
-            "dashboard.stats.data_quality.pipeline_detail.legacy",
-            "dashboard.stats.data_quality.pipeline_detail.pending",
-            "dashboard.stats.data_quality.pipeline_detail.grouped",
-            "dashboard.stats.data_quality.pipeline_detail.direct",
-            "dashboard.stats.data_quality.pipeline_status.waiting",
-            "dashboard.stats.data_quality.pipeline_status.legacy",
-            "dashboard.stats.data_quality.pipeline_status.pending",
-            "dashboard.stats.data_quality.pipeline_status.grouped",
-            "dashboard.stats.data_quality.pipeline_status.direct",
-            "dashboard.stats.data_quality.pipeline_rules",
-            "dashboard.stats.data_quality.pipeline_compaction_on",
-            "dashboard.stats.data_quality.pipeline_compaction_off",
-            "dashboard.stats.data_quality.capture_settings",
-            "dashboard.stats.work_blocks.title",
-            "dashboard.stats.work_blocks.detail",
-            "dashboard.stats.work_blocks.status.waiting",
-            "dashboard.stats.work_blocks.status.short",
-            "dashboard.stats.work_blocks.status.empty",
-            "dashboard.stats.work_blocks.status.ready",
-            "dashboard.stats.work_blocks.metric.longest",
-            "dashboard.stats.work_blocks.metric.count",
-            "dashboard.stats.work_blocks.metric.coverage",
-            "dashboard.stats.work_blocks.empty.title",
-            "dashboard.stats.work_blocks.empty.detail_waiting",
-            "dashboard.stats.work_blocks.empty.detail_short",
-            "dashboard.stats.work_blocks.empty.detail_fragmented",
-            "dashboard.stats.work_blocks.row.sessions",
-            "dashboard.stats.work_blocks.row.apps",
-            "dashboard.stats.work_blocks.row.time_range",
-            "dashboard.stats.work_blocks.row.open",
-            "dashboard.stats.work_blocks.more",
-            "dashboard.stats.work_blocks.basis",
-            "dashboard.stats.work_blocks.untagged",
-            "dashboard.stats.error.detail",
-            "dashboard.stats.error.status",
-            "dashboard.stats.error.retry",
-            "dashboard.stats.error.open_health",
-            "dashboard.stats.error.support_details",
-            "dashboard.stats.scope.title",
-            "dashboard.stats.scope.active_title",
-            "dashboard.stats.scope.active_detail",
-            "dashboard.stats.scope.total_title",
-            "dashboard.stats.scope.total_detail",
-            "dashboard.stats.scope.overlays_detail",
-            "dashboard.stats.chart_basis_active",
-            "dashboard.stats.chart_basis_total",
-            "dashboard.stats.top_apps",
-            "dashboard.stats.drilldown.help",
-            "dashboard.stats.drilldown.visible_help",
-            "overview.command.capture.paused_value",
-            "overview.command.capture.error_value",
-            "overview.command.capture.ready_value",
-            "overview.review.title",
-            "overview.review.active_time",
-            "overview.review.work_block",
-            "overview.review.work_block_empty",
-            "overview.review.work_block_untagged",
-            "overview.review.folder_title",
-            "overview.review.folder_detail",
-            "overview.review.failed_title",
-            "overview.review.failed_detail",
-            "overview.review.open_timeline",
-            "overview.review.check_capture",
-            "overview.review.resume_capture",
-            "overview.review.review_categories",
-            "overview.review.add_marker",
-            "overview.review.setup_log_folder",
-            "overview.review.closeout_today",
-            "overview.review.retry_daily_log",
-            "overview.review.status.needs_folder",
-            "overview.review.status.failed",
-            "overview.controls.title",
-            "overview.controls.group",
-            "overview.controls.period",
-            "overview.controls.rows",
-            "overview.controls.scale",
-            "overview.activity_map.title",
-            "overview.activity_map.daily_title",
-            "overview.activity_map.weekly_title",
-            "overview.activity_map.daily_detail",
-            "overview.activity_map.weekly_detail",
-            "overview.activity_map.status.waiting",
-            "overview.activity_map.status.paused",
-            "overview.activity_map.status.check",
-            "overview.activity_map.status.rows",
-            "overview.activity_map.empty_title",
-            "overview.activity_map.empty_detail",
-            "overview.activity_map.empty_detail.paused",
-            "overview.activity_map.empty_detail.check",
-            "overview.activity_map.empty_add_marker",
-            "overview.activity_map.empty_open_timeline",
-            "overview.activity_map.empty_resume_capture",
-            "overview.activity_map.empty_check_capture",
-            "overview.daily_chart.insight.top_lane",
-            "overview.daily_chart.insight.top_lane_detail",
-            "overview.daily_chart.insight.top_lane_empty",
-            "overview.daily_chart.insight.window",
-            "overview.daily_chart.insight.window_detail",
-            "overview.daily_chart.insight.window_empty",
-            "overview.daily_chart.insight.window_empty_detail",
-            "overview.daily_chart.insight.read_title",
-            "overview.daily_chart.insight.read_value",
-            "overview.daily_chart.insight.read_detail",
-            "overview.daily_chart.insight.none",
-            "overview.weekly_chart.title",
-            "overview.weekly_chart.detail",
-            "overview.weekly_chart.status",
-            "overview.weekly_chart.legend.low",
-            "overview.weekly_chart.legend.high",
-            "overview.weekly_chart.legend.total",
-            "overview.weekly_chart.header.focus",
-            "overview.weekly_chart.insight.top_lane",
-            "overview.weekly_chart.insight.top_lane_detail",
-            "overview.weekly_chart.insight.top_lane_empty",
-            "overview.weekly_chart.insight.busiest_day",
-            "overview.weekly_chart.insight.busiest_day_detail",
-            "overview.weekly_chart.insight.busiest_day_empty",
-            "overview.weekly_chart.insight.coverage",
-            "overview.weekly_chart.insight.coverage_value",
-            "overview.weekly_chart.insight.coverage_detail",
-            "overview.weekly_chart.insight.read_title",
-            "overview.weekly_chart.insight.read_value",
-            "overview.weekly_chart.insight.read_detail",
-            "overview.weekly_chart.insight.none",
-            "overview.weekly_chart.empty_title",
-            "overview.weekly_chart.empty_detail",
-            "overview.weekly_chart.day_fallback",
-            "overview.weekly_chart.duration",
-            "overview.weekly_chart.accessibility_cell",
-            "overview.weekly_summary.title",
-            "overview.weekly_summary.empty_title",
-            "overview.weekly_summary.needs_folder_title",
-            "overview.weekly_summary.ready_title",
-            "overview.weekly_summary.saved_title",
-            "overview.weekly_summary.status.no_data",
-            "overview.weekly_summary.status.needs_folder",
-            "overview.weekly_summary.status.ready",
-            "overview.weekly_summary.status.saved",
-            "overview.weekly_summary.feedback.running_title",
-            "overview.weekly_summary.feedback.saved_title",
-            "overview.weekly_summary.feedback.error_title",
-            "overview.weekly_summary.focus",
-            "overview.weekly_summary.focus_value",
-            "overview.weekly_summary.cues",
-            "overview.weekly_summary.setup_folder",
-            "overview.weekly_summary.open_folder",
-            "overview.weekly_summary.review_timeline",
-            "overview.selection.title",
-            "overview.selection.empty_detail",
-            "overview.selection.timeline_target",
-            "overview.selection.timeline_target.block",
-            "overview.selection.timeline_target.day",
-            "overview.selection.timeline_target.filtered_day",
-            "overview.selection.open_timeline",
-            "overview.selection.add_note",
-            "overview.mode.tags",
             "preferences.sidebar.support",
-            "reports.closeout.title",
-            "reports.closeout.ready_title",
-            "reports.closeout.setup_detail",
-            "reports.closeout.failed_title",
-            "reports.closeout.failed_detail",
-            "reports.closeout.status.failed",
-            "reports.closeout.destination",
-            "reports.closeout.reminder_off",
-            "reports.closeout.reminder_prompt_title",
-            "reports.closeout.reminder_prompt_detail",
-            "reports.closeout.enable_reminder",
-            "reports.closeout.notes_title",
-            "reports.closeout.notes_detail",
-            "reports.closeout.notes_placeholder",
-            "reports.closeout.starter.win",
-            "reports.closeout.starter.decision",
-            "reports.closeout.starter.next",
-            "reports.closeout.starter.blocked",
-            "reports.closeout.template.win",
-            "reports.closeout.template.decision",
-            "reports.closeout.template.next",
-            "reports.closeout.template.blocked",
-            "reports.closeout.brief.title",
-            "reports.closeout.brief.detail",
-            "reports.closeout.brief.captured_title",
-            "reports.closeout.brief.captured_empty",
-            "reports.closeout.brief.captured_empty_detail",
-            "reports.closeout.brief.captured_detail",
-            "reports.closeout.brief.cues_title",
-            "reports.closeout.brief.cues_empty",
-            "reports.closeout.brief.cues_value",
-            "reports.closeout.brief.cues_detail",
-            "reports.closeout.brief.cues_empty_detail",
-            "reports.closeout.brief.blocks_title",
-            "reports.closeout.brief.blocks_empty",
-            "reports.closeout.brief.blocks_empty_detail",
-            "reports.closeout.brief.blocks_fragmented_detail",
-            "reports.closeout.brief.blocks_detail",
-            "reports.closeout.brief.blocks_time_range",
             "reports.closeout.brief.blocks_untagged",
-            "reports.closeout.brief.labels_title",
-            "reports.closeout.brief.labels_ready",
-            "reports.closeout.brief.labels_value",
-            "reports.closeout.brief.labels_detail",
-            "reports.closeout.brief.labels_ready_detail",
-            "reports.closeout.brief.notes_title",
-            "reports.closeout.brief.notes_ready",
-            "reports.closeout.brief.notes_optional",
-            "reports.closeout.brief.notes_ready_detail",
-            "reports.closeout.brief.notes_optional_detail",
-            "reports.closeout.brief.error",
-            "reports.closeout.brief.issue.title",
-            "reports.closeout.brief.issue.detail",
-            "reports.closeout.brief.issue.status",
-            "reports.closeout.brief.issue.retry",
-            "reports.closeout.brief.issue.open_health",
-            "reports.closeout.brief.issue.support_details",
-            "reports.closeout.confidence.title",
-            "reports.closeout.confidence.timeline_title",
-            "reports.closeout.confidence.source_title",
-            "reports.closeout.confidence.source_value",
-            "reports.closeout.confidence.source_ready_detail",
-            "reports.closeout.confidence.source_compacted_detail",
-            "reports.closeout.confidence.source_empty_detail",
-            "reports.closeout.confidence.context_title",
-            "reports.closeout.confidence.labels_title",
-            "reports.closeout.confidence.blocks_title",
-            "reports.closeout.confidence.blocks_empty",
-            "reports.closeout.confidence.blocks_building",
-            "reports.closeout.confidence.blocks_value",
-            "reports.closeout.confidence.blocks_empty_detail",
-            "reports.closeout.confidence.blocks_building_detail",
-            "reports.closeout.confidence.blocks_ready_detail",
-            "reports.closeout.confidence.status.needs_timeline",
-            "reports.closeout.action.choose_folder",
-            "reports.closeout.action.add_note",
-            "reports.closeout.action.review_categories",
-            "reports.closeout.action.open_timeline",
-            "reports.closeout.action.preview_today",
-            "reports.closeout.action.save_today",
-            "reports.closeout.action.retry_save",
-            "reports.closeout.action.open_folder",
-            "reports.closeout.action.regenerate",
-            "reports.feedback.saving_title",
-            "reports.feedback.saved_title",
-            "reports.feedback.error_title",
-            "reports.feedback.open_export",
-            "reports.weekly.closeout.title",
-            "reports.weekly.closeout.setup_title",
-            "reports.weekly.closeout.setup_detail",
-            "reports.weekly.closeout.ready_title",
-            "reports.weekly.closeout.ready_detail",
-            "reports.weekly.closeout.done_title",
-            "reports.weekly.closeout.done_detail",
-            "reports.weekly.closeout.status.ready",
-            "reports.weekly.closeout.status.done",
-            "reports.weekly.closeout.destination",
-            "reports.weekly.closeout.last_summary",
-            "reports.weekly.closeout.action.choose_folder",
-            "reports.weekly.closeout.action.preview",
-            "reports.weekly.closeout.action.save",
-            "reports.weekly.closeout.action.open_folder",
-            "reports.weekly.closeout.action.regenerate",
             "reports.readiness.title",
             "reports.readiness.cadence.daily_auto_on",
             "reports.readiness.cadence.daily_auto_off",
             "reports.readiness.cadence.weekly_auto_on",
             "reports.readiness.cadence.weekly_auto_off",
             "reports.readiness.cadence.csv_manual",
-            "reports.plan.title",
-            "reports.plan.dashboard_ready_detail",
-            "reports.plan.dashboard_setup_detail",
-            "reports.plan.daily_title",
-            "reports.plan.csv_detail",
             "reports.review_reminder.heading",
             "reports.review_reminder.detail",
             "reports.review_reminder.status.off",
@@ -8748,6 +13200,29 @@ final class ChronicleTests: XCTestCase {
             "tags.color.current",
             "tags.color.clear",
             "tags.color.more",
+            "tags.color.swatch.accessibility",
+            "tags.color.swatch.hint",
+            "tags.color.palette.accessibility",
+            "tags.color.option.red",
+            "tags.color.option.orange",
+            "tags.color.option.amber",
+            "tags.color.option.yellow",
+            "tags.color.option.lime",
+            "tags.color.option.green",
+            "tags.color.option.emerald",
+            "tags.color.option.teal",
+            "tags.color.option.cyan",
+            "tags.color.option.sky",
+            "tags.color.option.blue",
+            "tags.color.option.indigo",
+            "tags.color.option.violet",
+            "tags.color.option.purple",
+            "tags.color.option.pink",
+            "tags.color.option.rose",
+            "tags.color.option.slate",
+            "tags.color.option.gray",
+            "tags.color.option.silver",
+            "tags.color.option.ink",
             "support.readiness.title",
             "support.readiness.open_report",
             "support.readiness.review_fixes",
@@ -8762,39 +13237,15 @@ final class ChronicleTests: XCTestCase {
             "support.readiness.headline.blocked",
             "support.readiness.headline.attention",
             "support.readiness.headline.ready",
-            "support.path.title",
-            "support.path.health_title",
-            "support.path.health_detail",
-            "support.path.data_title",
-            "support.path.data_detail",
-            "support.path.bundle_title",
-            "support.path.bundle_detail",
             "support.feedback.local_title",
             "support.feedback.local_detail",
             "support.feedback.local_status",
-            "support.update_channel.facts.trigger_title",
-            "support.update_channel.facts.trigger_value",
-            "support.update_channel.facts.verify_title",
-            "support.update_channel.facts.verify_value",
-            "support.update_channel.facts.recovery_title",
-            "support.update_channel.facts.recovery_value",
-            "support.status.opened_release_checklist",
-            "support.update_channel.install_title",
-            "support.update_channel.install_detail",
-            "support.update_channel.install_status",
-            "support.update_channel.health_title",
-            "support.update_channel.health_detail",
-            "support.update_channel.health_status",
-            "support.update_channel.candidate_title",
-            "support.update_channel.candidate_detail",
-            "support.update_channel.candidate_status",
-            "support.update_channel.open_release_checklist",
-            "support.update_channel.checklist.release_notes",
-            "support.update_channel.checklist.release_checklist",
-            "support.update_channel.checklist.first_launch",
+            "support.status.saved_but_open_failed",
             "support.identity.title",
             "support.identity.version",
             "support.identity.detail",
+            "support.identity.update_status",
+            "support.identity.open_upgrade_guide",
             "support.identity.technical_details",
             "support.identity.copy_summary",
             "support.status.copied_identity",
@@ -8816,18 +13267,14 @@ final class ChronicleTests: XCTestCase {
             "preferences.readiness.action.recommended",
             "preferences.readiness.action.permission",
             "preferences.readiness.action.done",
-            "preferences.general.overview.title",
-            "preferences.daily_use.title",
-            "preferences.daily_use.start_title",
-            "preferences.daily_use.clean_title",
-            "preferences.daily_use.privacy_title",
-            "preferences.daily_use.status.app_only",
-            "preferences.summary.startup",
             "preferences.status.automatic",
             "preferences.setup.title",
             "preferences.setup.launch_at_login",
             "preferences.capture.title",
             "preferences.capture.ignore_self",
+            "preferences.capture.privacy_title",
+            "preferences.capture.privacy_detail",
+            "preferences.capture.privacy_action",
             "preferences.language.heading",
             "preferences.advanced_tracking.description",
             "preferences.capture_profiles.title",
@@ -8865,6 +13312,12 @@ final class ChronicleTests: XCTestCase {
             "preferences.capture_profiles.impact.shape_detail.battery",
             "preferences.capture_profiles.impact.shape_detail.detailed",
             "preferences.capture_profiles.impact.shape_detail.custom",
+            "preferences.capture_profiles.impact.titles_title",
+            "preferences.capture_profiles.impact.titles_detail.off",
+            "preferences.capture_profiles.impact.titles_detail.no_apps",
+            "preferences.capture_profiles.impact.titles_detail.battery",
+            "preferences.capture_profiles.impact.titles_detail.on",
+            "preferences.capture_profiles.impact.titles_action",
             "preferences.advanced_tracking.recommended.title",
             "preferences.advanced_tracking.recommended.detail",
             "preferences.advanced_tracking.status.recommended",
@@ -8926,12 +13379,12 @@ final class ChronicleTests: XCTestCase {
             "privacy.status.no_upload",
             "privacy.capture.title",
             "privacy.capture.heading",
-            "privacy.capture.safety.title",
-            "privacy.capture.safety.detail",
-            "privacy.capture.safety.manage",
-            "privacy.capture.safety.status.app_only",
-            "privacy.capture.safety.mode_title",
-            "privacy.capture.safety.mode_detail",
+            "privacy.window_titles.allowed_count.one",
+            "privacy.window_titles.allowed_count.many",
+            "privacy.window_titles.allowlist.add_detail",
+            "privacy.window_titles.allowlist.invalid_app",
+            "privacy.window_titles.allowlist.already_allowed",
+            "privacy.window_titles.allowlist.added",
             "privacy.storage.title",
             "privacy.storage.folder.heading",
             "privacy.storage.technical_details",
@@ -8943,6 +13396,9 @@ final class ChronicleTests: XCTestCase {
             "privacy.storage.reset_path.delete_title",
             "privacy.storage.reset_path.delete_detail",
             "privacy.sharing.title",
+            "privacy.sharing.support_heading",
+            "privacy.sharing.support_detail",
+            "privacy.sharing.open_support",
             "privacy.telemetry_title",
             "privacy.telemetry.heading",
             "privacy.telemetry_enabled",
@@ -9007,6 +13463,7 @@ final class ChronicleTests: XCTestCase {
             "rules.row.save_changes",
             "rules.row.delete_rule",
             "wizard.user_goal",
+            "wizard.range.detail",
             "wizard.action.loading",
             "wizard.action.applying",
             "wizard.action.apply_count",
@@ -9017,9 +13474,15 @@ final class ChronicleTests: XCTestCase {
             "wizard.loading_detail",
             "wizard.review_queue.title",
             "wizard.row.changed",
+            "wizard.row.retry_needed",
             "wizard.row.activity_detail",
             "wizard.row.category_label",
             "wizard.row.mode_label",
+            "apps.status.fetch_failed",
+            "rules.status.fetch_failed",
+            "wizard.discard.title",
+            "wizard.discard.detail",
+            "wizard.discard.confirm",
             "rules.priority"
         ]
         let bundles = ["en", "zh-Hans"].compactMap { Bundle.main.path(forResource: $0, ofType: "lproj").flatMap(Bundle.init(path:)) }
@@ -9200,10 +13663,101 @@ final class ChronicleTests: XCTestCase {
         XCTAssertFalse(ReportService.shouldAttemptAutoExport(currentKey: dayKey, lastAttemptKey: dayKey, lastExportedKey: nil))
         XCTAssertFalse(ReportService.shouldAttemptAutoExport(currentKey: dayKey, lastAttemptKey: nil, lastExportedKey: dayKey))
 
+        let retryNow = Date(timeIntervalSince1970: 20_000)
+        XCTAssertFalse(ReportService.shouldAttemptAutoExport(
+            currentKey: dayKey,
+            lastAttemptKey: dayKey,
+            lastExportedKey: nil,
+            lastAttemptAt: retryNow.timeIntervalSince1970 - ReportService.autoExportRetryInterval + 1,
+            lastAttemptFailed: true,
+            now: retryNow
+        ))
+        XCTAssertTrue(ReportService.shouldAttemptAutoExport(
+            currentKey: dayKey,
+            lastAttemptKey: dayKey,
+            lastExportedKey: nil,
+            lastAttemptAt: retryNow.timeIntervalSince1970 - ReportService.autoExportRetryInterval,
+            lastAttemptFailed: true,
+            now: retryNow
+        ))
+        XCTAssertTrue(ReportService.shouldAttemptAutoExport(
+            currentKey: dayKey,
+            lastAttemptKey: dayKey,
+            lastExportedKey: nil,
+            lastAttemptAt: 0,
+            lastAttemptFailed: true,
+            now: retryNow
+        ))
+        XCTAssertFalse(ReportService.shouldAttemptAutoExport(
+            currentKey: dayKey,
+            lastAttemptKey: dayKey,
+            lastExportedKey: dayKey,
+            lastAttemptAt: 0,
+            lastAttemptFailed: true,
+            now: retryNow
+        ))
+
         let calendar = Calendar(identifier: .gregorian)
         let nextDay = calendar.date(byAdding: .day, value: 1, to: date)!
         let nextKey = ReportService.dayKey(for: nextDay)
         XCTAssertTrue(ReportService.shouldAttemptAutoExport(currentKey: nextKey, lastAttemptKey: dayKey, lastExportedKey: dayKey))
+    }
+
+    func testAutomaticExportsTargetOnlyCompletedDayAndWeek() throws {
+        let timeZone = try XCTUnwrap(TimeZone(identifier: "Europe/London"))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let currentDate = try XCTUnwrap(
+            calendar.date(
+                from: DateComponents(
+                    timeZone: timeZone,
+                    year: 2026,
+                    month: 3,
+                    day: 30,
+                    hour: 0,
+                    minute: 5
+                )
+            )
+        )
+
+        let dailyTarget = ReportService.completedAutoExportDate(
+            for: .daily,
+            currentDate: currentDate,
+            timeZone: timeZone
+        )
+        let dailyComponents = calendar.dateComponents(
+            [.year, .month, .day, .hour, .minute],
+            from: dailyTarget
+        )
+        XCTAssertEqual(dailyComponents.year, 2026)
+        XCTAssertEqual(dailyComponents.month, 3)
+        XCTAssertEqual(dailyComponents.day, 29)
+        XCTAssertEqual(dailyComponents.hour, 0)
+        XCTAssertEqual(dailyComponents.minute, 0)
+        XCTAssertEqual(
+            currentDate.timeIntervalSince(dailyTarget),
+            23 * 60 * 60 + 5 * 60,
+            accuracy: 0.1
+        )
+
+        let weeklyTarget = ReportService.completedAutoExportDate(
+            for: .weekly,
+            currentDate: currentDate,
+            timeZone: timeZone
+        )
+        let weeklyComponents = calendar.dateComponents(
+            [.year, .month, .day, .hour, .minute],
+            from: weeklyTarget
+        )
+        XCTAssertEqual(weeklyComponents.year, 2026)
+        XCTAssertEqual(weeklyComponents.month, 3)
+        XCTAssertEqual(weeklyComponents.day, 23)
+        XCTAssertEqual(weeklyComponents.hour, 0)
+        XCTAssertEqual(weeklyComponents.minute, 0)
+        XCTAssertNotEqual(
+            ReportService.weekKey(for: weeklyTarget, timeZone: timeZone),
+            ReportService.weekKey(for: currentDate, timeZone: timeZone)
+        )
     }
 
     func testWorkBlockInsightSummaryPreservesFrozenTagIdentityAfterRenameAndDeletion() throws {
@@ -9258,6 +13812,278 @@ final class ChronicleTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(categoriesByName["<untagged>"]).seconds, 300)
         XCTAssertNil(try XCTUnwrap(categoriesByName["<untagged>"]).tagName)
         XCTAssertEqual(summary.contextSwitchCount, 4)
+    }
+
+    func testAnnualInsightsUseCalendarYearBoundsAndMonthlyTrendBuckets() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let selectedDate = try XCTUnwrap(calendar.date(from: DateComponents(
+            year: 2026,
+            month: 7,
+            day: 15,
+            hour: 12
+        )))
+        let yearInterval = DateRangeMode.year.dateInterval(for: selectedDate, calendar: calendar)
+        XCTAssertEqual(calendar.dateComponents([.year, .month, .day], from: yearInterval.start), DateComponents(year: 2026, month: 1, day: 1))
+        XCTAssertEqual(calendar.dateComponents([.year, .month, .day], from: yearInterval.end), DateComponents(year: 2027, month: 1, day: 1))
+
+        func epoch(_ month: Int, _ day: Int) throws -> Int64 {
+            let date = try XCTUnwrap(calendar.date(from: DateComponents(
+                year: 2026,
+                month: month,
+                day: day
+            )))
+            return Int64(date.timeIntervalSince1970)
+        }
+
+        let daily = [
+            WorkBlockDayInsight(dayStart: try epoch(1, 2), seconds: 3_600),
+            WorkBlockDayInsight(dayStart: try epoch(1, 20), seconds: 1_800),
+            WorkBlockDayInsight(dayStart: try epoch(2, 4), seconds: 7_200)
+        ]
+        let summary = WorkBlockInsightSummary(
+            totalSeconds: 12_600,
+            blockCount: 3,
+            reviewedBlockCount: 0,
+            manualBlockCount: 0,
+            contextSwitchCount: 0,
+            averageBlockSeconds: 4_200,
+            daily: daily,
+            dailyCategories: [],
+            categories: [],
+            focusBlocks: [],
+            switchingHotspots: []
+        )
+
+        let monthly = summary.trendBuckets(for: .year, calendar: calendar)
+        XCTAssertEqual(monthly.count, 2)
+        XCTAssertEqual(monthly.map(\.seconds), [5_400, 7_200])
+        XCTAssertEqual(summary.trendBuckets(for: .month, calendar: calendar), daily)
+    }
+
+    func testWorkBlockInsightsExposeLongBlocksAndHourlyTransitionEvidence() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+
+        func epoch(_ hour: Int, _ minute: Int) throws -> Int64 {
+            let date = try XCTUnwrap(calendar.date(from: DateComponents(
+                year: 2026,
+                month: 7,
+                day: 1,
+                hour: hour,
+                minute: minute
+            )))
+            return Int64(date.timeIntervalSince1970)
+        }
+
+        func item(
+            _ id: String,
+            _ title: String,
+            _ start: (Int, Int),
+            _ end: (Int, Int),
+            tagName: String? = nil,
+            reviewed: Bool = false,
+            source: WorkBlockSource = .inferred
+        ) throws -> WorkBlockHistoryItem {
+            WorkBlockHistoryItem(
+                id: id,
+                sourceWorkBlockId: reviewed ? nil : Int64(id),
+                reviewSnapshotId: reviewed ? Int64(id) : nil,
+                reviewSnapshotBlockId: reviewed ? Int64(id) : nil,
+                startTime: try epoch(start.0, start.1),
+                endTime: try epoch(end.0, end.1),
+                title: title,
+                tagId: tagName == nil ? nil : 7,
+                tagName: tagName,
+                source: source,
+                evidenceCount: 0,
+                evidenceDeleted: false
+            )
+        }
+
+        let items = try [
+            item("1", "Writing", (9, 0), (9, 30), tagName: "Creative", reviewed: true),
+            item("2", "Mail", (9, 35), (9, 45)),
+            item("3", "Planning", (9, 50), (10, 0)),
+            item("4", "Research", (10, 40), (11, 10)),
+            item("5", "Admin", (11, 15), (11, 20), source: .manual)
+        ]
+        let summary = WorkBlockInsightSummary.calculate(
+            items: items,
+            rangeStart: try epoch(9, 0),
+            rangeEnd: try epoch(12, 0),
+            calendar: calendar
+        )
+
+        XCTAssertEqual(summary.contextSwitchCount, 3)
+        XCTAssertEqual(summary.manualBlockCount, 1)
+        XCTAssertEqual(summary.focusBlocks.map(\.id), ["1", "4"])
+        XCTAssertEqual(summary.focusBlocks.map(\.durationSeconds), [1_800, 1_800])
+        XCTAssertEqual(summary.focusBlocks.first?.tagName, "Creative")
+        XCTAssertEqual(summary.focusBlocks.first?.isReviewed, true)
+        XCTAssertEqual(summary.focusBlocks.last?.isReviewed, false)
+
+        XCTAssertEqual(summary.switchingHotspots.count, 1)
+        let hotspot = try XCTUnwrap(summary.switchingHotspots.first)
+        XCTAssertEqual(hotspot.bucketStart, try epoch(9, 0))
+        XCTAssertEqual(hotspot.startTime, try epoch(9, 0))
+        XCTAssertEqual(hotspot.endTime, try epoch(10, 0))
+        XCTAssertEqual(hotspot.switchCount, 2)
+        XCTAssertEqual(hotspot.titles, ["Writing", "Mail", "Planning"])
+    }
+
+    func testWorkBlockInsightsSplitCategoryEvidenceAcrossMidnight() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        func epoch(_ day: Int, _ hour: Int, _ minute: Int) throws -> Int64 {
+            let date = try XCTUnwrap(calendar.date(from: DateComponents(
+                year: 2026,
+                month: 7,
+                day: day,
+                hour: hour,
+                minute: minute
+            )))
+            return Int64(date.timeIntervalSince1970)
+        }
+        func item(
+            id: String,
+            start: Int64,
+            end: Int64,
+            tagId: Int64?,
+            tagName: String?
+        ) -> WorkBlockHistoryItem {
+            WorkBlockHistoryItem(
+                id: id,
+                sourceWorkBlockId: Int64(id),
+                reviewSnapshotId: nil,
+                reviewSnapshotBlockId: nil,
+                startTime: start,
+                endTime: end,
+                title: tagName ?? "Uncategorized",
+                tagId: tagId,
+                tagName: tagName,
+                source: .inferred,
+                evidenceCount: 0,
+                evidenceDeleted: false
+            )
+        }
+
+        let summary = WorkBlockInsightSummary.calculate(
+            items: [
+                item(
+                    id: "1",
+                    start: try epoch(1, 23, 30),
+                    end: try epoch(2, 0, 30),
+                    tagId: 7,
+                    tagName: "Focus"
+                ),
+                item(
+                    id: "2",
+                    start: try epoch(2, 0, 45),
+                    end: try epoch(2, 1, 15),
+                    tagId: nil,
+                    tagName: nil
+                )
+            ],
+            rangeStart: try epoch(1, 0, 0),
+            rangeEnd: try epoch(3, 0, 0),
+            calendar: calendar
+        )
+
+        XCTAssertEqual(summary.daily.map(\.seconds), [1_800, 3_600])
+        XCTAssertEqual(summary.dailyCategories.count, 3)
+        XCTAssertEqual(summary.dailyCategories.reduce(Int64(0)) { $0 + $1.seconds }, summary.totalSeconds)
+        let focusFragments = summary.dailyCategories.filter { $0.tagName == "Focus" }
+        XCTAssertEqual(focusFragments.map(\.seconds), [1_800, 1_800])
+        XCTAssertEqual(summary.dailyCategories.first(where: { $0.tagName == nil })?.seconds, 30 * 60)
+    }
+
+    func testWorkBlockInsightWeeklyCategoryBucketsPreserveTotalsAndUntaggedWork() {
+        let base: Int64 = 1_782_896_400
+        func item(
+            id: String,
+            title: String,
+            offset: Int64,
+            duration: Int64,
+            tagId: Int64?,
+            tagName: String?
+        ) -> WorkBlockHistoryItem {
+            WorkBlockHistoryItem(
+                id: id,
+                sourceWorkBlockId: Int64(id),
+                reviewSnapshotId: nil,
+                reviewSnapshotBlockId: nil,
+                startTime: base + offset,
+                endTime: base + offset + duration,
+                title: title,
+                tagId: tagId,
+                tagName: tagName,
+                source: .inferred,
+                evidenceCount: 0,
+                evidenceDeleted: false
+            )
+        }
+
+        let summary = WorkBlockInsightSummary.calculate(
+            items: [
+                item(id: "1", title: "A", offset: 0, duration: 1_000, tagId: 1, tagName: "A"),
+                item(id: "2", title: "B", offset: 1_100, duration: 800, tagId: 2, tagName: "B"),
+                item(id: "3", title: "C", offset: 2_000, duration: 600, tagId: 3, tagName: "C"),
+                item(id: "4", title: "No tag", offset: 2_700, duration: 400, tagId: nil, tagName: nil)
+            ],
+            rangeStart: base,
+            rangeEnd: base + 4_000
+        )
+        let buckets = summary.dailyCategoryChartBuckets(maxVisibleNamedCategories: 2)
+
+        XCTAssertEqual(buckets.count, 4)
+        XCTAssertEqual(buckets.reduce(Int64(0)) { $0 + $1.seconds }, summary.totalSeconds)
+        XCTAssertEqual(buckets.first(where: { $0.tagName == "A" })?.seconds, 1_000)
+        XCTAssertEqual(buckets.first(where: { $0.tagName == "B" })?.seconds, 800)
+        XCTAssertEqual(buckets.first(where: { $0.isOther })?.seconds, 600)
+        XCTAssertEqual(
+            buckets.first(where: { !$0.isOther && $0.tagName == nil })?.seconds,
+            400
+        )
+    }
+
+    func testWorkBlockInsightsDoNotOverstateShortBlocksOrSparseTransitions() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let base = Int64(1_782_896_400) // 2026-07-01 09:00:00 UTC
+
+        func item(_ id: String, title: String, start: Int64, end: Int64) -> WorkBlockHistoryItem {
+            WorkBlockHistoryItem(
+                id: id,
+                sourceWorkBlockId: Int64(id),
+                reviewSnapshotId: nil,
+                reviewSnapshotBlockId: nil,
+                startTime: start,
+                endTime: end,
+                title: title,
+                tagId: nil,
+                tagName: nil,
+                source: .inferred,
+                evidenceCount: 0,
+                evidenceDeleted: false
+            )
+        }
+
+        let items = [
+            item("1", title: "Writing", start: base, end: base + WorkBlockInsightSummary.focusBlockMinimumSeconds - 1),
+            item("2", title: "Mail", start: base + 30 * 60, end: base + 40 * 60),
+            item("3", title: "Planning", start: base + 91 * 60, end: base + 100 * 60)
+        ]
+        let summary = WorkBlockInsightSummary.calculate(
+            items: items,
+            rangeStart: base,
+            rangeEnd: base + 2 * 60 * 60,
+            calendar: calendar
+        )
+
+        XCTAssertEqual(summary.contextSwitchCount, 1)
+        XCTAssertTrue(summary.focusBlocks.isEmpty)
+        XCTAssertTrue(summary.switchingHotspots.isEmpty)
     }
 
     func testWorkBlockInsightBuilderFallsBackToStoredTagIdForLegacyRows() {
@@ -9332,6 +14158,103 @@ final class ChronicleTests: XCTestCase {
                 XCTAssertFalse(renderedPresetText.contains(inferredClaim))
             }
         }
+    }
+
+    func testReportTemplatePresetsKeepVariablesEquivalentAcrossLanguages() throws {
+        func variables(in template: String) throws -> Set<String> {
+            let expression = try NSRegularExpression(pattern: #"\{\{[a-z_]+\}\}"#)
+            let range = NSRange(template.startIndex..<template.endIndex, in: template)
+            return Set(expression.matches(in: template, range: range).compactMap { match in
+                Range(match.range, in: template).map { String(template[$0]) }
+            })
+        }
+
+        for preset in ReportTemplatePreset.allCases {
+            let englishDaily = preset.dailyTemplate(languageIdentifier: "en")
+            let chineseDaily = preset.dailyTemplate(languageIdentifier: "zh-Hans")
+            let englishWeekly = preset.weeklyTemplate(languageIdentifier: "en")
+            let chineseWeekly = preset.weeklyTemplate(languageIdentifier: "zh-Hans")
+
+            XCTAssertEqual(try variables(in: englishDaily), try variables(in: chineseDaily), preset.rawValue)
+            XCTAssertEqual(try variables(in: englishWeekly), try variables(in: chineseWeekly), preset.rawValue)
+            XCTAssertNotEqual(englishDaily, chineseDaily, preset.rawValue)
+            XCTAssertNotEqual(englishWeekly, chineseWeekly, preset.rawValue)
+            XCTAssertTrue(chineseDaily.contains("{{notes}}"), preset.rawValue)
+            XCTAssertTrue(chineseWeekly.contains("{{notes}}"), preset.rawValue)
+        }
+    }
+
+    func testReportTemplateConfigurationNeverReclassifiesCustomText() throws {
+        let suiteName = "chronicle-tests-localized-template-source-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = ReportSettings.makeTestInstance(
+            defaults: defaults,
+            languageIdentifier: "zh-Hans"
+        )
+        XCTAssertTrue(settings.displayedDailyTemplate(languageIdentifier: "zh-Hans").contains("# 每日复盘"))
+        XCTAssertTrue(settings.displayedWeeklyTemplate(languageIdentifier: "zh-Hans").contains("# 每周复盘"))
+        XCTAssertNotNil(defaults.data(forKey: "reports.dailyTemplateConfiguration"))
+        XCTAssertNotNil(defaults.data(forKey: "reports.weeklyTemplateConfiguration"))
+
+        let exactEnglishPreset = ReportTemplatePreset.retrospective.dailyTemplate
+        settings.setCustomDailyTemplate(exactEnglishPreset)
+        settings.setCustomWeeklyTemplate("")
+
+        let reloadedChinese = ReportSettings.makeTestInstance(
+            defaults: defaults,
+            languageIdentifier: "zh-Hans"
+        )
+        XCTAssertTrue(reloadedChinese.dailyTemplateIsCustom)
+        XCTAssertTrue(reloadedChinese.weeklyTemplateIsCustom)
+        XCTAssertEqual(
+            reloadedChinese.displayedDailyTemplate(languageIdentifier: "zh-Hans"),
+            exactEnglishPreset
+        )
+        XCTAssertEqual(reloadedChinese.displayedWeeklyTemplate(languageIdentifier: "en"), "")
+        XCTAssertEqual(reloadedChinese.templateSnapshot(for: .weekly, languageIdentifier: "zh-Hans"), "")
+
+        reloadedChinese.applyDailyPreset(.billing, languageIdentifier: "zh-Hans")
+        XCTAssertFalse(reloadedChinese.dailyTemplateIsCustom)
+        XCTAssertTrue(
+            reloadedChinese.displayedDailyTemplate(languageIdentifier: "zh-Hans")
+                .contains("# 每日标签活动")
+        )
+        XCTAssertTrue(
+            reloadedChinese.displayedDailyTemplate(languageIdentifier: "en")
+                .contains("# Daily Tagged Activity")
+        )
+    }
+
+    func testCorruptReportTemplateConfigurationRecoversTextAsCustom() throws {
+        let suiteName = "chronicle-tests-corrupt-template-source-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let exactEnglishPreset = ReportTemplatePreset.retrospective.dailyTemplate
+        defaults.set(exactEnglishPreset, forKey: "reports.dailyTemplateText")
+        defaults.set(Data("unsupported-schema".utf8), forKey: "reports.dailyTemplateConfiguration")
+
+        let recovered = ReportSettings.makeTestInstance(
+            defaults: defaults,
+            languageIdentifier: "zh-Hans"
+        )
+
+        XCTAssertTrue(recovered.dailyTemplateIsCustom)
+        XCTAssertEqual(
+            recovered.displayedDailyTemplate(languageIdentifier: "zh-Hans"),
+            exactEnglishPreset
+        )
+
+        let reloaded = ReportSettings.makeTestInstance(
+            defaults: defaults,
+            languageIdentifier: "zh-Hans"
+        )
+        XCTAssertTrue(reloaded.dailyTemplateIsCustom)
+        XCTAssertEqual(reloaded.displayedDailyTemplate(languageIdentifier: "zh-Hans"), exactEnglishPreset)
     }
 
     func testLegacyShippedReportTemplatesMigrateWithoutRewritingCustomTemplates() {
@@ -9435,6 +14358,121 @@ final class ChronicleTests: XCTestCase {
         XCTAssertEqual(ReportTemplatePreset.migratingLegacyWeeklyTemplate(customTemplate), customTemplate)
     }
 
+    func testEarliestShippedReportTemplateFixturesKeepTheirPresetProvenance() {
+        let firstDailyDefault = """
+        # Daily Report - {{date}}
+
+        ## Summary
+        - Total: {{total_time}}
+        - Active: {{active_time}}
+        - Idle: {{idle_time}}
+        - Sessions: {{sessions_count}}
+
+        ## Top Apps
+        {{top_apps_table}}
+
+        ## Top Tags
+        {{top_tags_table}}
+
+        ## Markers
+        {{markers_list}}
+
+        ## Marker Sessions
+        {{marker_spans}}
+
+        ## Timeline
+        {{timeline_bullets}}
+
+        ## Notes
+        {{notes}}
+        """
+        let firstWeeklyDefault = """
+        # Weekly Report - {{week_range}} ({{week_id}})
+
+        ## Summary
+        - Total: {{total_time}}
+        - Active: {{active_time}}
+        - Idle: {{idle_time}}
+
+        ## Top Apps
+        {{top_apps_table}}
+
+        ## Top Tags
+        {{top_tags_table}}
+
+        ## Marker Highlights
+        {{markers_list}}
+
+        ## Marker Sessions
+        {{marker_spans}}
+
+        ## Notes
+        {{notes}}
+        """
+        let firstBillingDaily = """
+        # Billing Draft - {{date}}
+
+        ## Work Summary
+        - Billable window (active): {{active_time}}
+        - Total observed: {{total_time}}
+        - Sessions: {{sessions_count}}
+
+        ## Time by Tag (Session Count)
+        {{top_tags_session_table}}
+
+        ## Switching Hotspots
+        {{peak_switch_slots}}
+
+        ## Tag Distribution
+        {{top_tags_table}}
+
+        ## Marker Sessions (Proof)
+        {{marker_spans}}
+
+        ## Timeline (Evidence)
+        {{timeline_bullets}}
+
+        ## Client/Invoice Notes
+        {{notes}}
+        """
+        let firstBillingWeekly = """
+        # Weekly Billing Draft - {{week_range}} ({{week_id}})
+
+        ## Work Summary
+        - Active (candidate billable): {{active_time}}
+        - Total observed: {{total_time}}
+        - Sessions: {{sessions_count}}
+
+        ## Time by Tag (Session Count)
+        {{top_tags_session_table}}
+
+        ## Switching Hotspots
+        {{peak_switch_slots}}
+
+        ## Top Tags (Duration)
+        {{top_tags_table}}
+
+        ## Marker Sessions (Proof)
+        {{marker_spans}}
+
+        ## Notes for Client Report
+        {{notes}}
+        """
+
+        XCTAssertEqual(ReportTemplatePreset.matchingDailyPreset(for: firstDailyDefault), .retrospective)
+        XCTAssertEqual(ReportTemplatePreset.matchingWeeklyPreset(for: firstWeeklyDefault), .retrospective)
+        XCTAssertEqual(ReportTemplatePreset.matchingDailyPreset(for: firstBillingDaily), .billing)
+        XCTAssertEqual(ReportTemplatePreset.matchingWeeklyPreset(for: firstBillingWeekly), .billing)
+        XCTAssertTrue(
+            ReportTemplatePreset.localizedDailyTemplate(migrating: firstDailyDefault, to: "zh-Hans")
+                .contains("# 每日复盘")
+        )
+        XCTAssertTrue(
+            ReportTemplatePreset.localizedWeeklyTemplate(migrating: firstBillingWeekly, to: "zh-Hans")
+                .contains("# 每周标签活动")
+        )
+    }
+
     func testCSVEscapeNeutralizesSpreadsheetFormulas() {
         XCTAssertEqual(ReportService.shared.csvEscape("=1+1"), "'=1+1")
         XCTAssertEqual(ReportService.shared.csvEscape("+SUM(A1:A2)"), "'+SUM(A1:A2)")
@@ -9460,6 +14498,85 @@ final class ChronicleTests: XCTestCase {
         XCTAssertTrue(escaped.contains("A\\|B"))
         XCTAssertTrue(escaped.contains("\\# heading"))
         XCTAssertTrue(escaped.contains("&amp;copy;"))
+    }
+
+    func testSimplifiedChineseReportPreviewLocalizesGeneratedMarkdown() throws {
+        let suiteName = "chronicle-tests-report-zh-hans-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = ReportSettings.makeTestInstance(
+            defaults: defaults,
+            languageIdentifier: "zh-Hans"
+        )
+        let database = makeTestDatabase("report-zh-hans")
+        let calendar = Calendar.current
+        let date = try XCTUnwrap(
+            calendar.date(from: DateComponents(year: 2025, month: 1, day: 15, hour: 12))
+        )
+        let dayStart = calendar.startOfDay(for: date)
+        let nine = Int64(
+            try XCTUnwrap(calendar.date(byAdding: .hour, value: 9, to: dayStart))
+                .timeIntervalSince1970
+        )
+        let fixtures: [(String, String, Int64, Int64, Bool)] = [
+            ("Safari", "com.apple.Safari", nine, nine + 600, false),
+            ("Xcode", "com.apple.dt.Xcode", nine + 600, nine + 1_200, false),
+            ("Safari", "com.apple.Safari", nine + 1_200, nine + 1_800, false),
+            ("Finder", "com.apple.finder", nine + 1_800, nine + 2_100, true)
+        ]
+        let inserted = fixtures.enumerated().map { index, fixture in
+            let expectation = expectation(description: "insert localized report activity \(index)")
+            database.insertActivity(
+                start: fixture.2,
+                end: fixture.3,
+                appName: fixture.0,
+                windowTitle: nil,
+                isIdle: fixture.4,
+                tagId: nil,
+                bundleId: fixture.1
+            ) { result in
+                if case .failure(let error) = result {
+                    XCTFail("Activity insert failed: \(error)")
+                }
+                expectation.fulfill()
+            }
+            return expectation
+        }
+        wait(for: inserted, timeout: 5)
+
+        let reports = ReportService.makeTestInstance(
+            database: database,
+            settings: settings,
+            allowedBundleIds: Set(fixtures.map { $0.1 }),
+            languageIdentifier: "zh-Hans"
+        )
+        let dailyContent = try awaitResult("preview Simplified Chinese daily report") {
+            reports.previewDailyReport(date: date, completion: $0)
+        }.get()
+
+        XCTAssertTrue(dailyContent.contains("# 每日复盘 - 2025-01-15"))
+        XCTAssertTrue(dailyContent.contains("## 概览"))
+        XCTAssertTrue(dailyContent.contains("| 应用 | 时长 | 活跃占比 |"))
+        XCTAssertTrue(dailyContent.contains("| 标签 | 会话数 | 时长 |"))
+        XCTAssertTrue(dailyContent.contains("- 无"))
+        XCTAssertTrue(dailyContent.contains("(闲置)"))
+        XCTAssertTrue(dailyContent.contains("次切换"))
+        XCTAssertTrue(dailyContent.contains("分"))
+        XCTAssertFalse(dailyContent.contains("_No data_"))
+        XCTAssertFalse(dailyContent.contains("- None"))
+        XCTAssertFalse(dailyContent.contains("(Idle)"))
+        XCTAssertFalse(dailyContent.contains(" sessions"))
+        XCTAssertFalse(dailyContent.contains(" switches"))
+        XCTAssertFalse(dailyContent.contains("Apps:"))
+
+        let weeklyContent = try awaitResult("preview Simplified Chinese weekly report") {
+            reports.previewWeeklyReport(for: date, completion: $0)
+        }.get()
+        XCTAssertTrue(weeklyContent.contains("# 每周复盘"))
+        XCTAssertTrue(weeklyContent.contains(" 至 "))
+        XCTAssertFalse(weeklyContent.contains("# Weekly Review"))
     }
 
     func testReportExportsWriteDailyWeeklyAndSafeCSVFiles() throws {
@@ -9506,11 +14623,34 @@ final class ChronicleTests: XCTestCase {
         }
         wait(for: [insertedActivity, insertedMarker], timeout: 5)
 
+        var openedFolderURLs: [URL] = []
         let reports = ReportService.makeTestInstance(
             database: database,
             settings: settings,
-            allowedBundleIds: ["com.apple.dt.Xcode"]
+            allowedBundleIds: ["com.apple.dt.Xcode"],
+            openWorkspaceURL: { url in
+                openedFolderURLs.append(url)
+                return true
+            }
         )
+
+        XCTAssertNoThrow(try reports.openDailyFolder().get())
+        XCTAssertEqual(
+            openedFolderURLs.map { $0.resolvingSymlinksInPath().path },
+            [exportFolder.resolvingSymlinksInPath().path]
+        )
+
+        let rejectingFolderOpen = ReportService.makeTestInstance(
+            database: database,
+            settings: settings,
+            openWorkspaceURL: { _ in false }
+        )
+        XCTAssertThrowsError(try rejectingFolderOpen.openDailyFolder().get()) { error in
+            guard let reportError = error as? ReportError,
+                  case .openFailed = reportError else {
+                return XCTFail("Unexpected folder-open error: \(error)")
+            }
+        }
 
         let dailyExported = expectation(description: "daily report exported")
         var dailyResult: Result<ReportExportResult, Error>?
@@ -9569,27 +14709,446 @@ final class ChronicleTests: XCTestCase {
         XCTAssertEqual(ReportSettings.defaultWeeklyTemplate, ReportTemplatePreset.retrospective.weeklyTemplate)
     }
 
+    func testCSVExportOwnershipStoreMatchesExactCommitProof() throws {
+        let suiteName = "chronicle-tests-csv-ownership-exact-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("chronicle-tests-csv-ownership-exact-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        let fileName = "2025-01-15.csv"
+        let fileURL = directory.appendingPathComponent(fileName)
+        let data = Data("app_name,duration\nChronicle,60\n".utf8)
+        let writer = CoordinatedFileWriter()
+        let proof = try writer.write(data, ifUnchanged: writer.newFileBaseline(at: fileURL))
+        let baseline = try writer.baseline(at: fileURL)
+        let destinationIdentifier = try CSVExportOwnershipStore.destinationIdentifier(for: directory)
+        let store = CSVExportOwnershipStore(defaults: defaults)
+
+        XCTAssertEqual(proof.url.standardizedFileURL, fileURL.standardizedFileURL)
+        XCTAssertEqual(proof.fileIdentity, baseline.identity)
+        XCTAssertEqual(proof.destinationIdentifier, destinationIdentifier)
+
+        store.record(
+            artifactKind: .activity,
+            fileName: fileName,
+            data: data,
+            proof: proof,
+            now: Date(timeIntervalSince1970: 1_700_000_000)
+        )
+
+        let reloadedStore = CSVExportOwnershipStore(defaults: defaults)
+        XCTAssertTrue(
+            reloadedStore.matches(
+                destinationIdentifier: destinationIdentifier,
+                artifactKind: .activity,
+                fileName: fileName,
+                baseline: baseline
+            )
+        )
+        XCTAssertEqual(
+            reloadedStore.matchingFileNames(
+                destinationIdentifier: destinationIdentifier,
+                artifactKind: .activity,
+                baseFileName: fileName
+            ),
+            [fileName]
+        )
+        XCTAssertFalse(
+            reloadedStore.matches(
+                destinationIdentifier: destinationIdentifier,
+                artifactKind: .timesheet,
+                fileName: fileName,
+                baseline: baseline
+            )
+        )
+        XCTAssertFalse(
+            reloadedStore.matches(
+                destinationIdentifier: "\(destinationIdentifier)-other",
+                artifactKind: .activity,
+                fileName: fileName,
+                baseline: baseline
+            )
+        )
+        XCTAssertFalse(
+            reloadedStore.matches(
+                destinationIdentifier: destinationIdentifier,
+                artifactKind: .activity,
+                fileName: "other.csv",
+                baseline: baseline
+            )
+        )
+
+        let observedReceipt = try XCTUnwrap(
+            reloadedStore.receipt(
+                destinationIdentifier: destinationIdentifier,
+                artifactKind: .activity,
+                fileName: fileName
+            )
+        )
+        let replacementData = Data("app_name,duration\nChronicle,120\n".utf8)
+        let replacementProof = try writer.write(
+            replacementData,
+            ifUnchanged: baseline
+        )
+        reloadedStore.record(
+            artifactKind: .activity,
+            fileName: fileName,
+            data: replacementData,
+            proof: replacementProof,
+            now: Date(timeIntervalSince1970: 1_700_000_000)
+        )
+        let replacementBaseline = try writer.baseline(at: fileURL)
+
+        XCTAssertFalse(reloadedStore.invalidateIfCurrent(observedReceipt))
+
+        let currentReceipt = try XCTUnwrap(
+            reloadedStore.receipt(
+                destinationIdentifier: destinationIdentifier,
+                artifactKind: .activity,
+                fileName: fileName
+            )
+        )
+        XCTAssertNotEqual(currentReceipt.id, observedReceipt.id)
+        XCTAssertTrue(
+            reloadedStore.matches(
+                destinationIdentifier: destinationIdentifier,
+                artifactKind: .activity,
+                fileName: fileName,
+                baseline: replacementBaseline
+            )
+        )
+        XCTAssertTrue(reloadedStore.invalidateIfCurrent(currentReceipt))
+        XCTAssertFalse(
+            reloadedStore.matches(
+                destinationIdentifier: destinationIdentifier,
+                artifactKind: .activity,
+                fileName: fileName,
+                baseline: replacementBaseline
+            )
+        )
+    }
+
+    func testCSVExportOwnershipStoreRejectsByteIdenticalDifferentFileIdentity() throws {
+        let suiteName = "chronicle-tests-csv-ownership-aba-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("chronicle-tests-csv-ownership-aba-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        let fileName = "2025-01-15.csv"
+        let fileURL = directory.appendingPathComponent(fileName)
+        let data = Data("app_name,duration\nSame bytes,60\n".utf8)
+        let writer = CoordinatedFileWriter()
+        let originalProof = try writer.write(
+            data,
+            ifUnchanged: writer.newFileBaseline(at: fileURL)
+        )
+        let store = CSVExportOwnershipStore(defaults: defaults)
+        store.record(
+            artifactKind: .activity,
+            fileName: fileName,
+            data: data,
+            proof: originalProof
+        )
+
+        let replacementProof = try writer.write(
+            data,
+            ifUnchanged: writer.baseline(at: fileURL)
+        )
+        let replacementBaseline = try writer.baseline(at: fileURL)
+        let destinationIdentifier = try CSVExportOwnershipStore.destinationIdentifier(for: directory)
+
+        XCTAssertEqual(replacementBaseline.originalData, data)
+        XCTAssertEqual(replacementBaseline.identity, replacementProof.fileIdentity)
+        XCTAssertNotEqual(replacementProof.fileIdentity, originalProof.fileIdentity)
+        XCTAssertNotEqual(replacementProof.fileIdentity.inode, originalProof.fileIdentity.inode)
+        XCTAssertFalse(
+            store.matches(
+                destinationIdentifier: destinationIdentifier,
+                artifactKind: .activity,
+                fileName: fileName,
+                baseline: replacementBaseline
+            )
+        )
+    }
+
+    func testCSVExportOwnershipStoreRejectsEditedContent() throws {
+        let suiteName = "chronicle-tests-csv-ownership-edited-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("chronicle-tests-csv-ownership-edited-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        let fileName = "2025-01-15.csv"
+        let fileURL = directory.appendingPathComponent(fileName)
+        let originalData = Data("app_name,duration\nChronicle,60\n".utf8)
+        let editedData = Data("app_name,duration\nUser edit,120\n".utf8)
+        let writer = CoordinatedFileWriter()
+        let proof = try writer.write(
+            originalData,
+            ifUnchanged: writer.newFileBaseline(at: fileURL)
+        )
+        let store = CSVExportOwnershipStore(defaults: defaults)
+        store.record(
+            artifactKind: .activity,
+            fileName: fileName,
+            data: originalData,
+            proof: proof
+        )
+
+        let handle = try FileHandle(forWritingTo: fileURL)
+        defer { try? handle.close() }
+        try handle.truncate(atOffset: 0)
+        try handle.write(contentsOf: editedData)
+        try handle.synchronize()
+
+        let editedBaseline = try writer.baseline(at: fileURL)
+        let destinationIdentifier = try CSVExportOwnershipStore.destinationIdentifier(for: directory)
+        XCTAssertEqual(editedBaseline.originalData, editedData)
+        XCTAssertEqual(editedBaseline.identity?.inode, proof.fileIdentity.inode)
+        XCTAssertFalse(
+            store.matches(
+                destinationIdentifier: destinationIdentifier,
+                artifactKind: .activity,
+                fileName: fileName,
+                baseline: editedBaseline
+            )
+        )
+    }
+
+    func testCSVExportOwnershipStoreTreatsCorruptDefaultsReceiptAsUnowned() throws {
+        let suiteName = "chronicle-tests-csv-ownership-corrupt-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("chronicle-tests-csv-ownership-corrupt-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        let fileName = "2025-01-15.csv"
+        let fileURL = directory.appendingPathComponent(fileName)
+        let data = Data("app_name,duration\nChronicle,60\n".utf8)
+        let writer = CoordinatedFileWriter()
+        let proof = try writer.write(data, ifUnchanged: writer.newFileBaseline(at: fileURL))
+        let baseline = try writer.baseline(at: fileURL)
+        let destinationIdentifier = try CSVExportOwnershipStore.destinationIdentifier(for: directory)
+        let store = CSVExportOwnershipStore(defaults: defaults)
+        store.record(
+            artifactKind: .activity,
+            fileName: fileName,
+            data: data,
+            proof: proof
+        )
+        XCTAssertTrue(
+            store.matches(
+                destinationIdentifier: destinationIdentifier,
+                artifactKind: .activity,
+                fileName: fileName,
+                baseline: baseline
+            )
+        )
+
+        let currentLedgerData = try XCTUnwrap(
+            defaults.data(forKey: "reports.csvExportOwnershipReceipts")
+        )
+        var legacyLedger = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: currentLedgerData) as? [[String: Any]]
+        )
+        legacyLedger[0]["schemaVersion"] = 1
+        legacyLedger[0].removeValue(forKey: "id")
+        defaults.set(
+            try JSONSerialization.data(withJSONObject: legacyLedger),
+            forKey: "reports.csvExportOwnershipReceipts"
+        )
+        let legacyStore = CSVExportOwnershipStore(defaults: defaults)
+        XCTAssertFalse(
+            legacyStore.matches(
+                destinationIdentifier: destinationIdentifier,
+                artifactKind: .activity,
+                fileName: fileName,
+                baseline: baseline
+            )
+        )
+        XCTAssertTrue(
+            legacyStore.matchingFileNames(
+                destinationIdentifier: destinationIdentifier,
+                artifactKind: .activity,
+                baseFileName: fileName
+            ).isEmpty
+        )
+
+        defaults.set(
+            Data("{not-a-valid-ownership-receipt".utf8),
+            forKey: "reports.csvExportOwnershipReceipts"
+        )
+        let reloadedStore = CSVExportOwnershipStore(defaults: defaults)
+        XCTAssertFalse(
+            reloadedStore.matches(
+                destinationIdentifier: destinationIdentifier,
+                artifactKind: .activity,
+                fileName: fileName,
+                baseline: baseline
+            )
+        )
+        XCTAssertTrue(
+            reloadedStore.matchingFileNames(
+                destinationIdentifier: destinationIdentifier,
+                artifactKind: .activity,
+                baseFileName: fileName
+            ).isEmpty
+        )
+    }
+
+    func testLegacyCSVOverwritePreferenceMigratesOnlyToReplaceOwnedIntent() throws {
+        let suiteName = "chronicle-tests-csv-replace-owned-migration-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("chronicle-tests-csv-replace-owned-migration-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defaults.set(true, forKey: "reports.overwriteCsvExports")
+
+        let settings = ReportSettings.makeTestInstance(defaults: defaults)
+        XCTAssertTrue(settings.replaceOwnedCsvExports)
+        XCTAssertTrue(defaults.bool(forKey: "reports.overwriteCsvExports"))
+
+        let fileName = "legacy.csv"
+        let fileURL = directory.appendingPathComponent(fileName)
+        let data = Data("app_name,duration\nLegacy,60\n".utf8)
+        let writer = CoordinatedFileWriter()
+        _ = try writer.write(data, ifUnchanged: writer.newFileBaseline(at: fileURL))
+        let baseline = try writer.baseline(at: fileURL)
+        let destinationIdentifier = try CSVExportOwnershipStore.destinationIdentifier(for: directory)
+
+        XCTAssertFalse(
+            settings.csvExportOwnershipStore.matches(
+                destinationIdentifier: destinationIdentifier,
+                artifactKind: .activity,
+                fileName: fileName,
+                baseline: baseline
+            )
+        )
+        XCTAssertTrue(
+            settings.csvExportOwnershipStore.matchingFileNames(
+                destinationIdentifier: destinationIdentifier,
+                artifactKind: .activity,
+                baseFileName: fileName
+            ).isEmpty
+        )
+    }
+
     func testReportSettingsPersistenceUsesExistingDefaultsKeys() throws {
         let suiteName = "chronicle-tests-report-settings-persistence-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         let settings = ReportSettings.makeTestInstance(defaults: defaults)
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
+        XCTAssertEqual(CSVExportDisposition.createdNewFile.rawValue, "created_new_file")
+        XCTAssertEqual(CSVExportDisposition.updatedOwnedFile.rawValue, "updated_owned_file")
+        XCTAssertEqual(CSVExportDisposition.savedNumberedCopy.rawValue, "saved_numbered_copy")
+
         settings.enableAutoDailyExport = true
         settings.enableAutoWeeklyExport = true
-        settings.overwriteCsvExports = true
+        settings.replaceOwnedCsvExports = true
         settings.lastDailyExportAt = 42
         settings.lastCsvExportAt = 84
-        settings.lastDailyExportMessage = "saved"
+        settings.lastDailyExportFileName = "daily-log.md"
+        settings.lastCsvExportDisposition = .savedNumberedCopy
+        settings.lastTimesheetExportDisposition = .updatedOwnedFile
+        settings.lastCsvExportPreservedConflictingFiles = true
+        settings.lastTimesheetExportPreservedConflictingFiles = true
         settings.lastDailyExportIsError = true
+        defaults.set("Daily log saved: stale-language.md", forKey: "reports.lastDailyExportMessage")
+        settings.lastAutoDailyAttemptAt = 21
 
         XCTAssertTrue(defaults.bool(forKey: "reports.enableAutoDailyExport"))
         XCTAssertTrue(defaults.bool(forKey: "reports.enableAutoWeeklyExport"))
         XCTAssertTrue(defaults.bool(forKey: "reports.overwriteCsvExports"))
         XCTAssertEqual(defaults.double(forKey: "reports.lastDailyExportAt"), 42)
         XCTAssertEqual(defaults.double(forKey: "reports.lastCsvExportAt"), 84)
-        XCTAssertEqual(defaults.string(forKey: "reports.lastDailyExportMessage"), "saved")
+        XCTAssertEqual(defaults.string(forKey: "reports.lastDailyExportFileName"), "daily-log.md")
+        XCTAssertEqual(
+            defaults.string(forKey: "reports.lastCsvExportDisposition"),
+            CSVExportDisposition.savedNumberedCopy.rawValue
+        )
+        XCTAssertEqual(
+            defaults.string(forKey: "reports.lastTimesheetExportDisposition"),
+            CSVExportDisposition.updatedOwnedFile.rawValue
+        )
+        XCTAssertTrue(defaults.bool(forKey: "reports.lastCsvExportPreservedConflictingFiles"))
+        XCTAssertTrue(
+            defaults.bool(forKey: "reports.lastTimesheetExportPreservedConflictingFiles")
+        )
+        XCTAssertEqual(
+            defaults.string(forKey: "reports.lastDailyExportMessage"),
+            "Daily log saved: stale-language.md"
+        )
         XCTAssertTrue(defaults.bool(forKey: "reports.lastDailyExportIsError"))
+        XCTAssertEqual(defaults.double(forKey: "reports.lastAutoDailyAttemptAt"), 21)
+
+        let sanitizedReload = ReportSettings.makeTestInstance(defaults: defaults)
+        XCTAssertTrue(sanitizedReload.lastDailyExportIsError)
+        XCTAssertNil(sanitizedReload.lastDailyExportFileName)
+        XCTAssertNil(defaults.string(forKey: "reports.lastDailyExportFileName"))
+        XCTAssertNil(defaults.string(forKey: "reports.lastDailyExportMessage"))
+        XCTAssertEqual(sanitizedReload.lastCsvExportDisposition, .savedNumberedCopy)
+        XCTAssertEqual(
+            sanitizedReload.lastTimesheetExportDisposition,
+            .updatedOwnedFile
+        )
+        XCTAssertTrue(sanitizedReload.lastCsvExportPreservedConflictingFiles)
+        XCTAssertTrue(sanitizedReload.lastTimesheetExportPreservedConflictingFiles)
+        defaults.set("future_disposition", forKey: "reports.lastCsvExportDisposition")
+        let compatibilityReload = ReportSettings.makeTestInstance(defaults: defaults)
+        XCTAssertNil(compatibilityReload.lastCsvExportDisposition)
+        XCTAssertEqual(
+            defaults.string(forKey: "reports.lastCsvExportDisposition"),
+            "future_disposition"
+        )
+        compatibilityReload.recordExportSuccess(
+            kind: .csv,
+            fileName: "conflicted.csv",
+            disposition: .updatedOwnedFile,
+            preservedConflictingFiles: true,
+            date: Date(timeIntervalSince1970: 100)
+        )
+        compatibilityReload.recordTimesheetExportSuccess(
+            fileName: "timesheet-conflicted.csv",
+            disposition: .updatedOwnedFile,
+            preservedConflictingFiles: true,
+            date: Date(timeIntervalSince1970: 101)
+        )
+        compatibilityReload.recordExportFailure(
+            kind: .csv,
+            date: Date(timeIntervalSince1970: 102)
+        )
+        compatibilityReload.recordTimesheetExportFailure(
+            date: Date(timeIntervalSince1970: 103)
+        )
+        XCTAssertNil(compatibilityReload.lastCsvExportFileName)
+        XCTAssertNil(compatibilityReload.lastCsvExportDisposition)
+        XCTAssertFalse(compatibilityReload.lastCsvExportPreservedConflictingFiles)
+        XCTAssertNil(compatibilityReload.lastTimesheetExportFileName)
+        XCTAssertNil(compatibilityReload.lastTimesheetExportDisposition)
+        XCTAssertFalse(compatibilityReload.lastTimesheetExportPreservedConflictingFiles)
 
         let bookmarkRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("chronicle-tests-stale-display-bookmark-\(UUID().uuidString)", isDirectory: true)
@@ -9741,6 +15300,81 @@ final class ChronicleTests: XCTestCase {
         defaults.removePersistentDomain(forName: suiteName)
     }
 
+    func testPopoverSummaryPresentationUsesTruthfulBoundaries() {
+        XCTAssertEqual(
+            PopoverTodayComparison.resolve(activeSeconds: 1_800, previousActiveSeconds: nil),
+            .unavailable
+        )
+        XCTAssertEqual(
+            PopoverTodayComparison.resolve(activeSeconds: 1_800, previousActiveSeconds: 0),
+            .firstBaseline
+        )
+        XCTAssertEqual(
+            PopoverTodayComparison.resolve(activeSeconds: 2_099, previousActiveSeconds: 1_800),
+            .steady
+        )
+        XCTAssertEqual(
+            PopoverTodayComparison.resolve(activeSeconds: 2_100, previousActiveSeconds: 1_800),
+            .up(300)
+        )
+        XCTAssertEqual(
+            PopoverTodayComparison.resolve(activeSeconds: 1_500, previousActiveSeconds: 1_800),
+            .down(300)
+        )
+
+        XCTAssertEqual(PopoverDurationPresentation.resolve(-1), .zero)
+        XCTAssertEqual(PopoverDurationPresentation.resolve(0), .zero)
+        XCTAssertEqual(PopoverDurationPresentation.resolve(1), .lessThanMinute)
+        XCTAssertEqual(PopoverDurationPresentation.resolve(59), .lessThanMinute)
+        XCTAssertEqual(PopoverDurationPresentation.resolve(60), .minutes(1))
+        XCTAssertEqual(PopoverDurationPresentation.resolve(3_599), .minutes(59))
+        XCTAssertEqual(
+            PopoverDurationPresentation.resolve(3_600),
+            .hoursMinutes(hours: 1, minutes: 0)
+        )
+        XCTAssertEqual(
+            PopoverDurationPresentation.resolve(3_660),
+            .hoursMinutes(hours: 1, minutes: 1)
+        )
+
+        XCTAssertFalse(PopoverPendingReviewPresentation.showsOpenAction(pendingCount: -1))
+        XCTAssertFalse(PopoverPendingReviewPresentation.showsOpenAction(pendingCount: 0))
+        XCTAssertTrue(PopoverPendingReviewPresentation.showsOpenAction(pendingCount: 1))
+
+        XCTAssertEqual(
+            PopoverDailyLogReceiptPresentation.resolve(
+                hasFolderActionStatus: false,
+                folderActionStatusIsError: false,
+                fallbackStatusIsError: false
+            ),
+            .base
+        )
+        XCTAssertEqual(
+            PopoverDailyLogReceiptPresentation.resolve(
+                hasFolderActionStatus: true,
+                folderActionStatusIsError: false,
+                fallbackStatusIsError: true
+            ),
+            .success
+        )
+        XCTAssertEqual(
+            PopoverDailyLogReceiptPresentation.resolve(
+                hasFolderActionStatus: true,
+                folderActionStatusIsError: true,
+                fallbackStatusIsError: false
+            ),
+            .error
+        )
+        XCTAssertEqual(
+            PopoverDailyLogReceiptPresentation.resolve(
+                hasFolderActionStatus: false,
+                folderActionStatusIsError: false,
+                fallbackStatusIsError: true
+            ),
+            .error
+        )
+    }
+
     func testBatchUserTagOverrideUpdatesAndClears() {
         let db = makeTestDatabase("batch-override")
 
@@ -9872,6 +15506,347 @@ final class ChronicleTests: XCTestCase {
         XCTAssertEqual(xcodeSuggestion?.overrideCount, 4)
         XCTAssertEqual(xcodeSuggestion?.totalOverrides, 5)
         XCTAssertGreaterThanOrEqual(xcodeSuggestion?.confidence ?? 0, 0.8)
+    }
+}
+
+private final class DashboardWindowCloseGuardTestDelegate: NSObject, NSWindowDelegate {
+    var allowsClose = true
+    private(set) var shouldCloseCallCount = 0
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        shouldCloseCallCount += 1
+        return allowsClose
+    }
+}
+
+final class DashboardWindowCloseGuardTests: XCTestCase {
+    func testRequestCenterOwnsNavigationAndDeferredDismissalContinuations() {
+        let registrationID = UUID()
+        var requestedDestination: DashboardNavigationDestination?
+        var capturedContinuation: DashboardDismissalContinuation?
+        DashboardNavigationRequestCenter.shared.register(
+            id: registrationID,
+            navigationHandler: { requestedDestination = $0 },
+            dismissalHandler: { continuation in
+                capturedContinuation = continuation
+                return .awaitingConfirmation
+            }
+        )
+        defer {
+            DashboardNavigationRequestCenter.shared.unregister(id: registrationID)
+        }
+
+        XCTAssertTrue(DashboardNavigationRequestCenter.shared.request(.timeline))
+        XCTAssertEqual(requestedDestination?.persistedSectionRawValue, "timeline")
+
+        var approvalCount = 0
+        var cancellationCount = 0
+        XCTAssertEqual(
+            DashboardNavigationRequestCenter.shared.requestDismissal(
+                DashboardDismissalContinuation(
+                    approve: { approvalCount += 1 },
+                    cancel: { cancellationCount += 1 }
+                )
+            ),
+            .awaitingConfirmation
+        )
+        capturedContinuation?.approve()
+        XCTAssertEqual(approvalCount, 1)
+        XCTAssertEqual(cancellationCount, 0)
+
+        DashboardNavigationRequestCenter.shared.unregister(id: registrationID)
+        XCTAssertFalse(DashboardNavigationRequestCenter.shared.request(.notes))
+        XCTAssertEqual(
+            DashboardNavigationRequestCenter.shared.requestDismissal(
+                DashboardDismissalContinuation(approve: {}, cancel: {})
+            ),
+            .allow
+        )
+
+        let preferencesRegistrationID = UUID()
+        var preferencesDestination: PreferencesNavigationDestination?
+        var preparesApplicationDeparture = false
+        var preparedCancellationCount = 0
+        var preferencesDismissalContinuation: DashboardDismissalContinuation?
+        PreferencesNavigationRequestCenter.shared.register(
+            id: preferencesRegistrationID,
+            navigationHandler: { preferencesDestination = $0 },
+            dismissalHandler: { continuation, preparesApplication in
+                preferencesDismissalContinuation = continuation
+                preparesApplicationDeparture = preparesApplication
+                return .awaitingConfirmation
+            },
+            cancelPreparedDismissalHandler: {
+                preparedCancellationCount += 1
+            }
+        )
+        defer {
+            PreferencesNavigationRequestCenter.shared.unregister(
+                id: preferencesRegistrationID
+            )
+        }
+
+        XCTAssertTrue(PreferencesNavigationRequestCenter.shared.request(.supportHealth))
+        XCTAssertEqual(preferencesDestination?.persistedSectionRawValue, "support")
+        XCTAssertEqual(
+            PreferencesNavigationRequestCenter.shared.requestDismissal(
+                DashboardDismissalContinuation(approve: {}, cancel: {}),
+                preparesApplicationDeparture: true
+            ),
+            .awaitingConfirmation
+        )
+        XCTAssertTrue(preparesApplicationDeparture)
+        preferencesDismissalContinuation?.approve()
+        XCTAssertFalse(
+            PreferencesNavigationRequestCenter.shared.consumeApprovedWindowClose(),
+            "Application departure approval must not authorize a later window close."
+        )
+
+        XCTAssertEqual(
+            PreferencesNavigationRequestCenter.shared.requestDismissal(
+                DashboardDismissalContinuation(approve: {}, cancel: {})
+            ),
+            .awaitingConfirmation
+        )
+        preferencesDismissalContinuation?.approve()
+        XCTAssertTrue(
+            PreferencesNavigationRequestCenter.shared.consumeApprovedWindowClose(),
+            "An approved programmatic close must bypass exactly one delegate re-entry."
+        )
+        XCTAssertFalse(PreferencesNavigationRequestCenter.shared.consumeApprovedWindowClose())
+        PreferencesNavigationRequestCenter.shared.cancelPreparedDismissal()
+        XCTAssertEqual(preparedCancellationCount, 1)
+    }
+
+    func testWindowCloseGuardForwardsAndDetachesWithoutReplacingNewerDelegate() {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 320),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        let downstream = DashboardWindowCloseGuardTestDelegate()
+        window.delegate = downstream
+        let token = DashboardWindowCloseGuardToken()
+        token.attach(to: window)
+        let installedProxy = window.delegate as AnyObject?
+
+        token.attach(to: window)
+        XCTAssertTrue((window.delegate as AnyObject?) === installedProxy)
+
+        let registrationID = UUID()
+        DashboardNavigationRequestCenter.shared.register(
+            id: registrationID,
+            navigationHandler: { _ in },
+            dismissalHandler: { _ in .deny }
+        )
+        XCTAssertFalse(window.delegate?.windowShouldClose?(window) ?? true)
+        XCTAssertEqual(downstream.shouldCloseCallCount, 0)
+
+        DashboardNavigationRequestCenter.shared.unregister(id: registrationID)
+        XCTAssertTrue(window.delegate?.windowShouldClose?(window) ?? false)
+        XCTAssertEqual(downstream.shouldCloseCallCount, 1)
+
+        token.detach()
+        XCTAssertTrue((window.delegate as AnyObject?) === downstream)
+
+        token.attach(to: window)
+        let newerDelegate = DashboardWindowCloseGuardTestDelegate()
+        window.delegate = newerDelegate
+        token.detach()
+        XCTAssertTrue((window.delegate as AnyObject?) === newerDelegate)
+    }
+}
+
+final class ApplicationProtectedDepartureCoordinatorTests: XCTestCase {
+    func testQuickMarkerCancellationStopsBeforeDashboardAndRestoresHiddenDraft() throws {
+        let quickMarker = QuickMarkerProtectedDepartureCoordinator()
+        var panelIsVisible = false
+        quickMarker.registerPanelActions(
+            isVisible: { panelIsVisible },
+            present: { panelIsVisible = true },
+            hide: { panelIsVisible = false }
+        )
+        quickMarker.updateDraft("unsaved quick note")
+        var quickMarkerContinuation: DashboardDismissalContinuation?
+        quickMarker.registerDismissalHandler {
+            quickMarkerContinuation = $0
+            return .awaitingConfirmation
+        }
+
+        var dashboardRequestCount = 0
+        let coordinator = ApplicationProtectedDepartureCoordinator(
+            quickMarkerCoordinator: quickMarker,
+            dashboardDismissalRequest: { _ in
+                dashboardRequestCount += 1
+                return .allow
+            }
+        )
+        var approvalCount = 0
+        var cancellationCount = 0
+        var blockCount = 0
+        XCTAssertEqual(
+            coordinator.requestDismissal(
+                ApplicationProtectedDepartureContinuation(
+                    approve: { approvalCount += 1 },
+                    cancel: { cancellationCount += 1 },
+                    block: { blockCount += 1 }
+                )
+            ),
+            .awaitingConfirmation
+        )
+        XCTAssertTrue(panelIsVisible, "A hidden in-memory draft must be shown for confirmation.")
+
+        try XCTUnwrap(quickMarkerContinuation).cancel()
+        try XCTUnwrap(quickMarkerContinuation).approve()
+        XCTAssertEqual(dashboardRequestCount, 0)
+        XCTAssertEqual(approvalCount, 0)
+        XCTAssertEqual(cancellationCount, 1)
+        XCTAssertEqual(blockCount, 0)
+        XCTAssertFalse(panelIsVisible)
+        XCTAssertTrue(quickMarker.hasUnsavedDraft)
+        XCTAssertTrue(quickMarker.allowsPresentation)
+    }
+
+    func testDashboardCancellationRollsBackPreparedEditorsAndIgnoresLateApproval() throws {
+        let quickMarker = QuickMarkerProtectedDepartureCoordinator()
+        var panelIsVisible = true
+        quickMarker.registerPanelActions(
+            isVisible: { panelIsVisible },
+            present: { panelIsVisible = true },
+            hide: { panelIsVisible = false }
+        )
+        quickMarker.updateDraft("draft survives a cancelled departure")
+        var quickMarkerContinuation: DashboardDismissalContinuation?
+        quickMarker.registerDismissalHandler {
+            quickMarkerContinuation = $0
+            return .awaitingConfirmation
+        }
+        var preferencesContinuation: DashboardDismissalContinuation?
+        var preparedPreferencesCancellationCount = 0
+        var dashboardContinuation: DashboardDismissalContinuation?
+        let coordinator = ApplicationProtectedDepartureCoordinator(
+            quickMarkerCoordinator: quickMarker,
+            preferencesDismissalRequest: {
+                preferencesContinuation = $0
+                return .awaitingConfirmation
+            },
+            cancelPreparedPreferencesDismissal: {
+                preparedPreferencesCancellationCount += 1
+            },
+            dashboardDismissalRequest: {
+                dashboardContinuation = $0
+                return .awaitingConfirmation
+            }
+        )
+        var approvalCount = 0
+        var cancellationCount = 0
+        XCTAssertEqual(
+            coordinator.requestDismissal(
+                ApplicationProtectedDepartureContinuation(
+                    approve: { approvalCount += 1 },
+                    cancel: { cancellationCount += 1 },
+                    block: { XCTFail("The deferred Dashboard request was not blocked.") }
+                )
+            ),
+            .awaitingConfirmation
+        )
+
+        try XCTUnwrap(quickMarkerContinuation).approve()
+        XCTAssertFalse(panelIsVisible)
+        XCTAssertFalse(quickMarker.allowsPresentation)
+        XCTAssertNil(dashboardContinuation)
+        try XCTUnwrap(preferencesContinuation).approve()
+        try XCTUnwrap(dashboardContinuation).cancel()
+        try XCTUnwrap(dashboardContinuation).approve()
+
+        XCTAssertEqual(approvalCount, 0)
+        XCTAssertEqual(cancellationCount, 1)
+        XCTAssertTrue(panelIsVisible)
+        XCTAssertTrue(quickMarker.hasUnsavedDraft)
+        XCTAssertTrue(quickMarker.allowsPresentation)
+        XCTAssertEqual(preparedPreferencesCancellationCount, 1)
+
+        let invalidatedQuickMarker = QuickMarkerProtectedDepartureCoordinator()
+        var invalidatedDashboardContinuation: DashboardDismissalContinuation?
+        var invalidatedPreferencesCancellationCount = 0
+        let invalidatedCoordinator = ApplicationProtectedDepartureCoordinator(
+            quickMarkerCoordinator: invalidatedQuickMarker,
+            preferencesDismissalRequest: { _ in .allow },
+            cancelPreparedPreferencesDismissal: {
+                invalidatedPreferencesCancellationCount += 1
+            },
+            dashboardDismissalRequest: {
+                invalidatedDashboardContinuation = $0
+                return .awaitingConfirmation
+            }
+        )
+        var invalidatedCallbackCount = 0
+        XCTAssertEqual(
+            invalidatedCoordinator.requestDismissal(
+                ApplicationProtectedDepartureContinuation(
+                    approve: { invalidatedCallbackCount += 1 },
+                    cancel: { invalidatedCallbackCount += 1 },
+                    block: { invalidatedCallbackCount += 1 }
+                )
+            ),
+            .awaitingConfirmation
+        )
+        invalidatedQuickMarker.cancelPreparedDeparture()
+        try XCTUnwrap(invalidatedDashboardContinuation).approve()
+        XCTAssertEqual(invalidatedPreferencesCancellationCount, 1)
+        XCTAssertEqual(invalidatedCallbackCount, 0, "A stale approval must not complete departure.")
+    }
+
+    func testApprovedDepartureCommitsQuickMarkerReservationAndBlocksReopening() {
+        let quickMarker = QuickMarkerProtectedDepartureCoordinator()
+        var panelIsVisible = true
+        var presentationCount = 0
+        var dashboardRequestCount = 0
+        quickMarker.registerPanelActions(
+            isVisible: { panelIsVisible },
+            present: {
+                presentationCount += 1
+                panelIsVisible = true
+            },
+            hide: { panelIsVisible = false }
+        )
+        let coordinator = ApplicationProtectedDepartureCoordinator(
+            quickMarkerCoordinator: quickMarker,
+            dashboardDismissalRequest: { _ in
+                dashboardRequestCount += 1
+                return .allow
+            }
+        )
+
+        XCTAssertEqual(
+            coordinator.requestDismissal(
+                ApplicationProtectedDepartureContinuation(
+                    approve: { XCTFail("A synchronous allow is returned to the caller.") },
+                    cancel: { XCTFail("The clean departure was not cancelled.") },
+                    block: { XCTFail("The clean departure was not blocked.") }
+                )
+            ),
+            .allow
+        )
+        quickMarker.cancelPreparedDeparture()
+
+        XCTAssertEqual(
+            coordinator.requestDismissal(
+                ApplicationProtectedDepartureContinuation(
+                    approve: { XCTFail("The retry also returns its synchronous allow.") },
+                    cancel: { XCTFail("The committed authorization is reusable.") },
+                    block: { XCTFail("The committed authorization is reusable.") }
+                )
+            ),
+            .allow,
+            "A failed destructive transition must be able to retry or Quit without reopening Quick Capture."
+        )
+
+        XCTAssertFalse(panelIsVisible)
+        XCTAssertEqual(presentationCount, 0)
+        XCTAssertEqual(dashboardRequestCount, 2)
+        XCTAssertFalse(quickMarker.allowsPresentation)
     }
 }
 
@@ -10049,6 +16024,24 @@ final class LatestLoadStateTests: XCTestCase {
         XCTAssertTrue(state.hasSuccessfulValue)
     }
 
+    func testCurrentTokenGateRejectsSupersededAndCompletedRequests() {
+        var state = LatestValueLoadState(initialValue: "baseline")
+
+        let staleToken = state.begin()
+        XCTAssertTrue(state.isCurrent(token: staleToken))
+
+        let newestToken = state.begin()
+        XCTAssertFalse(state.isCurrent(token: staleToken))
+        XCTAssertTrue(state.isCurrent(token: newestToken))
+
+        XCTAssertTrue(state.complete(
+            token: newestToken,
+            result: Result<String, StubError>.success("fresh"),
+            describeFailure: { _ in "failed" }
+        ))
+        XCTAssertFalse(state.isCurrent(token: newestToken))
+    }
+
     func testPartialLoadFailurePreservesOnlyFailedSection() {
         let successfulSection = PartialLoadResult<[Int]>.success([3, 4])
         let failedSection = PartialLoadResult<[Int]>.failure("offline")
@@ -10059,5 +16052,317 @@ final class LatestLoadStateTests: XCTestCase {
         XCTAssertFalse(failedSection.didSucceed)
         XCTAssertNil(successfulSection.errorDescription)
         XCTAssertEqual(failedSection.errorDescription, "offline")
+    }
+}
+
+final class TaggingComposerSubmissionStateTests: XCTestCase {
+    func testCompletionClearsOnlyItsOwnCategoryOrRuleDraftAndKeepsOneSubmissionInFlight() throws {
+        var state = TaggingComposerSubmissionState()
+        let categoryID = UUID(uuidString: "00000000-0000-0000-0000-000000000601")!
+        let ruleID = UUID(uuidString: "00000000-0000-0000-0000-000000000602")!
+        let retryID = UUID(uuidString: "00000000-0000-0000-0000-000000000603")!
+
+        let category = try XCTUnwrap(state.begin(
+            draft: TaggingComposerDraft(text: "Client", colorHex: "#123456"),
+            id: categoryID
+        ))
+        XCTAssertTrue(state.isSubmitting)
+        XCTAssertNil(state.begin(draft: TaggingComposerDraft(text: "Duplicate"), id: retryID))
+        XCTAssertEqual(
+            state.finish(
+                ticket: category,
+                currentDraft: TaggingComposerDraft(text: "Client", colorHex: "#654321")
+            ),
+            false
+        )
+        XCTAssertFalse(state.isSubmitting)
+
+        let rule = try XCTUnwrap(state.begin(
+            draft: TaggingComposerDraft(text: "  Focus tools  "),
+            id: ruleID
+        ))
+        XCTAssertNil(
+            state.finish(
+                ticket: category,
+                currentDraft: TaggingComposerDraft(text: "Focus tools")
+            )
+        )
+        XCTAssertTrue(state.isSubmitting)
+        XCTAssertFalse(state.fail(ticket: category))
+        XCTAssertEqual(
+            state.finish(
+                ticket: rule,
+                currentDraft: TaggingComposerDraft(text: "Focus tools\n")
+            ),
+            true
+        )
+        XCTAssertFalse(state.isSubmitting)
+
+        let retry = try XCTUnwrap(state.begin(
+            draft: TaggingComposerDraft(text: "Retry"),
+            id: retryID
+        ))
+        XCTAssertTrue(state.fail(ticket: retry))
+        XCTAssertFalse(state.isSubmitting)
+    }
+}
+
+final class NotesLibrarySaveStateTests: XCTestCase {
+    func testDraftProtectionTreatsWhitespaceAsCleanAndSavingAsBusy() {
+        XCTAssertEqual(
+            NotesLibraryDraftProtection.resolve(draftText: "", isSaving: false),
+            .clean
+        )
+        XCTAssertEqual(
+            NotesLibraryDraftProtection.resolve(draftText: "  \n", isSaving: false),
+            .clean
+        )
+
+        let draft = NotesLibraryDraftProtection.resolve(
+            draftText: "Decision",
+            isSaving: false
+        )
+        XCTAssertTrue(draft.hasUnsavedChanges)
+        XCTAssertFalse(draft.isBusy)
+        XCTAssertEqual(
+            DashboardDepartureGate.decision(isLeaving: true, protection: draft),
+            .confirmDiscard
+        )
+
+        let saving = NotesLibraryDraftProtection.resolve(
+            draftText: "Decision",
+            isSaving: true
+        )
+        XCTAssertTrue(saving.hasUnsavedChanges)
+        XCTAssertTrue(saving.isBusy)
+        XCTAssertEqual(
+            DashboardDepartureGate.decision(isLeaving: true, protection: saving),
+            .waitUntilIdle
+        )
+
+        let editor = NotesLibraryDraftProtection.resolve(
+            draftText: "",
+            isSaving: false,
+            hasPresentedEditor: true,
+            isEditing: false
+        )
+        XCTAssertFalse(editor.hasUnsavedChanges)
+        XCTAssertTrue(editor.hasPresentedEditor)
+        XCTAssertFalse(editor.isBusy)
+        XCTAssertEqual(
+            DashboardDepartureGate.decision(isLeaving: true, protection: editor),
+            .stayInPresentedEditor
+        )
+
+        let updating = NotesLibraryDraftProtection.resolve(
+            draftText: "",
+            isSaving: false,
+            hasPresentedEditor: true,
+            isEditing: true
+        )
+        XCTAssertTrue(updating.hasPresentedEditor)
+        XCTAssertTrue(updating.isBusy)
+        XCTAssertEqual(
+            DashboardDepartureGate.decision(isLeaving: true, protection: updating),
+            .waitUntilIdle
+        )
+    }
+
+    func testCompletionClearsOnlyItsOwnDraftAndCannotUnlockANewerSave() throws {
+        var state = NotesLibrarySaveState()
+        let firstID = UUID(uuidString: "00000000-0000-0000-0000-000000000401")!
+        let secondID = UUID(uuidString: "00000000-0000-0000-0000-000000000402")!
+        let duplicateID = UUID(uuidString: "00000000-0000-0000-0000-000000000403")!
+
+        let first = try XCTUnwrap(state.begin(text: "First note", id: firstID))
+        XCTAssertTrue(state.isSaving)
+        XCTAssertNil(state.begin(text: "Duplicate", id: duplicateID))
+        XCTAssertEqual(state.finish(ticket: first, currentDraft: "Second note"), false)
+        XCTAssertFalse(state.isSaving)
+
+        let second = try XCTUnwrap(state.begin(text: "Second note", id: secondID))
+        XCTAssertNil(state.finish(ticket: first, currentDraft: "Second note"))
+        XCTAssertTrue(state.isSaving)
+        XCTAssertFalse(state.fail(ticket: first))
+        XCTAssertTrue(state.isSaving)
+        XCTAssertEqual(state.finish(ticket: second, currentDraft: "  Second note\n"), true)
+        XCTAssertFalse(state.isSaving)
+
+        let retry = try XCTUnwrap(state.begin(text: "Retry", id: duplicateID))
+        XCTAssertTrue(state.fail(ticket: retry))
+        XCTAssertFalse(state.isSaving)
+    }
+}
+
+final class ReportNotesDraftProtectionTests: XCTestCase {
+    func testReportNotesDraftProtectionCombinesDraftsEditorsAndOperations() {
+        XCTAssertEqual(
+            ReportNotesDraftProtection.resolve(
+                dailyNotes: " \n",
+                weeklyNotes: "\t"
+            ),
+            .clean
+        )
+
+        let dailyDraft = ReportNotesDraftProtection.resolve(
+            dailyNotes: "Decision and follow-up",
+            weeklyNotes: ""
+        )
+        XCTAssertTrue(dailyDraft.hasUnsavedChanges)
+        XCTAssertEqual(
+            DashboardDepartureGate.decision(isLeaving: true, protection: dailyDraft),
+            .confirmDiscard
+        )
+
+        let presentedEditor = ReportNotesDraftProtection.resolve(
+            dailyNotes: "",
+            weeklyNotes: "Weekly reflection",
+            workspaceProtection: DashboardDepartureProtection(
+                hasUnsavedChanges: false,
+                hasPresentedEditor: true,
+                isBusy: false
+            )
+        )
+        XCTAssertTrue(presentedEditor.hasUnsavedChanges)
+        XCTAssertTrue(presentedEditor.hasPresentedEditor)
+        XCTAssertEqual(
+            DashboardDepartureGate.decision(isLeaving: true, protection: presentedEditor),
+            .stayInPresentedEditor
+        )
+
+        let exporting = ReportNotesDraftProtection.resolve(
+            dailyNotes: "Decision",
+            weeklyNotes: "",
+            snapshotOperationIsRunning: true
+        )
+        XCTAssertTrue(exporting.isBusy)
+        XCTAssertEqual(
+            DashboardDepartureGate.decision(isLeaving: true, protection: exporting),
+            .waitUntilIdle
+        )
+    }
+}
+
+final class ReviewSnapshotOperationStateTests: XCTestCase {
+    func testExportAndEvidenceDeletionAreMutuallyExclusiveAndCompletionOwned() throws {
+        var state = ReviewSnapshotOperationState()
+        let deleteID = UUID(uuidString: "00000000-0000-0000-0000-000000000501")!
+        let exportID = UUID(uuidString: "00000000-0000-0000-0000-000000000502")!
+
+        let deletion = try XCTUnwrap(state.begin(
+            snapshotID: 41,
+            kind: .deleteEvidence,
+            id: deleteID
+        ))
+        XCTAssertTrue(state.isRunning)
+        XCTAssertNil(state.begin(snapshotID: 41, kind: .export, id: exportID))
+
+        let unrelated = ReviewSnapshotOperationTicket(
+            id: exportID,
+            snapshotID: 41,
+            kind: .export
+        )
+        XCTAssertFalse(state.finish(ticket: unrelated))
+        XCTAssertTrue(state.isRunning)
+        XCTAssertTrue(state.finish(ticket: deletion))
+        XCTAssertFalse(state.isRunning)
+
+        let export = try XCTUnwrap(state.begin(snapshotID: 41, kind: .export, id: exportID))
+        XCTAssertEqual(state.activeTicket, export)
+        XCTAssertFalse(state.finish(ticket: deletion))
+        XCTAssertTrue(state.finish(ticket: export))
+        XCTAssertFalse(state.isRunning)
+    }
+}
+
+final class TaggingWizardInteractionGateTests: XCTestCase {
+    func testReloadAndApplyBothBlockDraftMutationAndDuplicateOperations() {
+        let idle = TaggingWizardInteractionGate(isLoading: false, isApplying: false)
+        XCTAssertTrue(idle.allowsDraftMutation)
+        XCTAssertTrue(idle.allowsOperationStart)
+
+        let reloading = TaggingWizardInteractionGate(isLoading: true, isApplying: false)
+        XCTAssertFalse(reloading.allowsDraftMutation)
+        XCTAssertFalse(reloading.allowsOperationStart)
+
+        let applying = TaggingWizardInteractionGate(isLoading: false, isApplying: true)
+        XCTAssertFalse(applying.allowsDraftMutation)
+        XCTAssertFalse(applying.allowsOperationStart)
+
+        let invalidDoubleBusy = TaggingWizardInteractionGate(isLoading: true, isApplying: true)
+        XCTAssertFalse(invalidDoubleBusy.allowsDraftMutation)
+        XCTAssertFalse(invalidDoubleBusy.allowsOperationStart)
+    }
+}
+
+final class AppMappingEditStateTests: XCTestCase {
+    func testFailedEditsRollbackOnlyTheirVisibleIntentAndFieldsAreSingleFlight() throws {
+        var state = AppMappingEditState()
+        XCTAssertFalse(state.hasPendingUpdates)
+
+        let tagTicket = try XCTUnwrap(state.beginTagUpdate(
+            mappingID: 41,
+            previousValue: 7,
+            requestedValue: 8
+        ))
+        XCTAssertTrue(state.isTagUpdatePending(for: 41))
+        XCTAssertTrue(state.hasPendingUpdates)
+        XCTAssertNil(state.beginTagUpdate(
+            mappingID: 41,
+            previousValue: 8,
+            requestedValue: 9
+        ))
+
+        // A category write and a mode write are independent, but each field is single-flight.
+        let modeTicket = try XCTUnwrap(state.beginModeUpdate(
+            mappingID: 41,
+            previousValue: .auto,
+            requestedValue: .manualOnly
+        ))
+        XCTAssertTrue(state.isModeUpdatePending(for: 41))
+        XCTAssertNil(state.beginModeUpdate(
+            mappingID: 41,
+            previousValue: .manualOnly,
+            requestedValue: .mappingOnly
+        ))
+
+        XCTAssertEqual(
+            tagTicket.resolvedVisibleValue(afterSucceeded: false, currentValue: 8),
+            7
+        )
+        XCTAssertEqual(
+            tagTicket.resolvedVisibleValue(afterSucceeded: false, currentValue: 9),
+            9,
+            "An old failure must not overwrite a newer visible value."
+        )
+        XCTAssertEqual(
+            modeTicket.resolvedVisibleValue(afterSucceeded: false, currentValue: .manualOnly),
+            .auto
+        )
+        XCTAssertEqual(
+            modeTicket.resolvedVisibleValue(afterSucceeded: true, currentValue: .manualOnly),
+            .manualOnly
+        )
+
+        let unrelatedTagTicket = AppMappingTagUpdateTicket(
+            mappingID: 41,
+            requestID: UUID(),
+            previousValue: 7,
+            requestedValue: 8
+        )
+        XCTAssertFalse(state.finishTagUpdate(unrelatedTagTicket))
+        XCTAssertTrue(state.isTagUpdatePending(for: 41))
+        XCTAssertTrue(state.finishTagUpdate(tagTicket))
+        XCTAssertFalse(state.isTagUpdatePending(for: 41))
+        XCTAssertTrue(state.hasPendingUpdates, "The independent mode write is still in flight.")
+
+        XCTAssertTrue(state.finishModeUpdate(modeTicket))
+        XCTAssertFalse(state.isModeUpdatePending(for: 41))
+        XCTAssertFalse(state.hasPendingUpdates)
+        XCTAssertNotNil(state.beginTagUpdate(
+            mappingID: 41,
+            previousValue: 7,
+            requestedValue: 9
+        ))
     }
 }

@@ -9,23 +9,20 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-private struct WindowTitleAllowlistRemoval {
-    let bundleId: String
-    let name: String
-}
-
 struct GeneralPreferencesView: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var languageManager: AppLanguageManager
+    @ObservedObject private var shortcutSettings = QuickCaptureShortcutSettings.shared
+    @AppStorage(PreferencesScrollTarget.defaultsKey) private var requestedScrollTarget = ""
 
     @State private var allowlistSearch = ""
-    @State private var windowTitleAllowlistSearch = ""
     @State private var trackingQualityExpanded = false
     @State private var idleSettingsExpanded = false
+    @State private var launchAtLoginStatus: LaunchAtLoginStatus = .disabled
     @State private var launchAtLoginMessage: String?
     @State private var captureProfileStatus: StatusMessage?
-    @State private var windowTitleAllowlistStatus: StatusMessage?
-    @State private var pendingWindowTitleAllowlistRemoval: WindowTitleAllowlistRemoval?
+    @State private var shortcutStatus: StatusMessage?
+    @State private var isRecordingShortcut = false
 
     var body: some View {
         PreferencesPageLayout(
@@ -37,24 +34,27 @@ struct GeneralPreferencesView: View {
             tone: readinessTone
         ) {
             readinessSection
-            overviewSection
-            dailyUseSection
             startupSection
+            ReviewReminderSettingsView()
             captureSection
+            quickCaptureShortcutSection
             languageSection
             advancedSection
         }
         .onAppear {
+            expandRequestedSectionIfNeeded()
             AccessibilityPermissionManager.shared.syncAppState(appState)
+            syncLaunchAtLoginStatus()
         }
-        .confirmationDialog(
-            L("preferences.window_titles.allowlist.remove_confirm.title"),
-            isPresented: windowTitleAllowlistRemovalConfirmationBinding,
-            titleVisibility: .visible
-        ) {
-            windowTitleAllowlistRemovalConfirmationActions
-        } message: {
-            Text(windowTitleAllowlistRemovalConfirmationMessage)
+        .onChange(of: requestedScrollTarget) { _, _ in
+            expandRequestedSectionIfNeeded()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            AccessibilityPermissionManager.shared.syncAppState(appState)
+            syncLaunchAtLoginStatus()
+        }
+        .onDisappear {
+            isRecordingShortcut = false
         }
     }
 
@@ -125,7 +125,16 @@ struct GeneralPreferencesView: View {
 
     @ViewBuilder
     private var readinessAction: some View {
-        if !appState.launchAtLoginEnabled {
+        if launchAtLoginStatus == .requiresApproval {
+            Button {
+                LaunchAtLoginManager.shared.openSystemSettings()
+            } label: {
+                generalActionLabel(L("preferences.readiness.action.login_items"), systemImage: "gearshape")
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(DesignSystem.StatusTone.warning.color)
+            .accessibilityIdentifier("preferences.readiness.action.loginItems")
+        } else if !appState.launchAtLoginEnabled {
             Button {
                 setLaunchAtLogin(true)
             } label: {
@@ -155,106 +164,6 @@ struct GeneralPreferencesView: View {
         }
     }
 
-    private var dailyUseSection: some View {
-        SectionCard(title: "preferences.daily_use.title") {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                preferenceRecommendationRow(
-                    systemImage: "power",
-                    title: "preferences.daily_use.start_title",
-                    detail: "preferences.daily_use.start_detail",
-                    status: startupSummaryText,
-                    statusIcon: startupIconName,
-                    tone: startupTone
-                ) {
-                    if !appState.launchAtLoginEnabled {
-                        Button {
-                            setLaunchAtLogin(true)
-                        } label: {
-                            generalActionLabel(L("preferences.daily_use.enable_startup"), systemImage: "power")
-                        }
-                        .buttonStyle(.bordered)
-                        .accessibilityIdentifier("preferences.dailyUse.enableStartup")
-                    }
-                }
-
-                Divider()
-
-                preferenceRecommendationRow(
-                    systemImage: "wand.and.stars",
-                    title: "preferences.daily_use.clean_title",
-                    detail: "preferences.daily_use.clean_detail",
-                    status: cleanTimelineSummaryText,
-                    statusIcon: cleanTimelineIconName,
-                    tone: cleanTimelineTone
-                ) {
-                    if !usesCleanTimelineDefaults {
-                        Button {
-                            restoreCleanTimelineDefaults()
-                        } label: {
-                            generalActionLabel(L("preferences.daily_use.use_clean_timeline"), systemImage: "wand.and.stars")
-                        }
-                        .buttonStyle(.bordered)
-                        .accessibilityIdentifier("preferences.dailyUse.cleanTimeline")
-                    }
-                }
-
-                Divider()
-
-                preferenceRecommendationRow(
-                    systemImage: "hand.raised",
-                    title: "preferences.daily_use.privacy_title",
-                    detail: "preferences.daily_use.privacy_detail",
-                    status: privacyDepthSummaryText,
-                    statusIcon: privacyDepthIconName,
-                    tone: privacyDepthTone
-                ) {
-                    Button {
-                        AppWindowRouter.shared.open(.settings(.privacy))
-                    } label: {
-                        generalActionLabel(L("preferences.daily_use.review_privacy"), systemImage: "hand.raised")
-                    }
-                    .buttonStyle(.bordered)
-                    .accessibilityIdentifier("preferences.dailyUse.reviewPrivacy")
-                }
-            }
-        }
-    }
-
-    private var overviewSection: some View {
-        SectionCard(title: "preferences.general.overview.title") {
-            LazyVGrid(
-                columns: adaptiveColumns(minimum: 150, spacing: DesignSystem.Spacing.md),
-                alignment: .leading,
-                spacing: DesignSystem.Spacing.md
-            ) {
-                MetricValueView(
-                    title: "preferences.summary.startup",
-                    value: startupSummaryText,
-                    systemImage: "power",
-                    tone: startupTone
-                )
-                MetricValueView(
-                    title: "preferences.summary.entry",
-                    value: entrySummaryText,
-                    systemImage: "menubar.rectangle",
-                    tone: entryTone
-                )
-                MetricValueView(
-                    title: "preferences.summary.self_tracking",
-                    value: selfTrackingSummaryText,
-                    systemImage: "scope",
-                    tone: selfTrackingTone
-                )
-                MetricValueView(
-                    title: "preferences.summary.idle_detection",
-                    value: idleSummaryText,
-                    systemImage: "moon.zzz",
-                    tone: idleTone
-                )
-            }
-        }
-    }
-
     private var startupSection: some View {
         SectionCard(title: "preferences.setup.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
@@ -278,11 +187,32 @@ struct GeneralPreferencesView: View {
                     onTone: .success,
                     identifier: "preferences.general.launchAtLogin"
                 )
+                .disabled(launchAtLoginStatus == .requiresApproval)
 
                 if let launchAtLoginMessage {
                     Text(launchAtLoginMessage)
                         .font(DesignSystem.Typography.caption)
                         .foregroundColor(DesignSystem.Colors.secondaryText)
+                }
+
+                if launchAtLoginStatus == .requiresApproval {
+                    HStack(spacing: DesignSystem.Spacing.sm) {
+                        Button {
+                            LaunchAtLoginManager.shared.openSystemSettings()
+                        } label: {
+                            Label("login_items.open_settings", systemImage: "gearshape")
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("preferences.general.launchAtLogin.openSettings")
+
+                        Button {
+                            setLaunchAtLogin(false)
+                        } label: {
+                            Label("login_items.cancel_pending", systemImage: "xmark.circle")
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("preferences.general.launchAtLogin.cancelPending")
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -316,22 +246,227 @@ struct GeneralPreferencesView: View {
                 Divider()
 
                 preferenceStatusHeader(
-                    systemImage: "text.viewfinder",
-                    title: "preferences.window_titles.capture",
-                    detail: "preferences.window_titles.note",
+                    systemImage: "hand.raised",
+                    title: "preferences.capture.privacy_title",
+                    detail: "preferences.capture.privacy_detail",
                     status: windowTitleStatusText,
                     statusIcon: windowTitleIconName,
                     tone: windowTitleTone,
-                    identifier: "preferences.general.windowTitleHeader"
+                    identifier: "preferences.general.privacySummary"
                 ) {
-                    Toggle("preferences.window_titles.capture", isOn: windowTitleCaptureBinding)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
+                    Button {
+                        AppWindowRouter.shared.open(.settings(.privacy))
+                    } label: {
+                        generalActionLabel(L("preferences.capture.privacy_action"), systemImage: "arrow.right")
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("preferences.general.openPrivacy")
                 }
-
-                windowTitleDetailPanel
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var quickCaptureShortcutSection: some View {
+        SectionCard(title: "preferences.shortcut.title") {
+            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
+                preferenceStatusHeader(
+                    systemImage: "keyboard",
+                    title: "preferences.shortcut.heading",
+                    detail: "preferences.shortcut.detail",
+                    status: shortcutSummaryText,
+                    statusIcon: shortcutStatusIcon,
+                    tone: shortcutTone,
+                    identifier: "preferences.quickCaptureShortcut.header"
+                )
+
+                Divider()
+
+                preferenceToggleSetting(
+                    systemImage: "command",
+                    title: "preferences.shortcut.enabled",
+                    detail: "preferences.shortcut.enabled.detail",
+                    isOn: shortcutEnabledBinding,
+                    onTone: .success,
+                    identifier: "preferences.quickCaptureShortcut.enabled"
+                )
+
+                Divider()
+
+                HStack(alignment: .center, spacing: DesignSystem.Spacing.md) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("preferences.shortcut.recorder.title")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(DesignSystem.Colors.primaryText)
+                        Text("preferences.shortcut.recorder.detail")
+                            .font(DesignSystem.Typography.caption)
+                            .foregroundColor(DesignSystem.Colors.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    GlobalShortcutRecorder(
+                        shortcut: shortcutSettings.shortcut,
+                        isRecording: isRecordingShortcut,
+                        onBeginRecording: beginShortcutRecording,
+                        onCancel: cancelShortcutRecording,
+                        onInvalid: rejectInvalidShortcut,
+                        onRecord: saveRecordedShortcut
+                    )
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("preferences.quickCaptureShortcut.recorderRow")
+
+                HStack {
+                    Text("preferences.shortcut.requirement")
+                        .font(DesignSystem.Typography.caption)
+                        .foregroundColor(DesignSystem.Colors.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button {
+                        restoreDefaultShortcut()
+                    } label: {
+                        generalActionLabel(
+                            L("preferences.shortcut.restore_default"),
+                            systemImage: "arrow.counterclockwise"
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(shortcutSettings.shortcut == .default || isRecordingShortcut)
+                    .accessibilityIdentifier("preferences.quickCaptureShortcut.restoreDefault")
+                }
+
+                StatusBannerView(
+                    status: shortcutStatus,
+                    accessibilityIdentifier: "preferences.quickCaptureShortcut.status"
+                )
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("preferences.quickCaptureShortcut")
+    }
+
+    private var shortcutEnabledBinding: Binding<Bool> {
+        Binding(
+            get: { shortcutSettings.isEnabled },
+            set: { requestedValue in
+                isRecordingShortcut = false
+                let result = shortcutSettings.setEnabled(requestedValue)
+                shortcutStatus = shortcutStatusMessage(
+                    for: result,
+                    successKey: requestedValue
+                        ? "preferences.shortcut.status.enabled"
+                        : "preferences.shortcut.status.disabled"
+                )
+                TelemetryService.shared.increment(
+                    requestedValue
+                        ? "quick_capture_shortcut_enabled"
+                        : "quick_capture_shortcut_disabled"
+                )
+            }
+        )
+    }
+
+    private func beginShortcutRecording() {
+        shortcutStatus = StatusMessage(
+            text: L("preferences.shortcut.recording_help"),
+            isError: false
+        )
+        isRecordingShortcut = true
+    }
+
+    private func cancelShortcutRecording() {
+        isRecordingShortcut = false
+        shortcutStatus = StatusMessage(
+            text: L("preferences.shortcut.recording_cancelled"),
+            isError: false
+        )
+    }
+
+    private func rejectInvalidShortcut() {
+        shortcutStatus = StatusMessage(
+            text: UserFacingErrorMessage.message(for: GlobalHotKeyRegistrationError.invalidShortcut),
+            isError: true
+        )
+    }
+
+    private func saveRecordedShortcut(_ shortcut: GlobalHotKeyShortcut) {
+        isRecordingShortcut = false
+        let result = shortcutSettings.setShortcut(shortcut)
+        shortcutStatus = shortcutStatusMessage(
+            for: result,
+            successKey: "preferences.shortcut.status.saved",
+            successArgument: shortcut.displayName
+        )
+        if case .success = result {
+            TelemetryService.shared.increment("quick_capture_shortcut_changed")
+        }
+    }
+
+    private func restoreDefaultShortcut() {
+        isRecordingShortcut = false
+        let result = shortcutSettings.restoreDefault()
+        shortcutStatus = shortcutStatusMessage(
+            for: result,
+            successKey: "preferences.shortcut.status.restored",
+            successArgument: GlobalHotKeyShortcut.default.displayName
+        )
+    }
+
+    private func shortcutStatusMessage(
+        for result: Result<Void, GlobalHotKeyRegistrationError>,
+        successKey: String,
+        successArgument: String? = nil
+    ) -> StatusMessage {
+        switch result {
+        case .success:
+            let message = successArgument.map { String(format: L(successKey), $0) }
+                ?? L(successKey)
+            return StatusMessage(text: message, isError: false)
+        case .failure(let error):
+            return StatusMessage(
+                text: UserFacingErrorMessage.loggedMessage(
+                    for: error,
+                    context: "Update quick-capture global shortcut failed",
+                    category: "ui"
+                ),
+                isError: true
+            )
+        }
+    }
+
+    private var shortcutSummaryText: String {
+        switch shortcutSettings.runtimeStatus {
+        case .disabled:
+            return L("preferences.shortcut.summary.disabled")
+        case .configured:
+            return String(
+                format: L("preferences.shortcut.summary.configured"),
+                shortcutSettings.shortcut.displayName
+            )
+        case .registered:
+            return shortcutSettings.shortcut.displayName
+        case .unavailable:
+            return L("preferences.shortcut.summary.unavailable")
+        }
+    }
+
+    private var shortcutStatusIcon: String {
+        switch shortcutSettings.runtimeStatus {
+        case .disabled: return "pause.circle"
+        case .configured: return "clock"
+        case .registered: return "checkmark.circle.fill"
+        case .unavailable: return "exclamationmark.triangle.fill"
+        }
+    }
+
+    private var shortcutTone: DesignSystem.StatusTone {
+        switch shortcutSettings.runtimeStatus {
+        case .disabled: return .neutral
+        case .configured: return .info
+        case .registered: return .success
+        case .unavailable: return .warning
         }
     }
 
@@ -409,8 +544,16 @@ struct GeneralPreferencesView: View {
                         tone: idleTone
                     )
                 }
+                .id(PreferencesScrollTarget.idleDetection)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityIdentifier("preferences.advancedTracking")
+    }
+
+    private func expandRequestedSectionIfNeeded() {
+        if requestedScrollTarget == PreferencesScrollTarget.idleDetection {
+            idleSettingsExpanded = true
         }
     }
 
@@ -600,6 +743,29 @@ struct GeneralPreferencesView: View {
                     tone: activeCaptureProfileTone,
                     accessibilityIdentifier: "preferences.captureProfiles.impact.shape"
                 )
+
+                captureProfileImpactItem(
+                    titleKey: "preferences.capture_profiles.impact.titles_title",
+                    value: windowTitleStatusText,
+                    detailKey: captureProfileTitleDetailKey,
+                    systemImage: "text.viewfinder",
+                    tone: windowTitleTone,
+                    accessibilityIdentifier: "preferences.captureProfiles.impact.titles"
+                )
+            }
+
+            if appState.currentCaptureTuningProfile == .batterySaver,
+               appState.windowTitleCaptureRequiresAccessibility {
+                Button {
+                    AppWindowRouter.shared.open(.settings(.privacy))
+                } label: {
+                    generalActionLabel(
+                        L("preferences.capture_profiles.impact.titles_action"),
+                        systemImage: "hand.raised"
+                    )
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("preferences.captureProfiles.openPrivacy")
             }
         }
         .accessibilityIdentifier("preferences.captureProfiles.impact")
@@ -703,116 +869,6 @@ struct GeneralPreferencesView: View {
         }
     }
 
-    private var windowTitleDetailPanel: some View {
-        RowSurface(tone: windowTitleTone) {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                windowTitlePrivacyPicker
-
-                if appState.windowTitleCaptureRequiresAccessibility && !appState.accessibilityAuthorized {
-                    windowTitlePermissionCard
-                }
-
-                Divider()
-
-                windowTitleAllowlistPanel
-            }
-        }
-        .accessibilityIdentifier("preferences.windowTitles.detailPanel")
-    }
-
-    private var windowTitlePrivacyPicker: some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-            Text("preferences.window_titles.privacy_mode")
-                .font(.subheadline.weight(.semibold))
-                .foregroundColor(DesignSystem.Colors.primaryText)
-
-            Picker("preferences.window_titles.privacy_mode", selection: $appState.windowTitlePrivacyMode) {
-                ForEach(WindowTitlePrivacyMode.allCases) { mode in
-                    Text(LocalizedStringKey(mode.titleKey)).tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-            .accessibilityIdentifier("preferences.windowTitles.privacyMode")
-
-            Text("preferences.window_titles.privacy_mode.note")
-                .font(DesignSystem.Typography.caption)
-                .foregroundColor(DesignSystem.Colors.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private var windowTitlePermissionCard: some View {
-        RowSurface(tone: .warning) {
-            LazyVGrid(
-                columns: adaptiveColumns(minimum: 220, spacing: DesignSystem.Spacing.md),
-                alignment: .leading,
-                spacing: DesignSystem.Spacing.sm
-            ) {
-                HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(DesignSystem.StatusTone.warning.color)
-                        .frame(width: 18)
-
-                    Text("preferences.window_titles.needs_access")
-                        .font(DesignSystem.Typography.caption)
-                        .foregroundColor(DesignSystem.Colors.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Button {
-                    AccessibilityPermissionManager.shared.requestPermissionAndOpenSystemSettings()
-                } label: {
-                    generalActionLabel(L("preferences.window_titles.open_settings"), systemImage: "gearshape")
-                }
-                .buttonStyle(.bordered)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-            }
-        }
-        .accessibilityIdentifier("preferences.windowTitles.permissionCard")
-    }
-
-    private var windowTitleAllowlistPanel: some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-            Text("preferences.window_titles.allowlist")
-                .font(.subheadline.weight(.semibold))
-                .foregroundColor(DesignSystem.Colors.primaryText)
-
-            preferencesSearchField(
-                "preferences.window_titles.allowlist.search",
-                text: $windowTitleAllowlistSearch,
-                accessibilityIdentifier: "preferences.windowTitles.allowlistSearch",
-                clearAccessibilityIdentifier: "preferences.windowTitles.clearAllowlistSearch"
-            )
-
-            allowedWindowTitleAppsList
-
-            LazyVGrid(
-                columns: adaptiveColumns(minimum: 220, spacing: DesignSystem.Spacing.sm),
-                alignment: .leading,
-                spacing: DesignSystem.Spacing.sm
-            ) {
-                Button {
-                    addWindowTitleAllowedApp()
-                } label: {
-                    generalActionLabel(L("preferences.window_titles.allowlist.add"), systemImage: "plus")
-                }
-                .buttonStyle(.bordered)
-                .accessibilityIdentifier("preferences.windowTitles.allowlistAdd")
-
-                Text("preferences.window_titles.allowlist.note")
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            StatusBannerView(
-                status: windowTitleAllowlistStatus,
-                accessibilityIdentifier: "preferences.windowTitles.allowlistStatus"
-            )
-        }
-    }
-
     private func preferenceToggleSetting(
         systemImage: String,
         title: LocalizedStringKey,
@@ -844,11 +900,11 @@ struct GeneralPreferencesView: View {
                     Toggle(title, isOn: isOn)
                         .labelsHidden()
                         .toggleStyle(.switch)
+                        .accessibilityIdentifier("\(identifier).toggle")
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
-        .accessibilityIdentifier(identifier)
     }
 
     private func preferenceStatusHeader(
@@ -902,35 +958,6 @@ struct GeneralPreferencesView: View {
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .accessibilityIdentifier(identifier)
-    }
-
-    private func preferenceRecommendationRow<Action: View>(
-        systemImage: String,
-        title: LocalizedStringKey,
-        detail: LocalizedStringKey,
-        status: String,
-        statusIcon: String,
-        tone: DesignSystem.StatusTone,
-        @ViewBuilder action: () -> Action
-    ) -> some View {
-        LazyVGrid(
-            columns: adaptiveColumns(minimum: 240, spacing: DesignSystem.Spacing.md),
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.sm
-        ) {
-            preferenceRecommendationLead(
-                systemImage: systemImage,
-                title: title,
-                detail: detail,
-                tone: tone
-            )
-
-            preferenceResponsiveActions {
-                StatusPill(status, systemImage: statusIcon, tone: tone)
-                action()
-            }
-            .frame(maxWidth: .infinity, alignment: .trailing)
-        }
     }
 
     private func preferenceResponsiveActions<Content: View>(
@@ -995,53 +1022,6 @@ struct GeneralPreferencesView: View {
         }
     }
 
-    private var allowedWindowTitleAppsList: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                if windowTitleAllowlistItems.isEmpty {
-                    windowTitleAllowlistEmptyGuidance
-                } else if filteredWindowTitleAllowlistItems.isEmpty {
-                    preferencesInlineEmptyState(
-                        titleKey: "preferences.window_titles.allowlist.no_results",
-                        detailKey: "preferences.window_titles.allowlist.no_results_detail",
-                        systemImage: "magnifyingglass",
-                        tone: .neutral,
-                        accessibilityIdentifier: "preferences.windowTitles.allowlistNoResults"
-                    )
-                } else {
-                    ForEach(filteredWindowTitleAllowlistItems) { item in
-                        compactAppRow(
-                            item: item,
-                            detailKey: "preferences.window_titles.allowlist.row_detail",
-                            removeLabelKey: "preferences.window_titles.allowlist.stop_title_capture",
-                            removeSystemImage: "minus.circle"
-                        ) {
-                            pendingWindowTitleAllowlistRemoval = WindowTitleAllowlistRemoval(
-                                bundleId: item.bundleId,
-                                name: item.name
-                            )
-                        }
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 2)
-        }
-        .frame(maxHeight: 180)
-    }
-
-    private var windowTitleAllowlistEmptyGuidance: some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-            preferencesInlineEmptyState(
-                titleKey: "preferences.window_titles.allowlist.empty",
-                detailKey: "preferences.window_titles.allowlist.empty_detail",
-                systemImage: "app.badge",
-                tone: .info,
-                accessibilityIdentifier: "preferences.windowTitles.allowlistEmpty"
-            )
-        }
-    }
-
     private func compactAppRow(
         item: AllowlistItem,
         detailKey: LocalizedStringKey,
@@ -1101,6 +1081,9 @@ struct GeneralPreferencesView: View {
         if isDailyUseReady {
             return "preferences.readiness.headline.ready"
         }
+        if launchAtLoginStatus == .requiresApproval {
+            return "preferences.readiness.headline.login_items"
+        }
         if appState.windowTitleCaptureRequiresAccessibility && !appState.accessibilityAuthorized {
             return "preferences.readiness.headline.permission"
         }
@@ -1113,6 +1096,9 @@ struct GeneralPreferencesView: View {
     private var readinessDetailKey: String {
         if isDailyUseReady {
             return "preferences.readiness.detail.ready"
+        }
+        if launchAtLoginStatus == .requiresApproval {
+            return "preferences.readiness.detail.login_items"
         }
         if appState.windowTitleCaptureRequiresAccessibility && !appState.accessibilityAuthorized {
             return "preferences.readiness.detail.permission"
@@ -1127,6 +1113,9 @@ struct GeneralPreferencesView: View {
         if isDailyUseReady {
             return L("preferences.readiness.status.ready")
         }
+        if launchAtLoginStatus == .requiresApproval {
+            return L("preferences.readiness.status.login_items")
+        }
         if appState.windowTitleCaptureRequiresAccessibility && !appState.accessibilityAuthorized {
             return L("preferences.readiness.status.permission")
         }
@@ -1140,6 +1129,9 @@ struct GeneralPreferencesView: View {
         if isDailyUseReady {
             return .success
         }
+        if launchAtLoginStatus == .requiresApproval {
+            return .warning
+        }
         if appState.windowTitleCaptureRequiresAccessibility && !appState.accessibilityAuthorized {
             return .warning
         }
@@ -1152,6 +1144,9 @@ struct GeneralPreferencesView: View {
     private var readinessIconName: String {
         if isDailyUseReady {
             return "checkmark.seal.fill"
+        }
+        if launchAtLoginStatus == .requiresApproval {
+            return "exclamationmark.circle.fill"
         }
         if appState.windowTitleCaptureRequiresAccessibility && !appState.accessibilityAuthorized {
             return "exclamationmark.triangle.fill"
@@ -1169,25 +1164,30 @@ struct GeneralPreferencesView: View {
     }
 
     private var startupSummaryText: String {
-        appState.launchAtLoginEnabled
-            ? L("preferences.status.automatic")
-            : L("preferences.status.manual")
+        switch launchAtLoginStatus {
+        case .enabled:
+            return L("preferences.status.automatic")
+        case .requiresApproval:
+            return L("preferences.status.login_items")
+        case .disabled:
+            return L("preferences.status.manual")
+        }
     }
 
     private var startupTone: DesignSystem.StatusTone {
-        appState.launchAtLoginEnabled ? .success : .neutral
+        switch launchAtLoginStatus {
+        case .enabled: .success
+        case .requiresApproval: .warning
+        case .disabled: .neutral
+        }
     }
 
     private var startupIconName: String {
-        appState.launchAtLoginEnabled ? "checkmark.circle.fill" : "power"
-    }
-
-    private var entrySummaryText: String {
-        L("preferences.status.dynamic_dock")
-    }
-
-    private var entryTone: DesignSystem.StatusTone {
-        .info
+        switch launchAtLoginStatus {
+        case .enabled: "checkmark.circle.fill"
+        case .requiresApproval: "exclamationmark.circle.fill"
+        case .disabled: "power"
+        }
     }
 
     private var selfTrackingSummaryText: String {
@@ -1247,54 +1247,6 @@ struct GeneralPreferencesView: View {
         appState.ignoreChronicleSelf &&
         appState.usesRecommendedTrackingSettings &&
         appState.idleDetectionEnabled
-    }
-
-    private var cleanTimelineSummaryText: String {
-        usesCleanTimelineDefaults
-            ? L("preferences.daily_use.status.ready")
-            : L("preferences.daily_use.status.review")
-    }
-
-    private var cleanTimelineTone: DesignSystem.StatusTone {
-        usesCleanTimelineDefaults ? .success : .warning
-    }
-
-    private var cleanTimelineIconName: String {
-        usesCleanTimelineDefaults ? "checkmark.circle.fill" : "exclamationmark.circle"
-    }
-
-    private var privacyDepthSummaryText: String {
-        if !appState.windowTitleCaptureEnabled || appState.windowTitleAllowedBundleIDs.isEmpty {
-            return L("preferences.daily_use.status.app_only")
-        }
-        if !appState.accessibilityAuthorized {
-            return L("privacy.status.needs_permission")
-        }
-        return L("preferences.daily_use.status.detailed")
-    }
-
-    private var privacyDepthTone: DesignSystem.StatusTone {
-        if !appState.windowTitleCaptureEnabled || appState.windowTitleAllowedBundleIDs.isEmpty {
-            return .neutral
-        }
-        if !appState.accessibilityAuthorized {
-            return .warning
-        }
-        return .success
-    }
-
-    private var privacyDepthIconName: String {
-        if !appState.windowTitleCaptureEnabled || appState.windowTitleAllowedBundleIDs.isEmpty {
-            return "lock.shield"
-        }
-        if !appState.accessibilityAuthorized {
-            return "exclamationmark.triangle.fill"
-        }
-        return "text.viewfinder"
-    }
-
-    private var idleSummaryText: String {
-        appState.idleDetectionEnabled ? L("privacy.status.enabled") : L("privacy.status.off")
     }
 
     private var idleTone: DesignSystem.StatusTone {
@@ -1408,6 +1360,19 @@ struct GeneralPreferencesView: View {
         }
     }
 
+    private var captureProfileTitleDetailKey: LocalizedStringKey {
+        if !appState.windowTitleCaptureEnabled {
+            return "preferences.capture_profiles.impact.titles_detail.off"
+        }
+        if appState.windowTitleAllowedBundleIDs.isEmpty {
+            return "preferences.capture_profiles.impact.titles_detail.no_apps"
+        }
+        if appState.currentCaptureTuningProfile == .batterySaver {
+            return "preferences.capture_profiles.impact.titles_detail.battery"
+        }
+        return "preferences.capture_profiles.impact.titles_detail.on"
+    }
+
     private func captureProfileTitleKey(_ profile: CaptureTuningProfile) -> String {
         switch profile {
         case .balanced:
@@ -1481,33 +1446,33 @@ struct GeneralPreferencesView: View {
 
     private func setLaunchAtLogin(_ isEnabled: Bool) {
         do {
-            let status = try LaunchAtLoginManager.shared.setEnabled(isEnabled)
-            appState.launchAtLoginEnabled = status != .disabled
-            launchAtLoginMessage = status == .requiresApproval
-                ? L("login_items.needs_approval")
-                : nil
+            applyLaunchAtLoginStatus(try LaunchAtLoginManager.shared.setEnabled(isEnabled))
         } catch {
-            appState.launchAtLoginEnabled = false
-            launchAtLoginMessage = String(format: L("login_items.update_failed"), error.localizedDescription)
+            launchAtLoginStatus = LaunchAtLoginManager.shared.syncAppState(appState)
+            AppLogger.log(
+                "Update Launch at Login from Settings failed: \(UserFacingErrorMessage.technicalDescription(for: error))",
+                category: "app"
+            )
+            launchAtLoginMessage = L("login_items.update_failed")
         }
+    }
+
+    private func applyLaunchAtLoginStatus(_ status: LaunchAtLoginStatus) {
+        launchAtLoginStatus = status
+        appState.launchAtLoginEnabled = status.isEffectivelyEnabled
+        launchAtLoginMessage = status == .requiresApproval
+            ? L("login_items.needs_approval")
+            : nil
+    }
+
+    private func syncLaunchAtLoginStatus() {
+        let status = LaunchAtLoginManager.shared.syncAppState(appState)
+        applyLaunchAtLoginStatus(status)
     }
 
     private func restoreCleanTimelineDefaults() {
         appState.ignoreChronicleSelf = true
         appState.restoreRecommendedTrackingSettings()
-    }
-
-    private var windowTitleCaptureBinding: Binding<Bool> {
-        Binding(
-            get: { appState.windowTitleCaptureEnabled },
-            set: { newValue in
-                appState.windowTitleCaptureEnabled = newValue
-                if newValue && !appState.windowTitleAllowedBundleIDs.isEmpty {
-                    _ = AccessibilityPermissionManager.shared.requestPermission(prompt: true)
-                }
-                AccessibilityPermissionManager.shared.syncAppState(appState)
-            }
-        )
     }
 
     private var trackingQualitySection: some View {
@@ -1715,6 +1680,8 @@ struct GeneralPreferencesView: View {
                     step: 10
                 )
                 .frame(minWidth: 220)
+                .accessibilityLabel(L("preferences.advanced_tracking.idle_threshold"))
+                .accessibilityValue(formatDuration(seconds: appState.idleThresholdSeconds))
 
                 Stepper(value: idleThresholdBinding, in: 30...3600, step: 10) {
                     Text(formatDuration(seconds: appState.idleThresholdSeconds))
@@ -1723,6 +1690,8 @@ struct GeneralPreferencesView: View {
                         .frame(width: 140, alignment: .trailing)
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
+                .accessibilityLabel(L("preferences.advanced_tracking.idle_threshold"))
+                .accessibilityValue(formatDuration(seconds: appState.idleThresholdSeconds))
             }
         }
         .padding(.vertical, 4)
@@ -2175,22 +2144,6 @@ struct GeneralPreferencesView: View {
         }
     }
 
-    private var windowTitleAllowlistItems: [AllowlistItem] {
-        appState.windowTitleAllowedBundleIDs.compactMap { bundleId in
-            let info = resolveAppInfo(bundleId: bundleId)
-            return AllowlistItem(bundleId: bundleId, name: info.name, icon: info.icon)
-        }
-        .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-    }
-
-    private var filteredWindowTitleAllowlistItems: [AllowlistItem] {
-        let search = windowTitleAllowlistSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !search.isEmpty else { return windowTitleAllowlistItems }
-        return windowTitleAllowlistItems.filter {
-            $0.name.lowercased().contains(search) || $0.bundleId.lowercased().contains(search)
-        }
-    }
-
     private var frontmostIdleAppName: String {
         let currentName = appState.currentActiveAppName.trimmingCharacters(in: .whitespacesAndNewlines)
         if !currentName.isEmpty && currentName != "Unknown" {
@@ -2243,67 +2196,6 @@ struct GeneralPreferencesView: View {
 
     private func removeAllowlist(bundleId: String) {
         appState.idleSuppressedBundleIDs.removeAll { $0 == bundleId }
-    }
-
-    private func addWindowTitleAllowedApp() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = [.application]
-        panel.begin { response in
-            guard response == .OK, let url = panel.url else { return }
-            guard let bundle = Bundle(url: url), let bundleId = bundle.bundleIdentifier else { return }
-            DispatchQueue.main.async {
-                if !appState.windowTitleAllowedBundleIDs.contains(bundleId) {
-                    appState.windowTitleAllowedBundleIDs.append(bundleId)
-                }
-            }
-        }
-    }
-
-    private func removeWindowTitleAllowedApp(bundleId: String) {
-        appState.windowTitleAllowedBundleIDs.removeAll { $0 == bundleId }
-    }
-
-    private var windowTitleAllowlistRemovalConfirmationBinding: Binding<Bool> {
-        Binding(
-            get: { pendingWindowTitleAllowlistRemoval != nil },
-            set: { isPresented in
-                if !isPresented {
-                    pendingWindowTitleAllowlistRemoval = nil
-                }
-            }
-        )
-    }
-
-    @ViewBuilder
-    private var windowTitleAllowlistRemovalConfirmationActions: some View {
-        if let pendingWindowTitleAllowlistRemoval {
-            Button(L("preferences.window_titles.allowlist.remove_confirm.action"), role: .destructive) {
-                removeWindowTitleAllowedApp(bundleId: pendingWindowTitleAllowlistRemoval.bundleId)
-                windowTitleAllowlistStatus = StatusMessage(
-                    text: String(
-                        format: L("preferences.window_titles.allowlist.remove_confirm.removed"),
-                        pendingWindowTitleAllowlistRemoval.name
-                    ),
-                    isError: false
-                )
-                self.pendingWindowTitleAllowlistRemoval = nil
-            }
-        }
-
-        Button(L("actions.cancel"), role: .cancel) {
-            pendingWindowTitleAllowlistRemoval = nil
-        }
-    }
-
-    private var windowTitleAllowlistRemovalConfirmationMessage: String {
-        guard let pendingWindowTitleAllowlistRemoval else { return "" }
-        return String(
-            format: L("preferences.window_titles.allowlist.remove_confirm.message"),
-            pendingWindowTitleAllowlistRemoval.name
-        )
     }
 
     private func adaptiveColumns(minimum: CGFloat, spacing: CGFloat) -> [GridItem] {

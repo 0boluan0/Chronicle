@@ -14,6 +14,7 @@ struct ReviewRevisionHistorySheet: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("review_history.title")
                         .font(.title2.bold())
+                        .accessibilityAddTraits(.isHeader)
                     Text("review_history.subtitle")
                         .font(.callout)
                         .foregroundStyle(.secondary)
@@ -21,6 +22,7 @@ struct ReviewRevisionHistorySheet: View {
                 Spacer()
                 Button("actions.close") { dismiss() }
                     .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("reviewHistory.close")
             }
             .padding(DesignSystem.Spacing.xl)
 
@@ -30,12 +32,22 @@ struct ReviewRevisionHistorySheet: View {
                 if isLoading {
                     ProgressView("review_history.loading")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .accessibilityIdentifier("reviewHistory.loading")
                 } else if let errorText {
-                    ContentUnavailableView(
-                        "review_history.error",
-                        systemImage: "exclamationmark.triangle",
-                        description: Text(errorText)
+                    RecoverableContentUnavailableView(
+                        title: "review_history.error",
+                        message: errorText,
+                        accessibilityIdentifier: "reviewHistory.error",
+                        retryAccessibilityIdentifier: "reviewHistory.retry",
+                        onRetry: load
                     )
+                } else if history.isEmpty {
+                    ContentUnavailableView(
+                        "review_history.empty.title",
+                        systemImage: "clock.arrow.circlepath",
+                        description: Text("review_history.empty.detail")
+                    )
+                    .accessibilityIdentifier("reviewHistory.empty")
                 } else {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: DesignSystem.Spacing.lg) {
@@ -70,7 +82,7 @@ struct ReviewRevisionHistorySheet: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(String(format: L("review_history.revision"), ordinal))
                             .font(.headline)
-                        Text(Self.completedText(detail.snapshot.completedAt))
+                        Text(completedText(detail.snapshot.completedAt))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -93,7 +105,7 @@ struct ReviewRevisionHistorySheet: View {
 
                 ForEach(detail.blocks) { block in
                     HStack(alignment: .firstTextBaseline, spacing: DesignSystem.Spacing.md) {
-                        Text(Self.timeRange(block.startTime, block.endTime))
+                        Text(timeRange(block.startTime, block.endTime))
                             .font(.caption.monospacedDigit())
                             .frame(width: 92, alignment: .leading)
                         Text(block.title)
@@ -105,6 +117,42 @@ struct ReviewRevisionHistorySheet: View {
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
+                    }
+                }
+
+                if detail.snapshot.notesCaptureVersion == nil {
+                    Label(
+                        "review_history.notes.legacy_unavailable",
+                        systemImage: "note.text"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                } else if !detail.notes.isEmpty {
+                    VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
+                        Text("review_history.notes")
+                            .font(.subheadline.weight(.semibold))
+                        ForEach(detail.notes) { note in
+                            HStack(alignment: .firstTextBaseline, spacing: DesignSystem.Spacing.md) {
+                                Text(noteTimeRange(note))
+                                    .font(.caption.monospacedDigit())
+                                    .frame(width: 92, alignment: .leading)
+                                Text(note.text)
+                                    .font(.callout)
+                                    .textSelection(.enabled)
+                                Label(
+                                    note.kind == .point
+                                        ? L("timeline.review_notes.point")
+                                        : L("timeline.review_notes.interval"),
+                                    systemImage: note.kind == .point ? "note.text" : "timer"
+                                )
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                Spacer()
+                            }
+                            .accessibilityIdentifier(
+                                "reviewHistory.snapshot.\(detail.snapshot.id).note.\(note.ordinal)"
+                            )
+                        }
                     }
                 }
 
@@ -138,8 +186,8 @@ struct ReviewRevisionHistorySheet: View {
         }
     }
 
-    private static func completedText(_ timestamp: Int64) -> String {
-        let formatter = DateFormatter()
+    private func completedText(_ timestamp: Int64) -> String {
+        let formatter = AppLanguageManager.shared.makeDateFormatter()
         formatter.dateStyle = .medium
         formatter.timeStyle = .short
         return String(
@@ -148,9 +196,19 @@ struct ReviewRevisionHistorySheet: View {
         )
     }
 
-    private static func timeRange(_ start: Int64, _ end: Int64) -> String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm"
+    private func timeRange(_ start: Int64, _ end: Int64) -> String {
+        let formatter = AppLanguageManager.shared.makeDateFormatter()
+        formatter.setLocalizedDateFormatFromTemplate("j:mm")
         return "\(formatter.string(from: Date(timeIntervalSince1970: TimeInterval(start))))–\(formatter.string(from: Date(timeIntervalSince1970: TimeInterval(end))))"
+    }
+
+    private func noteTimeRange(_ note: ReviewSnapshotNoteRow) -> String {
+        let formatter = AppLanguageManager.shared.makeDateFormatter()
+        formatter.setLocalizedDateFormatFromTemplate("j:mm")
+        let start = formatter.string(
+            from: Date(timeIntervalSince1970: TimeInterval(note.startTime))
+        )
+        guard let endTime = note.endTime else { return start }
+        return "\(start)–\(formatter.string(from: Date(timeIntervalSince1970: TimeInterval(endTime))))"
     }
 }

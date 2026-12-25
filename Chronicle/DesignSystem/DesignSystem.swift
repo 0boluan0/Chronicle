@@ -239,7 +239,7 @@ struct EmptyStateView: View {
                 IconWell(
                     systemImage: systemImage,
                     tone: tone,
-                    accessibilityLabel: title
+                    accessibilityLabel: nil
                 )
                 .frame(width: 36, height: 36)
             }
@@ -266,39 +266,6 @@ struct EmptyStateView: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-struct ErrorBanner: View {
-    let message: String
-
-    var body: some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundColor(Color(nsColor: .systemRed))
-                .frame(width: 16, height: 16)
-
-            Text(message)
-                .font(DesignSystem.Typography.caption)
-                .foregroundColor(DesignSystem.Colors.primaryText)
-                .lineLimit(4)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-
-            Spacer(minLength: 0)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, DesignSystem.Spacing.md)
-        .padding(.vertical, DesignSystem.Spacing.sm)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .fill(Color(nsColor: .systemRed).opacity(0.12))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .stroke(Color(nsColor: .systemRed).opacity(0.35), lineWidth: 1)
-        )
         .accessibilityElement(children: .combine)
     }
 }
@@ -561,33 +528,10 @@ struct MetricValueView: View {
     }
 }
 
-struct RatioBar: View {
-    let filledFraction: Double
-    let filledColor: Color
-    let remainderColor: Color
-
-    var body: some View {
-        GeometryReader { proxy in
-            let width = proxy.size.width
-            let clampedFraction = min(max(filledFraction, 0), 1)
-            let filledWidth = max(width * clampedFraction, clampedFraction > 0 ? 3 : 0)
-
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(remainderColor.opacity(0.18))
-
-                Capsule()
-                    .fill(filledColor.opacity(0.72))
-                    .frame(width: filledWidth)
-            }
-        }
-        .frame(height: 7)
-        .accessibilityHidden(true)
-    }
-}
-
 struct TagBadge: View {
     private static let maxLabelWidth: CGFloat = 150
+
+    @Environment(\.locale) private var locale
 
     let tag: TagRow?
     let isManualOverride: Bool
@@ -616,6 +560,7 @@ struct TagBadge: View {
             .buttonStyle(.plain)
             .popover(isPresented: popoverPresented) {
                 popoverContent
+                    .environment(\.locale, locale)
             }
         } else {
             badgeContent

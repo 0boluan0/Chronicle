@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import sys
 from collections import defaultdict
 
 
@@ -52,9 +53,10 @@ def main() -> None:
         transitions[(prev_app, curr_app)] += 1
 
     ordered = sorted(transitions.items(), key=lambda item: item[1], reverse=True)
-    print("from_app,to_app,switch_count")
+    writer = csv.writer(sys.stdout, lineterminator="\n")
+    writer.writerow(["from_app", "to_app", "switch_count"])
     for (from_app, to_app), count in ordered[: max(1, args.top)]:
-        print(f"{from_app},{to_app},{count}")
+        writer.writerow([from_app, to_app, count])
 
 
 if __name__ == "__main__":

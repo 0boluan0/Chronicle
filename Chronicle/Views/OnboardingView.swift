@@ -9,8 +9,141 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum OnboardingStepProgressState: Equatable {
+    case current
+    case viewed
+    case upcoming
+
+    static func resolve(isCurrent: Bool, hasBeenVisited: Bool) -> Self {
+        if isCurrent { return .current }
+        return hasBeenVisited ? .viewed : .upcoming
+    }
+
+    var accessibilityLocalizationKey: String {
+        switch self {
+        case .current: "onboarding.v2.accessibility.current"
+        case .viewed: "onboarding.v2.accessibility.viewed"
+        case .upcoming: "onboarding.v2.accessibility.upcoming"
+        }
+    }
+}
+
+enum OnboardingFirstUseHealthState: Equatable {
+    case preparing
+    case archiveBlocked
+    case notRun
+    case running
+    case failed
+    case blocked
+    case attention
+    case ready
+}
+
+enum OnboardingReadyPrimaryAction: Equatable {
+    case waiting
+    case openRecovery
+    case openHealthReport
+    case continueWithoutCheck
+    case continueWithWarning
+    case openPendingReview
+}
+
+struct OnboardingReadinessPresentation: Equatable {
+    let titleLocalizationKey: String
+    let summaryLocalizationKey: String
+    let primaryAction: OnboardingReadyPrimaryAction
+
+    static func resolve(_ state: OnboardingFirstUseHealthState) -> Self {
+        switch state {
+        case .preparing, .running:
+            return Self(
+                titleLocalizationKey: "onboarding.v2.ready.state.checking.title",
+                summaryLocalizationKey: "onboarding.v2.ready.state.checking.summary",
+                primaryAction: .waiting
+            )
+        case .archiveBlocked:
+            return Self(
+                titleLocalizationKey: "onboarding.v2.ready.state.recovery.title",
+                summaryLocalizationKey: "onboarding.v2.ready.state.recovery.summary",
+                primaryAction: .openRecovery
+            )
+        case .blocked:
+            return Self(
+                titleLocalizationKey: "onboarding.v2.ready.state.blocked.title",
+                summaryLocalizationKey: "onboarding.v2.ready.state.blocked.summary",
+                primaryAction: .openHealthReport
+            )
+        case .failed:
+            return Self(
+                titleLocalizationKey: "onboarding.v2.ready.state.failed.title",
+                summaryLocalizationKey: "onboarding.v2.ready.state.failed.summary",
+                primaryAction: .continueWithoutCheck
+            )
+        case .notRun:
+            return Self(
+                titleLocalizationKey: "onboarding.v2.ready.state.unverified.title",
+                summaryLocalizationKey: "onboarding.v2.ready.state.unverified.summary",
+                primaryAction: .continueWithoutCheck
+            )
+        case .attention:
+            return Self(
+                titleLocalizationKey: "onboarding.v2.ready.state.warning.title",
+                summaryLocalizationKey: "onboarding.v2.ready.state.warning.summary",
+                primaryAction: .continueWithWarning
+            )
+        case .ready:
+            return Self(
+                titleLocalizationKey: "onboarding.v2.ready.title",
+                summaryLocalizationKey: "onboarding.v2.ready.summary",
+                primaryAction: .openPendingReview
+            )
+        }
+    }
+}
+
+nonisolated struct OnboardingAllowedAppSelectionTicket: Equatable, Sendable {
+    let id: UUID
+    fileprivate let preferenceRevision: UInt64
+}
+
+nonisolated struct OnboardingAllowedAppSelectionState: Equatable, Sendable {
+    private(set) var activeTicket: OnboardingAllowedAppSelectionTicket?
+    private var preferenceRevision: UInt64 = 0
+
+    var isPresentingPanel: Bool {
+        activeTicket != nil
+    }
+
+    mutating func begin(
+        id: UUID = UUID()
+    ) -> OnboardingAllowedAppSelectionTicket? {
+        guard activeTicket == nil else { return nil }
+        let ticket = OnboardingAllowedAppSelectionTicket(
+            id: id,
+            preferenceRevision: preferenceRevision
+        )
+        activeTicket = ticket
+        return ticket
+    }
+
+    /// Keeps the open panel single-flight while making its eventual result stale.
+    mutating func invalidatePendingResult() {
+        preferenceRevision &+= 1
+    }
+
+    /// Returns nil for a callback that no longer owns the panel, false for a result
+    /// superseded by a newer privacy choice, and true when the result may be applied.
+    mutating func finish(
+        ticket: OnboardingAllowedAppSelectionTicket
+    ) -> Bool? {
+        guard activeTicket?.id == ticket.id else { return nil }
+        activeTicket = nil
+        return ticket.preferenceRevision == preferenceRevision
+    }
+}
+
 struct OnboardingView: View {
-    enum Step: String, CaseIterable, Identifiable {
+    enum Step: String, CaseIterable, Identifiable, Hashable {
         case value
         case privacy
         case ready
@@ -18,11 +151,17 @@ struct OnboardingView: View {
         var id: String { rawValue }
     }
 
+    @Environment(\.appearsActive) private var appearsActive
     @EnvironmentObject private var appState: AppState
+    @ObservedObject private var healthCheckService = HealthCheckService.shared
 
     @State private var step: Step = .value
+    @State private var visitedSteps: Set<Step> = [.value]
     @State private var hoveredRailStep: Step?
+    @State private var launchAtLoginStatus: LaunchAtLoginStatus = .disabled
     @State private var launchAtLoginMessage: String?
+    @State private var allowedAppSelectionError: String?
+    @State private var allowedAppSelectionState = OnboardingAllowedAppSelectionState()
     @AccessibilityFocusState private var isHeaderAccessibilityFocused: Bool
 
     let onClose: () -> Void
@@ -50,20 +189,47 @@ struct OnboardingView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(DesignSystem.Colors.background)
         .onAppear {
-            AccessibilityPermissionManager.shared.syncAppState(appState)
-            LaunchAtLoginManager.shared.syncAppState(appState)
+            refreshReadinessInputs()
             focusCurrentStepHeader()
         }
-        .onChange(of: step) { _, _ in focusCurrentStepHeader() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            AccessibilityPermissionManager.shared.syncAppState(appState)
+        .onChange(of: step) { _, newStep in
+            visitedSteps.insert(newStep)
+            focusCurrentStepHeader()
+            if newStep != .privacy {
+                allowedAppSelectionState.invalidatePendingResult()
+            }
+            if newStep == .ready {
+                runFirstUseHealthCheck(force: true)
+            }
+        }
+        .onChange(of: appState.windowTitleCaptureEnabled) { _, _ in
+            allowedAppSelectionState.invalidatePendingResult()
+        }
+        .onChange(of: appState.windowTitleAllowedBundleIDs) { _, _ in
+            allowedAppSelectionState.invalidatePendingResult()
+        }
+        .onChange(of: appState.archiveReady) { _, isReady in
+            if isReady, step == .ready {
+                runFirstUseHealthCheck(force: true)
+            }
+        }
+        .onChange(of: firstUseHealthState) { oldState, newState in
+            announceFirstUseHealthStateChange(from: oldState, to: newState)
+        }
+        .onChange(of: appearsActive) { _, isActive in
+            if isActive {
+                refreshReadinessInputs()
+            }
+        }
+        .onDisappear {
+            allowedAppSelectionState.invalidatePendingResult()
         }
         .onExitCommand(perform: onClose)
     }
 
     private var header: some View {
         HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-            IconWell(systemImage: stepIconName, tone: .info)
+            IconWell(systemImage: stepIconName, tone: stepTone)
 
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
                 Text(LocalizedStringKey(stepTitleKey))
@@ -78,7 +244,9 @@ struct OnboardingView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(L(stepTitleKey)). \(L(stepSummaryKey))")
+        .accessibilityAddTraits(.isHeader)
         .accessibilityFocused($isHeaderAccessibilityFocused)
         .accessibilityIdentifier("onboarding.header")
     }
@@ -93,6 +261,8 @@ struct OnboardingView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("\(L("app.name")). \(L("onboarding.v2.rail.subtitle"))")
             .accessibilityIdentifier("onboarding.rail.header")
 
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
@@ -140,18 +310,23 @@ struct OnboardingView: View {
     }
 
     private func railStep(_ flowStep: Step) -> some View {
-        let isCurrent = flowStep == step
-        let isPast = stepIndex(flowStep) < stepIndex(step)
+        let progressState = OnboardingStepProgressState.resolve(
+            isCurrent: flowStep == step,
+            hasBeenVisited: visitedSteps.contains(flowStep)
+        )
+        let isCurrent = progressState == .current
+        let isViewed = progressState == .viewed
         let isHovering = hoveredRailStep == flowStep
 
         return Button {
             step = flowStep
         } label: {
             HStack(spacing: DesignSystem.Spacing.sm) {
-                Image(systemName: isPast ? "checkmark.circle.fill" : railIcon(for: flowStep))
+                Image(systemName: isViewed ? "eye.circle.fill" : railIcon(for: flowStep))
                     .font(.body.weight(.semibold))
-                    .foregroundStyle(isCurrent || isPast ? DesignSystem.Colors.accentSkyBlue : DesignSystem.Colors.secondaryText)
+                    .foregroundStyle(isCurrent || isViewed ? DesignSystem.Colors.accentSkyBlue : DesignSystem.Colors.secondaryText)
                     .frame(width: 20)
+                    .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(LocalizedStringKey(railTitleKey(for: flowStep)))
@@ -178,14 +353,9 @@ struct OnboardingView: View {
         }
         .buttonStyle(.plain)
         .onHover { hoveredRailStep = $0 ? flowStep : nil }
-        .accessibilityValue(
-            L(
-                isCurrent
-                    ? "onboarding.v2.accessibility.current"
-                    : (isPast ? "onboarding.v2.accessibility.completed" : "onboarding.v2.accessibility.upcoming")
-            )
-        )
+        .accessibilityValue(L(progressState.accessibilityLocalizationKey))
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
+        .accessibilityRemoveTraits(isCurrent ? [] : .isSelected)
         .accessibilityIdentifier("onboarding.step.\(flowStep.rawValue)")
     }
 
@@ -261,6 +431,8 @@ struct OnboardingView: View {
                     id: "onboarding.value.review"
                 )
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("onboarding.value.cards")
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("onboarding.page.value")
@@ -270,9 +442,13 @@ struct OnboardingView: View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: DesignSystem.Spacing.sm) {
                 flowStage("onboarding.v2.flow.capture", systemImage: "record.circle")
-                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                Image(systemName: "chevron.right")
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
                 flowStage("onboarding.v2.flow.blocks", systemImage: "rectangle.stack")
-                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                Image(systemName: "chevron.right")
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
                 flowStage("onboarding.v2.flow.review", systemImage: "tray.full")
             }
 
@@ -297,20 +473,22 @@ struct OnboardingView: View {
             )
     }
 
-    private func valueCard(titleKey: LocalizedStringKey, detailKey: LocalizedStringKey, systemImage: String, id: String) -> some View {
+    private func valueCard(titleKey: String, detailKey: String, systemImage: String, id: String) -> some View {
         RowSurface(tone: .info) {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
                 Image(systemName: systemImage)
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(DesignSystem.Colors.accentSkyBlue)
-                Text(titleKey)
+                Text(LocalizedStringKey(titleKey))
                     .font(.headline)
-                Text(detailKey)
+                Text(LocalizedStringKey(detailKey))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(L(titleKey)). \(L(detailKey))")
         .accessibilityIdentifier(id)
     }
 
@@ -319,6 +497,7 @@ struct OnboardingView: View {
             SectionCard(title: "onboarding.v2.privacy.default.title") {
                 VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
                     Button {
+                        allowedAppSelectionState.invalidatePendingResult()
                         appState.windowTitleCaptureEnabled = false
                         AccessibilityPermissionManager.shared.syncAppState(appState)
                     } label: {
@@ -350,6 +529,7 @@ struct OnboardingView: View {
                         )
                     )
                     .accessibilityAddTraits(usesWindowTitles ? [] : .isSelected)
+                    .accessibilityRemoveTraits(usesWindowTitles ? .isSelected : [])
                     .accessibilityIdentifier("onboarding.privacy.appLevel")
 
                     Divider()
@@ -387,8 +567,19 @@ struct OnboardingView: View {
                     Label("onboarding.v2.privacy.titles.add", systemImage: "plus")
                 }
                 .buttonStyle(.bordered)
+                .disabled(allowedAppSelectionState.isPresentingPanel)
                 .accessibilityIdentifier("onboarding.addWindowTitleApp")
             }
+
+            if let allowedAppSelectionError {
+                Text(allowedAppSelectionError)
+                    .font(.caption)
+                    .foregroundStyle(DesignSystem.StatusTone.warning.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("onboarding.addWindowTitleApp.error")
+            }
+
+            windowTitleStorageSummary
 
             if allowedWindowTitleApps.isEmpty {
                 Text("onboarding.v2.privacy.titles.empty")
@@ -420,6 +611,8 @@ struct OnboardingView: View {
                                 removeWindowTitleAllowedApp(bundleId: item.bundleId)
                             } label: {
                                 Image(systemName: "minus.circle")
+                                    .frame(width: 28, height: 28)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(String(format: L("onboarding.v2.privacy.titles.remove"), item.name))
@@ -432,6 +625,58 @@ struct OnboardingView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("onboarding.privacy.allowlist")
+    }
+
+    private var windowTitleStorageSummary: some View {
+        RowSurface(tone: windowTitleStorageTone) {
+            HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
+                Image(systemName: windowTitleStorageIconName)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(windowTitleStorageTone.color)
+                    .frame(width: 18, height: 18)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("onboarding.v2.privacy.titles.storage.title")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(DesignSystem.Colors.primaryText)
+
+                    Text("onboarding.v2.privacy.titles.storage.detail")
+                        .font(.caption2)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                StatusPill(
+                    L(appState.windowTitlePrivacyMode.titleKey),
+                    systemImage: windowTitleStorageIconName,
+                    tone: windowTitleStorageTone
+                )
+            }
+        }
+        .accessibilityIdentifier("onboarding.privacy.storageMode")
+    }
+
+    private var windowTitleStorageTone: DesignSystem.StatusTone {
+        switch appState.windowTitlePrivacyMode {
+        case .raw:
+            return .warning
+        case .lengthOnly:
+            return .info
+        case .hashed:
+            return .success
+        }
+    }
+
+    private var windowTitleStorageIconName: String {
+        switch appState.windowTitlePrivacyMode {
+        case .raw:
+            return "text.viewfinder"
+        case .lengthOnly:
+            return "ruler"
+        case .hashed:
+            return "eye.slash"
+        }
     }
 
     private var privacySafetyGrid: some View {
@@ -448,13 +693,15 @@ struct OnboardingView: View {
         .accessibilityIdentifier("onboarding.privacy.safety")
     }
 
-    private func safetyCard(_ titleKey: LocalizedStringKey, systemImage: String, id: String) -> some View {
+    private func safetyCard(_ titleKey: String, systemImage: String, id: String) -> some View {
         RowSurface(tone: .success) {
-            Label(titleKey, systemImage: systemImage)
+            Label(LocalizedStringKey(titleKey), systemImage: systemImage)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(DesignSystem.StatusTone.success.color)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L(titleKey))
         .accessibilityIdentifier(id)
     }
 
@@ -523,6 +770,10 @@ struct OnboardingView: View {
                     id: "onboarding.ready.reminders"
                 )
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("onboarding.ready.capabilities")
+
+            firstUseHealthCard
 
             SectionCard(title: "onboarding.v2.ready.startup.title") {
                 VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
@@ -536,6 +787,7 @@ struct OnboardingView: View {
                         }
                     }
                     .toggleStyle(.switch)
+                    .disabled(launchAtLoginStatus == .requiresApproval)
                     .accessibilityIdentifier("onboarding.launchAtLogin")
 
                     if let launchAtLoginMessage {
@@ -543,6 +795,26 @@ struct OnboardingView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
+                    }
+
+                    if launchAtLoginStatus == .requiresApproval {
+                        HStack(spacing: DesignSystem.Spacing.sm) {
+                            Button {
+                                LaunchAtLoginManager.shared.openSystemSettings()
+                            } label: {
+                                Label("login_items.open_settings", systemImage: "gearshape")
+                            }
+                            .buttonStyle(.bordered)
+                            .accessibilityIdentifier("onboarding.launchAtLogin.openSettings")
+
+                            Button {
+                                updateLaunchAtLogin(false)
+                            } label: {
+                                Label("login_items.cancel_pending", systemImage: "xmark.circle")
+                            }
+                            .buttonStyle(.bordered)
+                            .accessibilityIdentifier("onboarding.launchAtLogin.cancelPending")
+                        }
                     }
                 }
             }
@@ -560,24 +832,26 @@ struct OnboardingView: View {
     }
 
     private func readyCard(
-        titleKey: LocalizedStringKey,
-        detailKey: LocalizedStringKey,
+        titleKey: String,
+        detailKey: String,
         systemImage: String,
         id: String
     ) -> some View {
-        RowSurface(tone: .success) {
+        RowSurface(tone: firstUseHealthTone) {
             HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-                IconWell(systemImage: systemImage, tone: .success)
+                IconWell(systemImage: systemImage, tone: firstUseHealthTone)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(titleKey)
+                    Text(LocalizedStringKey(titleKey))
                         .font(.headline)
-                    Text(detailKey)
+                    Text(LocalizedStringKey(detailKey))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(L(titleKey)). \(L(detailKey))")
         .accessibilityIdentifier(id)
     }
 
@@ -595,9 +869,9 @@ struct OnboardingView: View {
 
             Spacer(minLength: DesignSystem.Spacing.md)
 
-            if step == .value {
+            if step == .value, !appState.onboardingCompleted {
                 Button {
-                    completeOnboarding()
+                    useRecommendedDefaultsAndReviewReadiness()
                 } label: {
                     ActionButtonLabel(L("onboarding.v2.skip"), systemImage: "forward.end", fillsWidth: false)
                 }
@@ -619,14 +893,7 @@ struct OnboardingView: View {
                     id: "onboarding.next.privacy"
                 )
             case .ready:
-                Button {
-                    completeOnboarding()
-                } label: {
-                    ActionButtonLabel(L("onboarding.v2.finish"), systemImage: "tray.full", fillsWidth: false)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(DesignSystem.Colors.accentSkyBlue)
-                .accessibilityIdentifier("onboarding.finish")
+                readyPrimaryAction
             }
         }
         .padding(.top, DesignSystem.Spacing.sm)
@@ -642,7 +909,94 @@ struct OnboardingView: View {
         }
         .buttonStyle(.borderedProminent)
         .tint(DesignSystem.Colors.accentSkyBlue)
+        .keyboardShortcut(.defaultAction)
         .accessibilityIdentifier(id)
+    }
+
+    @ViewBuilder
+    private var readyPrimaryAction: some View {
+        switch readinessPresentation.primaryAction {
+        case .waiting:
+            Button {} label: {
+                ActionButtonLabel(
+                    L("onboarding.v2.finish.waiting"),
+                    systemImage: "hourglass",
+                    fillsWidth: false
+                )
+            }
+            .buttonStyle(.bordered)
+            .disabled(true)
+            .accessibilityIdentifier("onboarding.ready.waiting")
+        case .openRecovery:
+            Button {
+                AppWindowRouter.shared.open(.settings(.portableArchiveRestore))
+            } label: {
+                ActionButtonLabel(
+                    L("onboarding.v2.finish.open_recovery"),
+                    systemImage: "externaldrive.badge.timemachine",
+                    fillsWidth: false
+                )
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(DesignSystem.StatusTone.critical.color)
+            .keyboardShortcut(.defaultAction)
+            .accessibilityIdentifier("onboarding.ready.openRecovery")
+        case .openHealthReport:
+            Button {
+                AppWindowRouter.shared.open(.settings(.supportHealth))
+            } label: {
+                ActionButtonLabel(
+                    L("onboarding.v2.finish.open_health_report"),
+                    systemImage: "stethoscope",
+                    fillsWidth: false
+                )
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(DesignSystem.StatusTone.critical.color)
+            .keyboardShortcut(.defaultAction)
+            .accessibilityIdentifier("onboarding.ready.openHealthReport")
+        case .continueWithoutCheck:
+            Button {
+                completeOnboarding()
+            } label: {
+                ActionButtonLabel(
+                    L("onboarding.v2.finish.continue_unverified"),
+                    systemImage: "arrow.right",
+                    fillsWidth: false
+                )
+            }
+            .buttonStyle(.bordered)
+            .keyboardShortcut(.defaultAction)
+            .accessibilityIdentifier("onboarding.finish")
+        case .continueWithWarning:
+            Button {
+                completeOnboarding()
+            } label: {
+                ActionButtonLabel(
+                    L("onboarding.v2.finish.continue_warning"),
+                    systemImage: "exclamationmark.circle",
+                    fillsWidth: false
+                )
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(DesignSystem.StatusTone.warning.color)
+            .keyboardShortcut(.defaultAction)
+            .accessibilityIdentifier("onboarding.finish")
+        case .openPendingReview:
+            Button {
+                completeOnboarding()
+            } label: {
+                ActionButtonLabel(
+                    L("onboarding.v2.finish"),
+                    systemImage: "tray.full",
+                    fillsWidth: false
+                )
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(DesignSystem.Colors.accentSkyBlue)
+            .keyboardShortcut(.defaultAction)
+            .accessibilityIdentifier("onboarding.finish")
+        }
     }
 
     private var usesWindowTitles: Bool {
@@ -653,6 +1007,7 @@ struct OnboardingView: View {
         Binding(
             get: { appState.windowTitleCaptureEnabled },
             set: { enabled in
+                allowedAppSelectionState.invalidatePendingResult()
                 appState.windowTitleCaptureEnabled = enabled
                 AccessibilityPermissionManager.shared.syncAppState(appState)
             }
@@ -662,17 +1017,41 @@ struct OnboardingView: View {
     private var launchAtLoginBinding: Binding<Bool> {
         Binding(
             get: { appState.launchAtLoginEnabled },
-            set: { enabled in
-                do {
-                    let status = try LaunchAtLoginManager.shared.setEnabled(enabled)
-                    appState.launchAtLoginEnabled = status != .disabled
-                    launchAtLoginMessage = status == .requiresApproval ? L("login_items.needs_approval") : nil
-                } catch {
-                    appState.launchAtLoginEnabled = false
-                    launchAtLoginMessage = String(format: L("login_items.update_failed"), error.localizedDescription)
-                }
-            }
+            set: updateLaunchAtLogin
         )
+    }
+
+    private func updateLaunchAtLogin(_ enabled: Bool) {
+        do {
+            applyLaunchAtLoginStatus(try LaunchAtLoginManager.shared.setEnabled(enabled))
+        } catch {
+            let status = LaunchAtLoginManager.shared.syncAppState(appState)
+            launchAtLoginStatus = status
+            AppLogger.log(
+                "Update Launch at Login from onboarding failed: \(UserFacingErrorMessage.technicalDescription(for: error))",
+                category: "app"
+            )
+            launchAtLoginMessage = L("login_items.update_failed")
+        }
+    }
+
+    private func applyLaunchAtLoginStatus(_ status: LaunchAtLoginStatus) {
+        launchAtLoginStatus = status
+        appState.launchAtLoginEnabled = status.isEffectivelyEnabled
+        launchAtLoginMessage = status == .requiresApproval ? L("login_items.needs_approval") : nil
+    }
+
+    private func syncLaunchAtLoginStatus() {
+        let status = LaunchAtLoginManager.shared.syncAppState(appState)
+        applyLaunchAtLoginStatus(status)
+    }
+
+    private func refreshReadinessInputs() {
+        AccessibilityPermissionManager.shared.syncAppState(appState)
+        syncLaunchAtLoginStatus()
+        if step == .ready {
+            runFirstUseHealthCheck(force: true)
+        }
     }
 
     private var allowedWindowTitleApps: [OnboardingAllowedApp] {
@@ -684,15 +1063,26 @@ struct OnboardingView: View {
     }
 
     private func addWindowTitleAllowedApp() {
+        guard let ticket = allowedAppSelectionState.begin() else { return }
+        allowedAppSelectionError = nil
+
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.allowedContentTypes = [.application]
         panel.begin { response in
-            guard response == .OK, let url = panel.url,
-                  let bundle = Bundle(url: url), let bundleId = bundle.bundleIdentifier else { return }
+            let selectedURL = panel.url
             DispatchQueue.main.async {
+                guard allowedAppSelectionState.finish(ticket: ticket) == true else { return }
+                guard response == .OK else { return }
+                guard let selectedURL,
+                      let bundle = Bundle(url: selectedURL),
+                      let bundleId = bundle.bundleIdentifier else {
+                    allowedAppSelectionError = L("onboarding.v2.privacy.titles.invalid_app")
+                    return
+                }
+                allowedAppSelectionError = nil
                 if !appState.windowTitleAllowedBundleIDs.contains(bundleId) {
                     appState.windowTitleAllowedBundleIDs.append(bundleId)
                 }
@@ -703,6 +1093,7 @@ struct OnboardingView: View {
     }
 
     private func removeWindowTitleAllowedApp(bundleId: String) {
+        allowedAppSelectionState.invalidatePendingResult()
         appState.windowTitleAllowedBundleIDs.removeAll { $0 == bundleId }
         if appState.windowTitleAllowedBundleIDs.isEmpty {
             appState.windowTitleCaptureEnabled = false
@@ -743,10 +1134,256 @@ struct OnboardingView: View {
     }
 
     private func completeOnboarding() {
+        guard step == .ready else {
+            step = .ready
+            return
+        }
+        guard appState.archiveReady else {
+            return
+        }
+        let wasAlreadyCompleted = appState.onboardingCompleted
         appState.onboardingCompleted = true
-        TelemetryService.shared.increment("onboarding_completed")
+        step = .value
+        visitedSteps = [.value]
+        if !wasAlreadyCompleted {
+            TelemetryService.shared.increment("onboarding_completed")
+        }
         onClose()
         AppWindowRouter.shared.openDashboard(destination: .pendingReview)
+    }
+
+    private func useRecommendedDefaultsAndReviewReadiness() {
+        allowedAppSelectionState.invalidatePendingResult()
+        appState.ignoreChronicleSelf = true
+        appState.restoreRecommendedTrackingSettings()
+        appState.windowTitleCaptureEnabled = false
+        step = .ready
+    }
+
+    private func announceFirstUseHealthStateChange(
+        from oldState: OnboardingFirstUseHealthState,
+        to newState: OnboardingFirstUseHealthState
+    ) {
+        guard step == .ready,
+              oldState != newState,
+              newState != .preparing,
+              newState != .running else { return }
+        postAccessibilityAnnouncement(
+            "\(L(firstUseHealthStatusKey)). \(L(firstUseHealthDetailKey))",
+            priority: newState == .ready ? .low : .high
+        )
+    }
+
+    private var firstUseHealthCard: some View {
+        SectionCard(title: "onboarding.v2.ready.health.title") {
+            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
+                HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
+                    IconWell(
+                        systemImage: firstUseHealthIconName,
+                        tone: firstUseHealthTone,
+                        accessibilityLabel: L("onboarding.v2.ready.health.title")
+                    )
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(LocalizedStringKey(firstUseHealthDetailKey))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        if firstUseHealthState == .archiveBlocked,
+                           let message = appState.archiveStartupErrorMessage,
+                           !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text(message)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(DesignSystem.StatusTone.critical.color)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("onboarding.ready.health.archiveError")
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    StatusPill(
+                        L(firstUseHealthStatusKey),
+                        systemImage: firstUseHealthIconName,
+                        tone: firstUseHealthTone
+                    )
+                }
+
+                HStack(spacing: DesignSystem.Spacing.sm) {
+                    firstUseHealthPrimaryAction
+
+                    Button {
+                        AppWindowRouter.shared.open(.settings(.supportHealth))
+                    } label: {
+                        Label("onboarding.v2.ready.health.action.details", systemImage: "stethoscope")
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("onboarding.ready.health.details")
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("onboarding.ready.health")
+    }
+
+    @ViewBuilder
+    private var firstUseHealthPrimaryAction: some View {
+        switch firstUseHealthState {
+        case .preparing:
+            HStack(spacing: DesignSystem.Spacing.xs) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("onboarding.v2.ready.health.status.preparing")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("onboarding.ready.health.preparing")
+        case .archiveBlocked:
+            Button {
+                NotificationCenter.default.post(name: .chronicleRetryArchiveStartup, object: nil)
+            } label: {
+                Label("onboarding.v2.ready.health.action.retry_archive", systemImage: "arrow.clockwise")
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(DesignSystem.StatusTone.critical.color)
+            .accessibilityIdentifier("onboarding.ready.health.retryArchive")
+        case .running:
+            HStack(spacing: DesignSystem.Spacing.xs) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("onboarding.v2.ready.health.status.running")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("onboarding.ready.health.running")
+        case .notRun, .failed, .blocked, .attention, .ready:
+            Button {
+                runFirstUseHealthCheck(force: true)
+            } label: {
+                Label {
+                    Text(
+                        LocalizedStringKey(
+                            firstUseHealthState == .notRun
+                                ? "onboarding.v2.ready.health.action.run"
+                                : "onboarding.v2.ready.health.action.run_again"
+                        )
+                    )
+                } icon: {
+                    Image(systemName: "waveform.path.ecg")
+                }
+            }
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("onboarding.ready.health.run")
+        }
+    }
+
+    private var firstUseHealthState: OnboardingFirstUseHealthState {
+        if let message = appState.archiveStartupErrorMessage,
+           !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return .archiveBlocked
+        }
+        guard appState.archiveReady else {
+            return .preparing
+        }
+        #if DEBUG
+        if let fixture = AppRuntime.uiTestOnboardingHealthState {
+            switch fixture {
+            case .failed: return .failed
+            case .attention: return .attention
+            case .ready: return .ready
+            }
+        }
+        #endif
+        if healthCheckService.isRunning {
+            return .running
+        }
+        if let error = healthCheckService.lastError,
+           !error.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return .failed
+        }
+        guard let report = healthCheckService.lastReport else {
+            return .notRun
+        }
+        if report.hasErrors {
+            return .blocked
+        }
+        if !report.issues.isEmpty {
+            return .attention
+        }
+        return .ready
+    }
+
+    private var firstUseHealthTone: DesignSystem.StatusTone {
+        switch firstUseHealthState {
+        case .preparing, .notRun, .running:
+            return .info
+        case .archiveBlocked, .blocked:
+            return .critical
+        case .failed, .attention:
+            return .warning
+        case .ready:
+            return .success
+        }
+    }
+
+    private var firstUseHealthIconName: String {
+        switch firstUseHealthState {
+        case .preparing:
+            return "externaldrive.badge.timemachine"
+        case .archiveBlocked:
+            return "externaldrive.badge.exclamationmark"
+        case .notRun:
+            return "stethoscope"
+        case .running:
+            return "waveform.path.ecg"
+        case .failed, .blocked:
+            return "exclamationmark.triangle.fill"
+        case .attention:
+            return "exclamationmark.circle.fill"
+        case .ready:
+            return "checkmark.seal.fill"
+        }
+    }
+
+    private var firstUseHealthStatusKey: String {
+        switch firstUseHealthState {
+        case .preparing: return "onboarding.v2.ready.health.status.preparing"
+        case .archiveBlocked: return "onboarding.v2.ready.health.status.archive_blocked"
+        case .notRun: return "onboarding.v2.ready.health.status.not_run"
+        case .running: return "onboarding.v2.ready.health.status.running"
+        case .failed: return "onboarding.v2.ready.health.status.failed"
+        case .blocked: return "onboarding.v2.ready.health.status.blocked"
+        case .attention: return "onboarding.v2.ready.health.status.attention"
+        case .ready: return "onboarding.v2.ready.health.status.ready"
+        }
+    }
+
+    private var firstUseHealthDetailKey: String {
+        switch firstUseHealthState {
+        case .preparing: return "onboarding.v2.ready.health.detail.preparing"
+        case .archiveBlocked: return "onboarding.v2.ready.health.detail.archive_blocked"
+        case .notRun: return "onboarding.v2.ready.health.detail.not_run"
+        case .running: return "onboarding.v2.ready.health.detail.running"
+        case .failed: return "onboarding.v2.ready.health.detail.failed"
+        case .blocked: return "onboarding.v2.ready.health.detail.blocked"
+        case .attention: return "onboarding.v2.ready.health.detail.attention"
+        case .ready: return "onboarding.v2.ready.health.detail.ready"
+        }
+    }
+
+    private var readinessPresentation: OnboardingReadinessPresentation {
+        OnboardingReadinessPresentation.resolve(firstUseHealthState)
+    }
+
+    private func runFirstUseHealthCheck(force: Bool = false) {
+        guard appState.archiveReady, !AppRuntime.disablesRuntimeServices else { return }
+        if force {
+            healthCheckService.runQuickChecks()
+        } else {
+            healthCheckService.runQuickChecksIfNeeded()
+        }
     }
 
     private func stepIndex(_ flowStep: Step) -> Int {
@@ -770,14 +1407,25 @@ struct OnboardingView: View {
     }
 
     private var stepIconName: String {
-        railIcon(for: step)
+        guard step == .ready else { return railIcon(for: step) }
+        switch firstUseHealthState {
+        case .preparing, .running: return "waveform.path.ecg"
+        case .archiveBlocked, .failed, .blocked: return "exclamationmark.triangle.fill"
+        case .notRun: return "stethoscope"
+        case .attention: return "exclamationmark.circle.fill"
+        case .ready: return "checkmark.seal"
+        }
+    }
+
+    private var stepTone: DesignSystem.StatusTone {
+        step == .ready ? firstUseHealthTone : .info
     }
 
     private var stepTitleKey: String {
         switch step {
         case .value: return "onboarding.v2.value.title"
         case .privacy: return "onboarding.v2.privacy.title"
-        case .ready: return "onboarding.v2.ready.title"
+        case .ready: return readinessPresentation.titleLocalizationKey
         }
     }
 
@@ -785,7 +1433,7 @@ struct OnboardingView: View {
         switch step {
         case .value: return "onboarding.v2.value.summary"
         case .privacy: return "onboarding.v2.privacy.summary"
-        case .ready: return "onboarding.v2.ready.summary"
+        case .ready: return readinessPresentation.summaryLocalizationKey
         }
     }
 
@@ -793,7 +1441,13 @@ struct OnboardingView: View {
         switch step {
         case .value: return "onboarding.v2.focus.value.title"
         case .privacy: return "onboarding.v2.focus.privacy.title"
-        case .ready: return "onboarding.v2.focus.ready.title"
+        case .ready:
+            switch firstUseHealthState {
+            case .ready: return "onboarding.v2.focus.ready.title"
+            case .archiveBlocked, .blocked: return "onboarding.v2.focus.ready.recovery.title"
+            case .attention: return "onboarding.v2.focus.ready.warning.title"
+            case .preparing, .notRun, .running, .failed: return "onboarding.v2.focus.ready.check.title"
+            }
         }
     }
 
@@ -801,7 +1455,13 @@ struct OnboardingView: View {
         switch step {
         case .value: return "onboarding.v2.focus.value.detail"
         case .privacy: return "onboarding.v2.focus.privacy.detail"
-        case .ready: return "onboarding.v2.focus.ready.detail"
+        case .ready:
+            switch firstUseHealthState {
+            case .ready: return "onboarding.v2.focus.ready.detail"
+            case .archiveBlocked, .blocked: return "onboarding.v2.focus.ready.recovery.detail"
+            case .attention: return "onboarding.v2.focus.ready.warning.detail"
+            case .preparing, .notRun, .running, .failed: return "onboarding.v2.focus.ready.check.detail"
+            }
         }
     }
 }

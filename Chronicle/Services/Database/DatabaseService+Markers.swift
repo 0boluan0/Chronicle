@@ -6,6 +6,11 @@
 import Foundation
 import SQLCipher
 
+enum NoteUpdateError: Error, Equatable {
+    case invalidContent
+    case changedOrMissing
+}
+
 // MARK: - Marker DAO
 
 extension DatabaseService {
@@ -56,6 +61,46 @@ extension DatabaseService {
         }
     }
 
+    func updatePointNoteInternal(
+        id: Int64,
+        expectedTimestamp: Int64,
+        expectedText: String,
+        newTimestamp: Int64,
+        newText: String
+    ) throws {
+        let sql = """
+        UPDATE Markers
+        SET timestamp = ?, text = ?
+        WHERE id = ?
+          AND timestamp = ?
+          AND text = ?;
+        """
+
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            let message = sqliteErrorMessage(db)
+            logSQLiteError(operation: "prepare", sql: sql, message: message)
+            throw DatabaseError.prepareFailed(message, sql: sql)
+        }
+        defer { sqlite3_finalize(statement) }
+
+        try bind(sql: sql, result: sqlite3_bind_int64(statement, 1, newTimestamp), detail: "new_timestamp")
+        try bindText(statement, index: 2, value: newText, sql: sql, detail: "new_text")
+        try bind(sql: sql, result: sqlite3_bind_int64(statement, 3, id), detail: "id")
+        try bind(sql: sql, result: sqlite3_bind_int64(statement, 4, expectedTimestamp), detail: "expected_timestamp")
+        try bindText(statement, index: 5, value: expectedText, sql: sql, detail: "expected_text")
+
+        let stepResult = sqlite3_step(statement)
+        guard stepResult == SQLITE_DONE else {
+            let message = sqliteErrorMessage(db)
+            logSQLiteError(operation: "step", sql: sql, message: message)
+            throw DatabaseError.stepFailed(message, sql: sql)
+        }
+        guard sqliteChanges() == 1 else {
+            throw NoteUpdateError.changedOrMissing
+        }
+    }
+
     func insertMarkerSpanInternal(startTime: Int64, text: String) throws -> Int64 {
         let sql = """
         INSERT INTO MarkerSpans (start_time, end_time, text)
@@ -100,6 +145,69 @@ extension DatabaseService {
             let message = sqliteErrorMessage(db)
             logSQLiteError(operation: "step", sql: sql, message: message)
             throw DatabaseError.stepFailed(message, sql: sql)
+        }
+    }
+
+    func updateIntervalNoteInternal(
+        id: Int64,
+        expectedStartTime: Int64,
+        expectedEndTime: Int64?,
+        expectedText: String,
+        newStartTime: Int64,
+        newEndTime: Int64?,
+        newText: String
+    ) throws {
+        let sql = """
+        UPDATE MarkerSpans
+        SET start_time = ?, end_time = ?, text = ?
+        WHERE id = ?
+          AND start_time = ?
+          AND text = ?
+          AND (
+              (end_time IS NULL AND ? IS NULL)
+              OR end_time = ?
+          );
+        """
+
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            let message = sqliteErrorMessage(db)
+            logSQLiteError(operation: "prepare", sql: sql, message: message)
+            throw DatabaseError.prepareFailed(message, sql: sql)
+        }
+        defer { sqlite3_finalize(statement) }
+
+        try bind(sql: sql, result: sqlite3_bind_int64(statement, 1, newStartTime), detail: "new_start_time")
+        try bindMarkerNullableInt64(statement, index: 2, value: newEndTime, sql: sql, detail: "new_end_time")
+        try bindText(statement, index: 3, value: newText, sql: sql, detail: "new_text")
+        try bind(sql: sql, result: sqlite3_bind_int64(statement, 4, id), detail: "id")
+        try bind(sql: sql, result: sqlite3_bind_int64(statement, 5, expectedStartTime), detail: "expected_start_time")
+        try bindText(statement, index: 6, value: expectedText, sql: sql, detail: "expected_text")
+        try bindMarkerNullableInt64(statement, index: 7, value: expectedEndTime, sql: sql, detail: "expected_end_time_null_check")
+        try bindMarkerNullableInt64(statement, index: 8, value: expectedEndTime, sql: sql, detail: "expected_end_time")
+
+        let stepResult = sqlite3_step(statement)
+        guard stepResult == SQLITE_DONE else {
+            let message = sqliteErrorMessage(db)
+            logSQLiteError(operation: "step", sql: sql, message: message)
+            throw DatabaseError.stepFailed(message, sql: sql)
+        }
+        guard sqliteChanges() == 1 else {
+            throw NoteUpdateError.changedOrMissing
+        }
+    }
+
+    private func bindMarkerNullableInt64(
+        _ statement: OpaquePointer?,
+        index: Int32,
+        value: Int64?,
+        sql: String,
+        detail: String
+    ) throws {
+        if let value {
+            try bind(sql: sql, result: sqlite3_bind_int64(statement, index, value), detail: detail)
+        } else {
+            try bind(sql: sql, result: sqlite3_bind_null(statement, index), detail: detail)
         }
     }
 

@@ -5,20 +5,98 @@
 //  Created by Chronicle on 2026/2/4.
 //
 
+import Foundation
 import SwiftUI
+
+nonisolated enum QuickMarkerSubmissionIntent: Equatable, Sendable {
+    case captureDraft
+    case auxiliarySpanStop
+}
+
+nonisolated struct QuickMarkerSubmissionTicket: Equatable, Sendable {
+    let id: UUID
+    let intent: QuickMarkerSubmissionIntent
+    let submittedText: String
+    let presentationGeneration: UInt64
+}
+
+nonisolated struct QuickMarkerSubmissionCompletionEffect: Equatable, Sendable {
+    let clearsDraft: Bool
+    let closesPresentation: Bool
+    let announcesMarkerChange: Bool
+}
+
+/// Keeps one capture write in flight and binds its completion to the panel presentation that
+/// started it. Auxiliary actions (such as stopping a running focus span) must never consume the
+/// text currently being drafted in the composer.
+nonisolated struct QuickMarkerSubmissionState: Equatable, Sendable {
+    private(set) var presentationGeneration: UInt64 = 0
+    private(set) var activeTicket: QuickMarkerSubmissionTicket?
+
+    var isSubmitting: Bool {
+        activeTicket != nil
+    }
+
+    mutating func advancePresentation() {
+        presentationGeneration &+= 1
+    }
+
+    mutating func begin(
+        intent: QuickMarkerSubmissionIntent,
+        text: String,
+        id: UUID = UUID()
+    ) -> QuickMarkerSubmissionTicket? {
+        guard activeTicket == nil else { return nil }
+        let ticket = QuickMarkerSubmissionTicket(
+            id: id,
+            intent: intent,
+            submittedText: text,
+            presentationGeneration: presentationGeneration
+        )
+        activeTicket = ticket
+        return ticket
+    }
+
+    mutating func finish(
+        ticket: QuickMarkerSubmissionTicket,
+        outcome: QuickMarkerSubmissionOutcome,
+        currentDraft: String
+    ) -> QuickMarkerSubmissionCompletionEffect? {
+        guard activeTicket?.id == ticket.id else { return nil }
+        activeTicket = nil
+
+        let changedMarkers = outcome != .noChange
+        let currentText = currentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let clearsDraft = changedMarkers
+            && ticket.intent == .captureDraft
+            && currentText == ticket.submittedText
+        return QuickMarkerSubmissionCompletionEffect(
+            clearsDraft: clearsDraft,
+            closesPresentation: clearsDraft
+                && ticket.presentationGeneration == presentationGeneration,
+            announcesMarkerChange: changedMarkers
+        )
+    }
+
+    mutating func fail(ticket: QuickMarkerSubmissionTicket) -> Bool {
+        guard activeTicket?.id == ticket.id else { return false }
+        activeTicket = nil
+        return true
+    }
+}
 
 struct QuickMarkerEntryView: View {
     @EnvironmentObject private var appState: AppState
     @ObservedObject private var reportSettings = ReportSettings.shared
-    @AppStorage("dashboard.selectedSection") private var selectedDashboardSectionRaw = DashboardView.Section.defaultSelection.rawValue
 
     @State private var markerText = ""
-    @State private var isSubmitting = false
+    @State private var submissionState = QuickMarkerSubmissionState()
     @State private var suggestions: [QuickMarkerSuggestion] = []
     @State private var openSpan: MarkerSpanRow?
     @State private var lastSubmitAt: Date?
     @State private var statusMessage: String?
     @State private var statusIsError = false
+    @State private var statusOutcome: QuickMarkerSubmissionOutcome?
     @FocusState private var isFocused: Bool
 
     let timestampProvider: () -> Date
@@ -27,6 +105,10 @@ struct QuickMarkerEntryView: View {
     let onDraftChange: ((String) -> Void)?
     let onSubmit: (() -> Void)?
     let onCancel: (() -> Void)?
+
+    private var isSubmitting: Bool {
+        submissionState.isSubmitting
+    }
 
     init(
         timestampProvider: @escaping () -> Date,
@@ -48,6 +130,8 @@ struct QuickMarkerEntryView: View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
             captureTypeControls
 
+            statusFeedbackView
+
             activeFocusReminderView
 
             captureComposer
@@ -57,8 +141,6 @@ struct QuickMarkerEntryView: View {
             if appState.quickMarkerMode == .interval {
                 intervalStatusView
             }
-
-            statusFeedbackView
 
             recentMarkersSection
 
@@ -77,6 +159,7 @@ struct QuickMarkerEntryView: View {
             }
         }
         .onAppear {
+            submissionState.advancePresentation()
             deferStateUpdate {
                 if markerText.isEmpty, let last = appState.quickMarkerLastText, !last.isEmpty {
                     markerText = last
@@ -85,12 +168,14 @@ struct QuickMarkerEntryView: View {
                 loadOpenSpan()
                 onDraftChange?(markerText)
                 TelemetryService.shared.increment("quick_marker_opened")
-                if autoFocus {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                        isFocused = true
-                    }
-                }
+                requestAutoFocus()
             }
+        }
+        .onReceive(
+            NotificationCenter.default.publisher(for: .chronicleQuickMarkerPanelDidPresent)
+        ) { _ in
+            submissionState.advancePresentation()
+            requestAutoFocus()
         }
         .onChange(of: markerText) { _, newValue in
             onDraftChange?(newValue)
@@ -98,6 +183,14 @@ struct QuickMarkerEntryView: View {
         .onChange(of: appState.quickMarkerMode) { _, _ in
             loadSuggestions()
             loadOpenSpan()
+        }
+    }
+
+    private func requestAutoFocus() {
+        guard autoFocus else { return }
+        isFocused = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            isFocused = true
         }
     }
 
@@ -116,6 +209,7 @@ struct QuickMarkerEntryView: View {
                 intervalActionSelector
             }
         }
+        .disabled(isSubmitting)
         .accessibilityIdentifier("quickMarker.captureControls")
     }
 
@@ -212,10 +306,11 @@ struct QuickMarkerEntryView: View {
                     .foregroundColor(DesignSystem.Colors.secondaryText)
             }
 
-            Picker("", selection: quickMarkerModeSelection) {
+            Picker(L("quick_marker.capture.mode_label"), selection: quickMarkerModeSelection) {
                 Text(L("quick_marker.mode.point")).tag(QuickMarkerMode.point)
                 Text(L("quick_marker.mode.interval")).tag(QuickMarkerMode.interval)
             }
+            .labelsHidden()
             .pickerStyle(.segmented)
             .tint(DesignSystem.Colors.accentSkyBlue)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -258,11 +353,12 @@ struct QuickMarkerEntryView: View {
                     .foregroundColor(DesignSystem.Colors.secondaryText)
             }
 
-            Picker("", selection: quickMarkerActionSelection) {
+            Picker(L("quick_marker.capture.action_label"), selection: quickMarkerActionSelection) {
                 ForEach(QuickMarkerAction.allCases) { action in
                     Text(L(actionTitleKey(for: action))).tag(action)
                 }
             }
+            .labelsHidden()
             .pickerStyle(.segmented)
             .tint(DesignSystem.Colors.accentSkyBlue)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -354,6 +450,7 @@ struct QuickMarkerEntryView: View {
                 .font(DesignSystem.Typography.body)
                 .lineLimit(1...4)
                 .focused($isFocused)
+                .disabled(isSubmitting)
                 .onSubmit { submit() }
                 .accessibilityIdentifier("quickMarker.text")
 
@@ -447,6 +544,7 @@ struct QuickMarkerEntryView: View {
                 .foregroundStyle(DesignSystem.Colors.secondaryText)
         }
         .buttonStyle(.plain)
+        .disabled(isSubmitting)
         .help(L("quick_marker.action.clear_input"))
         .accessibilityLabel(L("quick_marker.action.clear_input"))
         .accessibilityIdentifier("quickMarker.clearText")
@@ -459,7 +557,7 @@ struct QuickMarkerEntryView: View {
 
     private var captureComposerHeaderCopy: some View {
         HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-            IconWell(systemImage: modeIconName, tone: modeTone, accessibilityLabel: L(modeHeadlineKey))
+            IconWell(systemImage: modeIconName, tone: modeTone)
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(L(modeHeadlineKey))
@@ -485,6 +583,7 @@ struct QuickMarkerEntryView: View {
             RowSurface(tone: statusFeedbackTone, isHovering: false) {
                 statusFeedbackContent(statusMessage)
             }
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("quickMarker.status")
         }
     }
@@ -509,16 +608,17 @@ struct QuickMarkerEntryView: View {
     private var statusFeedbackAction: some View {
         if statusIsError {
             quickMarkerHealthButton
-        } else if onCancel != nil {
+        } else if statusOutcome != .noChange, onCancel != nil {
             quickMarkerSuccessActions
         }
     }
 
     private var quickMarkerSuccessActions: some View {
         ActionButtonStack {
-            quickMarkerOpenTimelineButton
+            quickMarkerOpenNotesButton
             quickMarkerDailyLogButton
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("quickMarker.status.actions")
     }
 
@@ -526,8 +626,7 @@ struct QuickMarkerEntryView: View {
         HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
             IconWell(
                 systemImage: statusFeedbackIconName,
-                tone: statusFeedbackTone,
-                accessibilityLabel: L(statusFeedbackTitleKey)
+                tone: statusFeedbackTone
             )
 
             VStack(alignment: .leading, spacing: 4) {
@@ -548,18 +647,24 @@ struct QuickMarkerEntryView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("quickMarker.status.message")
     }
 
     private var statusFeedbackTone: DesignSystem.StatusTone {
-        statusIsError ? .critical : .success
+        if statusIsError { return .critical }
+        return statusOutcome == .noChange ? .neutral : .success
     }
 
     private var statusFeedbackTitleKey: String {
-        statusIsError ? "quick_marker.status.error_title" : "quick_marker.status.saved_title"
+        if statusIsError { return "quick_marker.status.error_title" }
+        return statusOutcome == .noChange
+            ? "quick_marker.status.no_change_title"
+            : "quick_marker.status.saved_title"
     }
 
     private var statusFeedbackIconName: String {
-        statusIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"
+        if statusIsError { return "exclamationmark.triangle.fill" }
+        return statusOutcome == .noChange ? "minus.circle" : "checkmark.circle.fill"
     }
 
     private var quickMarkerHealthButton: some View {
@@ -574,19 +679,17 @@ struct QuickMarkerEntryView: View {
         .accessibilityIdentifier("quickMarker.openHealth")
     }
 
-    private var quickMarkerOpenTimelineButton: some View {
+    private var quickMarkerOpenNotesButton: some View {
         Button {
-            appState.selectedDate = Date()
-            selectedDashboardSectionRaw = DashboardView.Section.timeline.rawValue
-            AppWindowRouter.shared.openDashboard(destination: .timeline)
+            AppWindowRouter.shared.openDashboard(destination: .notes)
             onCancel?()
         } label: {
-            quickMarkerActionLabel(L("quick_marker.status.open_timeline"), systemImage: "clock")
+            quickMarkerActionLabel(L("quick_marker.status.open_notes"), systemImage: "note.text")
         }
         .buttonStyle(.bordered)
         .controlSize(.mini)
         .frame(maxWidth: .infinity)
-        .accessibilityIdentifier("quickMarker.openTimeline")
+        .accessibilityIdentifier("quickMarker.openNotes")
     }
 
     private var quickMarkerDailyLogButton: some View {
@@ -606,7 +709,6 @@ struct QuickMarkerEntryView: View {
             AppWindowRouter.shared.openDashboard(destination: .integrations)
         } else {
             appState.selectedDate = Date()
-            selectedDashboardSectionRaw = DashboardView.Section.integrations.rawValue
             AppWindowRouter.shared.openDashboard(destination: .integrations)
         }
         onCancel?()
@@ -1292,13 +1394,17 @@ struct QuickMarkerEntryView: View {
            Date().timeIntervalSince(lastSubmit) < 0.5 {
             return
         }
+        guard let ticket = submissionState.begin(
+            intent: .captureDraft,
+            text: trimmed
+        ) else { return }
         lastSubmitAt = Date()
-        isSubmitting = true
 
         let now = timestampProvider()
         appState.quickMarkerLastText = trimmed
         statusMessage = nil
         statusIsError = false
+        statusOutcome = nil
 
         QuickMarkerService.shared.submit(
             text: trimmed,
@@ -1307,40 +1413,55 @@ struct QuickMarkerEntryView: View {
             at: now,
             source: triggerSource
         ) { result in
-            handleResult(result)
+            handleResult(result, ticket: ticket)
         }
     }
 
-    private func handleResult(_ result: Result<QuickMarkerSubmissionOutcome, Error>) {
-        let outcome = try? result.get()
-        let shouldRefresh = outcome != nil
-        let didChangeMarkers = outcome != nil && outcome != .noChange
-
+    private func handleResult(
+        _ result: Result<QuickMarkerSubmissionOutcome, Error>,
+        ticket: QuickMarkerSubmissionTicket
+    ) {
         deferStateUpdate {
             switch result {
             case .success(let outcome):
+                guard let effect = self.submissionState.finish(
+                    ticket: ticket,
+                    outcome: outcome,
+                    currentDraft: self.markerText
+                ) else { return }
                 self.statusMessage = self.statusText(for: outcome)
                 self.statusIsError = false
-                if outcome != .noChange {
+                self.statusOutcome = outcome
+                if effect.clearsDraft {
                     self.markerText = ""
+                }
+                if outcome == .noChange {
+                    self.lastSubmitAt = nil
                 }
                 self.loadSuggestions()
                 self.loadOpenSpan()
+                if effect.announcesMarkerChange, !AppRuntime.isUITestMode {
+                    NotificationCenter.default.post(
+                        name: ActivityTracker.didRecordSessionNotification,
+                        object: nil
+                    )
+                }
+                if effect.closesPresentation, !AppRuntime.isUITestMode {
+                    self.onSubmit?()
+                }
             case .failure(let error):
-                AppLogger.log("Quick marker failed: \(error.localizedDescription)", category: "ui")
+                guard self.submissionState.fail(ticket: ticket) else { return }
+                let safeMessage = UserFacingErrorMessage.loggedMessage(
+                    for: error,
+                    context: "Save quick note or focus block failed",
+                    category: "db"
+                )
                 self.statusMessage = L("quick_marker.status.save_failed")
                 self.statusIsError = true
-                self.appState.lastDbErrorMessage = error.localizedDescription
-            }
-            self.isSubmitting = false
-        }
-
-        if shouldRefresh, !AppRuntime.isUITestMode {
-            DispatchQueue.main.async {
-                if didChangeMarkers {
-                    NotificationCenter.default.post(name: ActivityTracker.didRecordSessionNotification, object: nil)
-                }
-                self.onSubmit?()
+                self.statusOutcome = nil
+                self.appState.lastDbErrorMessage = safeMessage
+                // A failed write remains a draft and can be retried immediately.
+                self.lastSubmitAt = nil
             }
         }
     }
@@ -1432,16 +1553,19 @@ struct QuickMarkerEntryView: View {
     }
 
     private func stopOpenSpan(_ span: MarkerSpanRow) {
-        guard !isSubmitting else { return }
-        isSubmitting = true
+        guard let ticket = submissionState.begin(
+            intent: .auxiliarySpanStop,
+            text: span.text
+        ) else { return }
         statusMessage = nil
         statusIsError = false
+        statusOutcome = nil
         QuickMarkerService.shared.submitInterval(
             text: span.text,
             at: timestampProvider(),
             action: .stop
         ) { result in
-            self.handleResult(result)
+            self.handleResult(result, ticket: ticket)
         }
     }
 

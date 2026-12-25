@@ -22,7 +22,17 @@ Data lives under Application Support:
 - Main DB: SQLCipher-encrypted `activity.sqlite`; database pages in its WAL are encrypted, while the SHM side file contains coordination metadata
 - Database key: a random 256-bit Keychain item marked `AfterFirstUnlockThisDeviceOnly`; it is cached only in app memory while Chronicle runs and is not synchronized to another device
 
-The encrypted Chronicle archive is the in-app source of truth. An Application Support backup is readable only for the same user on the same Mac while the matching Keychain item is still present. Copying just `activity.sqlite` or the Application Support folder to another Mac is not a supported restore path, and Chronicle does not yet provide portable encrypted-archive export/import.
+The encrypted Chronicle archive is the in-app source of truth. An Application Support backup is readable only for the same user on the same Mac while the matching Keychain item is still present. Copying just `activity.sqlite` or the Application Support folder to another Mac is not a supported restore path. For cross-Mac recovery, **Preferences → Privacy → Portable encrypted archive** creates a complete passphrase-keyed `.chroniclearchive`; Chronicle does not retain the passphrase. After a portable copy is fully verified and synchronized, Chronicle remembers only its opaque installation/revision identifiers and verification time in local preferences. The Privacy status can therefore say whether newer database content exists, but it does not save or scan for the file path and cannot claim that the copy still exists or that its passphrase remains available.
+
+Restore verifies the selected encrypted archive's password, format, known schema, relationships, SQLCipher integrity, SQLite integrity, and exact encrypted source snapshot before opening or stopping the live database. It shows creation time, history range, and coarse content counts for review; replacement requires a separate acknowledgement and explicit destructive click. Verification, candidate preparation, runtime shutdown, and commit appear as distinct in-progress phases. The destination candidate receives a new random installation identity and is bound to a durable receipt by both that identity and its encrypted SHA-256. Healthy replacement and unavailable recovery share the same owner-only staging, exact-inode claim, formal receipt, atomic install, and restart-convergence path. A healthy archive must reuse the key that opened it. A missing or invalid key is staged separately and is not activated until the formal receipt exists. Pre-formal interruption removes only the exact disposable state; ambiguous or unsafe state fails closed.
+
+The portable archive does not contain Keychain items, and restore preserves current settings and files already exported outside Chronicle. A healthy old database is retained under receipt-owned recovery names until the restored database completes a full normal launch and encrypted identity check; only then are those exact old files removed under an exclusive maintenance lock. Lock contention defers that cleanup without making the validated archive unavailable. When recovery replaces an unreadable local archive, Chronicle retains the prior database and side files for support or rollback until Wipe Data removes them.
+
+## Startup recovery and diagnostics
+
+If the encrypted archive fails startup validation, Chronicle presents a dedicated recovery window before Chronicle local defaults, AppState, activity capture, or background services are initialized. It offers Retry, Export Startup Diagnostics, Quit, and—only after fresh wipe-intent and lifecycle-lock checks—portable-archive recovery. Startup recovery keeps the portable passphrase only in memory, performs the same read-only inspection and source binding as Privacy restore, requires explicit acknowledgement before replacement, and quits Chronicle after a successful install.
+
+Startup diagnostics use a fixed JSON allowlist: generation time, Chronicle version/build/bundle identifier, macOS version, sandbox status, a safe failure-stage code, attempt count, and available recovery options. They do not contain filesystem paths, usernames, keys, archive content, observed app names, observed application bundle IDs, window titles, notes, or work-block titles. Chronicle creates a new owner-only (`0600`) regular file at the location you choose and refuses an existing entry or symbolic link. Nothing is sent automatically; like every exported diagnostic, the JSON is plaintext and under your control after creation.
 
 ## Network behavior
 
@@ -32,13 +42,21 @@ The encrypted Chronicle archive is the in-app source of truth. An Application Su
 
 ## Permissions
 
-## Accessibility
+### Global Quick Note shortcut
+
+The optional global Quick Note shortcut is registered locally with macOS and does not require Accessibility permission. Chronicle receives only the configured shortcut activation. The recorder in Preferences → General listens for the next shortcut combination only while its “Press shortcut…” state is visible; it does not store subsequent typing or act as a general key logger. The shortcut can be changed, disabled, or restored to ⌥⌘M. If another app already owns a replacement combination, Chronicle keeps the previous working shortcut when possible and reports the conflict in General settings and App Health.
+
+### Accessibility
 
 Used for:
 
 - Window-title capture (optional, off by default)
 
 If you do not enable window-title capture, Chronicle should work without Accessibility permission.
+
+### Idle detection
+
+Idle detection uses local macOS activity timing and does not require an additional permission. Chronicle can temporarily keep a session active while media playback is detected, while the foreground app is on your explicit keep-active list, or briefly after you return from an away period. These heuristics can make active time look higher when playback is passive. The menu-bar panel explains every current cause, retains a same-day receipt after the suppression ends or the app relaunches, and links directly to the expanded idle settings so you can review or change the rule. That receipt stores only which of the three reason types occurred, never an application name, bundle ID, window title, or duration, and resets when the local calendar day changes.
 
 ## Window titles and privacy modes
 
@@ -48,7 +66,7 @@ App-level evidence does not require Accessibility permission. When window-title 
 - Length: store only `length:N`
 - Hash: store only `sha256:...`
 
-Applications outside the allowlist remain app-level evidence and never have a window title read or stored. New captures and ad-hoc activity exports follow the selected privacy mode. A completed review is an immutable, user-confirmed snapshot: its title text does not change when the capture mode changes, and reviewed Markdown exports that exact snapshot after an explicit plaintext acknowledgement. Diagnostics contain health/configuration metadata, not app names, bundle IDs, window titles, notes, or work-block titles.
+Applications outside the allowlist remain app-level evidence and never have a window title read or stored. New captures and ad-hoc activity exports follow the selected privacy mode. A completed review is an immutable, user-confirmed snapshot: its title text does not change when the capture mode changes, and reviewed Markdown exports that exact snapshot after an explicit plaintext acknowledgement. Normal diagnostics contain health/configuration metadata, not observed app names, observed application bundle IDs, window titles, notes, or work-block titles; the smaller startup-diagnostics allowlist is documented above.
 
 ## No remote telemetry
 
@@ -72,6 +90,6 @@ In-app path:
 
 - Preferences -> Privacy -> Wipe Data
 
-This deletes current and known legacy Chronicle database files, sidecars, migration remnants, the matching Keychain database key, Chronicle's persisted local settings (including export-folder bookmarks and local usage counters), and support packages in Chronicle's current or legacy Application Support folder. The database key is deleted last. If a step fails, normal archive access remains disabled in that process while the wipe action remains available for a safe retry.
+Before the final confirmation, Chronicle offers to create a passphrase-protected portable archive and explicitly warns that removing the device-only Keychain key makes ordinary Application Support copies unreadable. Continuing deletes current and known legacy Chronicle database files, sidecars, migration and portable-recovery remnants, Chronicle's database-key service family (primary, pending, and previous/recovery items), persisted local settings (including export-folder bookmarks and local usage counters), and support packages in Chronicle's current or legacy Application Support folder. The database-key items are deleted only after app-owned local files have been removed. If a step fails, normal archive access remains disabled in that process while the wipe action remains available for a safe retry.
 
 Chronicle does not retract plaintext files you previously exported or support packages you moved elsewhere. macOS-managed permissions and Chronicle's Login Item registration also remain. This action is irreversible.

@@ -27,7 +27,7 @@ final class DashboardWindowController {
             .environmentObject(languageManager)
             let hostingController = NSHostingController(rootView: rootView)
             let window = NSWindow(contentViewController: hostingController)
-            window.title = L("dashboard.title")
+            window.title = persistedSection.windowTitle
             window.setContentSize(Self.defaultContentSize)
             window.minSize = Self.minimumContentSize
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
@@ -48,7 +48,7 @@ final class DashboardWindowController {
     }
 
     func updateTitle() {
-        window?.title = L("dashboard.title")
+        window?.title = persistedSection.windowTitle
     }
 
     func close() {
@@ -59,5 +59,11 @@ final class DashboardWindowController {
         if !window.setFrameUsingName(Self.frameAutosaveName) {
             window.center()
         }
+    }
+
+    private var persistedSection: DashboardView.Section {
+        let rawValue = AppRuntime.configuredDefaults().string(forKey: "dashboard.selectedSection")
+            ?? DashboardView.Section.defaultSelection.rawValue
+        return DashboardView.Section.validated(rawValue: rawValue)
     }
 }

@@ -188,8 +188,8 @@ fail_attestation("candidate must report app-support override use") unless candid
 schema = object(manifest["database_schema"], "database_schema")
 expected_schema = {
   "previous_migration_count" => 5,
-  "candidate_migration_count" => 11,
-  "candidate_only_table_count" => 8,
+  "candidate_migration_count" => 13,
+  "candidate_only_table_count" => 10,
   "preserved_sentinel_domains" => 7
 }.freeze
 expected_schema.each do |field, expected|

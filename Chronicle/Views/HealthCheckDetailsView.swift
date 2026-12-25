@@ -9,15 +9,21 @@ import AppKit
 import SwiftUI
 
 struct HealthCheckDetailsView: View {
+    @Environment(\.locale) private var locale
     @EnvironmentObject private var appState: AppState
     @ObservedObject private var healthCheckService = HealthCheckService.shared
+    @ObservedObject private var feedbackBundleService = FeedbackBundleService.shared
 
-    @State private var isCreatingFeedbackBundle = false
     @State private var isHeaderCloseHovering = false
     @State private var statusMessage: String?
     @State private var statusIsError = false
+    @State private var ownsFeedbackBundleCreation = false
 
     let onClose: () -> Void
+
+    private var isCreatingFeedbackBundle: Bool {
+        feedbackBundleService.isCreating
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.lg) {
@@ -38,6 +44,7 @@ struct HealthCheckDetailsView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.bottom, DesignSystem.Spacing.lg)
             }
+            .accessibilityIdentifier("selfCheck.scroll")
         }
         .padding(DesignSystem.Spacing.xl)
         .frame(
@@ -50,10 +57,17 @@ struct HealthCheckDetailsView: View {
             alignment: .topLeading
         )
         .background(DesignSystem.Colors.background)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("selfCheck.page")
         .onAppear {
             healthCheckService.runQuickChecksIfNeeded()
         }
-        .onExitCommand(perform: onClose)
+        .onExitCommand {
+            closeHealthDetails()
+        }
+        .onDisappear {
+            cancelOwnedFeedbackBundle(showStatus: false)
+        }
     }
 
     private var header: some View {
@@ -70,12 +84,13 @@ struct HealthCheckDetailsView: View {
 
             headerCloseButton
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("selfCheck.header")
     }
 
     private var headerCloseButton: some View {
         Button {
-            onClose()
+            closeHealthDetails()
         } label: {
             Image(systemName: "xmark")
                 .font(.caption.weight(.semibold))
@@ -103,7 +118,7 @@ struct HealthCheckDetailsView: View {
             IconWell(
                 systemImage: readinessIconName,
                 tone: readinessTone,
-                accessibilityLabel: L("self_check.details.title")
+                accessibilityLabel: nil
             )
 
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
@@ -112,6 +127,7 @@ struct HealthCheckDetailsView: View {
                     .foregroundColor(DesignSystem.Colors.primaryText)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("selfCheck.header.title")
 
                 Text(subtitleText)
                     .font(DesignSystem.Typography.caption)
@@ -132,6 +148,7 @@ struct HealthCheckDetailsView: View {
                 .foregroundColor(DesignSystem.Colors.secondaryText)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("selfCheck.header.headline")
         }
         .padding(.horizontal, DesignSystem.Spacing.sm)
         .padding(.vertical, 7)
@@ -157,7 +174,7 @@ struct HealthCheckDetailsView: View {
         guard let report = healthCheckService.lastReport else {
             return L("popover.self_check.not_run")
         }
-        return String(format: L("popover.self_check.checked_at"), Self.timeFormatter.string(from: report.checkedAt))
+        return String(format: L("popover.self_check.checked_at"), timeFormatter.string(from: report.checkedAt))
     }
 
     private var actionStatus: StatusMessage? {
@@ -204,11 +221,12 @@ struct HealthCheckDetailsView: View {
                 .accessibilityIdentifier("selfCheck.actions.run")
 
                 Button {
-                    AppWindowRouter.shared.open(.settings())
+                    openGeneralPreferences()
                 } label: {
                     healthActionLabel(L("actions.open_preferences"), systemImage: "gearshape")
                 }
                 .buttonStyle(.bordered)
+                .disabled(isCreatingFeedbackBundle)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("selfCheck.actions.openPreferences")
 
@@ -256,12 +274,12 @@ struct HealthCheckDetailsView: View {
                 .accessibilityIdentifier("selfCheck.actions.openAppSupport")
 
                 Button {
-                    createFeedbackBundle()
+                    toggleFeedbackBundleCreation()
                 } label: {
                     feedbackBundleActionLabel
                 }
                 .buttonStyle(.bordered)
-                .disabled(isCreatingFeedbackBundle)
+                .disabled(isCreatingFeedbackBundle && !ownsFeedbackBundleCreation)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("selfCheck.actions.createBundle")
 
@@ -296,11 +314,13 @@ struct HealthCheckDetailsView: View {
                     Text(titleKey)
                         .font(.caption.weight(.semibold))
                         .foregroundColor(DesignSystem.Colors.primaryText)
+                        .accessibilityIdentifier("\(accessibilityIdentifier).title")
 
                     Text(detailKey)
                         .font(DesignSystem.Typography.caption)
                         .foregroundColor(DesignSystem.Colors.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("\(accessibilityIdentifier).detail")
                 }
             }
 
@@ -316,6 +336,7 @@ struct HealthCheckDetailsView: View {
             RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
                 .stroke(tone.color.opacity(0.18), lineWidth: 1)
         )
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier(accessibilityIdentifier)
     }
 
@@ -331,7 +352,9 @@ struct HealthCheckDetailsView: View {
 
     @ViewBuilder
     private var feedbackBundleActionLabel: some View {
-        if isCreatingFeedbackBundle {
+        if isCreatingFeedbackBundle, ownsFeedbackBundleCreation {
+            healthActionLabel(L("self_check.details.bundle_cancel"), systemImage: "xmark.circle")
+        } else if isCreatingFeedbackBundle {
             healthProgressActionLabel(L("self_check.details.bundle_creating"))
         } else {
             healthActionLabel(L("self_check.details.bundle_create"), systemImage: "shippingbox")
@@ -441,7 +464,12 @@ struct HealthCheckDetailsView: View {
     private var readinessNextActionButtonLabel: some View {
         if readinessState == .running {
             healthProgressActionLabel(L(readinessNextActionButtonKey))
-        } else if readinessRecommendedIssueAction == .createSupportPackage && isCreatingFeedbackBundle {
+        } else if readinessRecommendedIssueAction == .createSupportPackage,
+                  isCreatingFeedbackBundle,
+                  ownsFeedbackBundleCreation {
+            healthActionLabel(L("self_check.details.bundle_cancel"), systemImage: "xmark.circle")
+        } else if readinessRecommendedIssueAction == .createSupportPackage,
+                  isCreatingFeedbackBundle {
             healthProgressActionLabel(L("self_check.details.bundle_creating"))
         } else {
             healthActionLabel(L(readinessNextActionButtonKey), systemImage: readinessNextActionButtonIconName)
@@ -756,7 +784,7 @@ struct HealthCheckDetailsView: View {
 
     private func issueActionPriority(_ action: HealthIssueAction?) -> Int {
         switch action {
-        case .grantAccessibility, .openDataFolder:
+        case .resumeTracking, .grantAccessibility, .openDataFolder, .openPendingReview:
             return 0
         case .runCheck, .openExportSettings:
             return 1
@@ -981,6 +1009,18 @@ struct HealthCheckDetailsView: View {
             )
         }
 
+        if message.contains("activity capture is paused") {
+            return HealthIssuePresentation(
+                titleKey: "self_check.details.issue.capture_paused_title",
+                detailKey: "self_check.details.issue.capture_paused_detail",
+                systemImage: "pause.circle.fill",
+                tone: .warning,
+                severityText: severityText,
+                accessibilitySuffix: "capturePaused",
+                action: .resumeTracking
+            )
+        }
+
         if message.contains("activity tracker") {
             return HealthIssuePresentation(
                 titleKey: "self_check.details.issue.tracker_title",
@@ -993,6 +1033,30 @@ struct HealthCheckDetailsView: View {
             )
         }
 
+        if message.contains("captured activity could not be saved") {
+            return HealthIssuePresentation(
+                titleKey: "self_check.details.issue.capture_failure_title",
+                detailKey: "self_check.details.issue.capture_failure_detail",
+                systemImage: "externaldrive.badge.xmark",
+                tone: .critical,
+                severityText: severityText,
+                accessibilitySuffix: "captureFailure",
+                action: .createSupportPackage
+            )
+        }
+
+        if message.contains("capture writes are delayed") {
+            return HealthIssuePresentation(
+                titleKey: "self_check.details.issue.capture_delay_title",
+                detailKey: "self_check.details.issue.capture_delay_detail",
+                systemImage: "hourglass",
+                tone: .warning,
+                severityText: severityText,
+                accessibilitySuffix: "captureDelay",
+                action: .createSupportPackage
+            )
+        }
+
         if message.contains("accessibility permission") {
             return HealthIssuePresentation(
                 titleKey: "self_check.details.issue.permission_title",
@@ -1002,6 +1066,42 @@ struct HealthCheckDetailsView: View {
                 severityText: severityText,
                 accessibilitySuffix: "permission",
                 action: .grantAccessibility
+            )
+        }
+
+        if message.contains("global quick note shortcut") {
+            return HealthIssuePresentation(
+                titleKey: "self_check.details.issue.shortcut_title",
+                detailKey: "self_check.details.issue.shortcut_detail",
+                systemImage: "keyboard",
+                tone: .warning,
+                severityText: severityText,
+                accessibilitySuffix: "shortcut",
+                action: .openPreferences
+            )
+        }
+
+        if message.contains("daily export folder failed") {
+            return HealthIssuePresentation(
+                titleKey: "self_check.details.issue.daily_export_unavailable_title",
+                detailKey: "self_check.details.issue.daily_export_unavailable_detail",
+                systemImage: "folder.badge.questionmark",
+                tone: .warning,
+                severityText: severityText,
+                accessibilitySuffix: "dailyExportUnavailable",
+                action: .openExportSettings
+            )
+        }
+
+        if message.contains("weekly export folder failed") {
+            return HealthIssuePresentation(
+                titleKey: "self_check.details.issue.weekly_export_unavailable_title",
+                detailKey: "self_check.details.issue.weekly_export_unavailable_detail",
+                systemImage: "folder.badge.questionmark",
+                tone: .warning,
+                severityText: severityText,
+                accessibilitySuffix: "weeklyExportUnavailable",
+                action: .openExportSettings
             )
         }
 
@@ -1038,6 +1138,30 @@ struct HealthCheckDetailsView: View {
                 severityText: severityText,
                 accessibilitySuffix: "markers",
                 action: .createSupportPackage
+            )
+        }
+
+        if message.contains("pending work blocks exist before the latest review checkpoint") {
+            return HealthIssuePresentation(
+                titleKey: "self_check.details.issue.database_title",
+                detailKey: "self_check.details.issue.database_detail",
+                systemImage: "cylinder.split.1x2",
+                tone: .critical,
+                severityText: severityText,
+                accessibilitySuffix: "pendingBeforeCheckpoint",
+                action: .createSupportPackage
+            )
+        }
+
+        if message.contains("pending work blocks overlap") {
+            return HealthIssuePresentation(
+                titleKey: "self_check.details.issue.pending_overlap_title",
+                detailKey: "self_check.details.issue.pending_overlap_detail",
+                systemImage: "rectangle.3.group.bubble.left",
+                tone: .critical,
+                severityText: severityText,
+                accessibilitySuffix: "pendingOverlap",
+                action: .openPendingReview
             )
         }
 
@@ -1111,14 +1235,22 @@ struct HealthCheckDetailsView: View {
         } label: {
             issueActionLabel(action)
         }
-        .disabled(action == .createSupportPackage && isCreatingFeedbackBundle)
+        .disabled(
+            action == .createSupportPackage
+                && isCreatingFeedbackBundle
+                && !ownsFeedbackBundleCreation
+        )
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("selfCheck.issue.action.\(action.accessibilitySuffix)")
     }
 
     @ViewBuilder
     private func issueActionLabel(_ action: HealthIssueAction) -> some View {
-        if action == .createSupportPackage && isCreatingFeedbackBundle {
+        if action == .createSupportPackage,
+           isCreatingFeedbackBundle,
+           ownsFeedbackBundleCreation {
+            healthActionLabel(L("self_check.details.bundle_cancel"), systemImage: "xmark.circle")
+        } else if action == .createSupportPackage, isCreatingFeedbackBundle {
             healthProgressActionLabel(L("self_check.details.bundle_creating"))
         } else {
             healthActionLabel(L(action.titleKey), systemImage: action.systemImage)
@@ -1129,17 +1261,24 @@ struct HealthCheckDetailsView: View {
         switch action {
         case .runCheck:
             healthCheckService.runQuickChecks()
+        case .resumeTracking:
+            ActivityTracker.shared.requestTrackingPausedState(false)
+            DispatchQueue.main.async {
+                healthCheckService.runQuickChecks()
+            }
         case .openPreferences:
-            AppWindowRouter.shared.open(.settings())
+            openGeneralPreferences()
         case .openExportSettings:
             AppWindowRouter.shared.openDashboard(destination: .integrations)
+        case .openPendingReview:
+            AppWindowRouter.shared.openDashboard(destination: .pendingReview)
         case .grantAccessibility:
             _ = AccessibilityPermissionManager.shared.requestPermission(prompt: true)
             AccessibilityPermissionManager.shared.syncAppState(appState)
         case .openDataFolder:
             openAppSupportFolder()
         case .createSupportPackage:
-            createFeedbackBundle()
+            toggleFeedbackBundleCreation()
         }
     }
 
@@ -1316,39 +1455,76 @@ struct HealthCheckDetailsView: View {
 
     private func openAppSupportFolder() {
         let folderURL = URL(fileURLWithPath: DatabaseService.shared.databasePath).deletingLastPathComponent()
-        _ = NSWorkspace.shared.open(folderURL)
-        statusMessage = String(format: L("self_check.details.opened_folder"), folderURL.path)
-        statusIsError = false
+        let opened = NSWorkspace.shared.open(folderURL)
+        statusMessage = opened
+            ? String(format: L("self_check.details.opened_folder"), folderURL.path)
+            : String(format: L("support.status.open_failed_path"), folderURL.path)
+        statusIsError = !opened
+    }
+
+    private func toggleFeedbackBundleCreation() {
+        if isCreatingFeedbackBundle {
+            cancelOwnedFeedbackBundle(showStatus: true)
+        } else {
+            createFeedbackBundle()
+        }
     }
 
     private func createFeedbackBundle() {
-        guard !isCreatingFeedbackBundle else { return }
-        statusMessage = L("self_check.details.bundle_creating")
-        statusIsError = false
-        isCreatingFeedbackBundle = true
-        FeedbackBundleService.shared.createBundle { result in
-            DispatchQueue.main.async {
-                self.isCreatingFeedbackBundle = false
-                switch result {
-                case .success(let bundle):
-                    _ = NSWorkspace.shared.open(bundle.folderURL)
-                    self.statusMessage = String(format: L("self_check.details.bundle_created"), bundle.folderURL.path)
+        guard !feedbackBundleService.isCreating else { return }
+        let started = feedbackBundleService.createBundle { result in
+            self.ownsFeedbackBundleCreation = false
+            switch result {
+            case .success(let bundle):
+                let opened = NSWorkspace.shared.open(bundle.folderURL)
+                self.statusMessage = opened
+                    ? String(format: L("self_check.details.bundle_created"), bundle.folderURL.path)
+                    : String(format: L("support.status.saved_but_open_failed"), bundle.folderURL.path)
+                self.statusIsError = !opened
+            case .failure(let error):
+                if error as? FeedbackBundleError == .cancelled {
+                    self.statusMessage = L("self_check.details.bundle_cancelled")
                     self.statusIsError = false
-                case .failure(let error):
-                    self.statusMessage = String(format: L("self_check.details.bundle_failed"), error.localizedDescription)
-                    self.statusIsError = true
+                    return
                 }
+                self.statusMessage = UserFacingErrorMessage.loggedFormattedMessage(
+                    for: error,
+                    formatKey: "self_check.details.bundle_failed",
+                    context: "Create health-check feedback bundle failed",
+                    category: "support"
+                )
+                self.statusIsError = true
             }
         }
+        guard started else { return }
+        ownsFeedbackBundleCreation = true
+        statusMessage = L("self_check.details.bundle_creating")
+        statusIsError = false
+    }
+
+    private func cancelOwnedFeedbackBundle(showStatus: Bool) {
+        guard ownsFeedbackBundleCreation else { return }
+        guard feedbackBundleService.cancelBundleCreation() else {
+            ownsFeedbackBundleCreation = false
+            return
+        }
+        ownsFeedbackBundleCreation = false
+        if showStatus {
+            statusMessage = L("self_check.details.bundle_cancelled")
+            statusIsError = false
+        }
+    }
+
+    private func closeHealthDetails() {
+        cancelOwnedFeedbackBundle(showStatus: false)
+        onClose()
     }
 
     private func copySummaryToClipboard() {
         let summaryText = supportSummaryText()
-
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(summaryText, forType: .string)
-        statusMessage = L("self_check.details.copied")
-        statusIsError = false
+        let copied = ClipboardService.copy(summaryText)
+        statusMessage = L(copied ? "self_check.details.copied" : "status.clipboard_copy_failed")
+        statusIsError = !copied
     }
 
     private func supportSummaryText() -> String {
@@ -1361,8 +1537,11 @@ struct HealthCheckDetailsView: View {
         if healthCheckService.isRunning {
             lines.append("")
             lines.append(L("self_check.details.clipboard.running"))
+        } else if let error = healthCheckService.lastError, !error.isEmpty {
+            lines.append("")
+            lines.append("\(L("self_check.details.clipboard.error")): \(error)")
         } else if let report = healthCheckService.lastReport {
-            lines.append("\(L("self_check.details.clipboard.checked_at")): \(Self.timeFormatter.string(from: report.checkedAt))")
+            lines.append("\(L("self_check.details.clipboard.checked_at")): \(timeFormatter.string(from: report.checkedAt))")
             lines.append("")
             lines.append(L("self_check.details.clipboard.issues"))
             if report.issues.isEmpty {
@@ -1401,9 +1580,6 @@ struct HealthCheckDetailsView: View {
                     lines.append("- \(key): \(report.metrics[key] ?? "")")
                 }
             }
-        } else if let error = healthCheckService.lastError, !error.isEmpty {
-            lines.append("")
-            lines.append("\(L("self_check.details.clipboard.error")): \(error)")
         } else {
             lines.append("")
             lines.append(L("self_check.details.clipboard.not_checked"))
@@ -1413,6 +1589,13 @@ struct HealthCheckDetailsView: View {
     }
 
     private func performReadinessNextAction() {
+        if isCreatingFeedbackBundle {
+            if readinessRecommendedIssueAction == .createSupportPackage,
+               ownsFeedbackBundleCreation {
+                cancelOwnedFeedbackBundle(showStatus: true)
+            }
+            return
+        }
         switch readinessState {
         case .notRun, .failed:
             healthCheckService.runQuickChecks()
@@ -1422,11 +1605,17 @@ struct HealthCheckDetailsView: View {
             if let action = readinessRecommendedIssueAction {
                 performIssueAction(action)
             } else {
-                AppWindowRouter.shared.open(.settings())
+                openGeneralPreferences()
             }
         case .ready:
             onClose()
         }
+    }
+
+    private func openGeneralPreferences() {
+        guard !isCreatingFeedbackBundle else { return }
+        onClose()
+        AppWindowRouter.shared.open(.settings(.general))
     }
 
     private enum ReadinessState {
@@ -1491,7 +1680,11 @@ struct HealthCheckDetailsView: View {
         if readinessState == .running {
             return true
         }
-        return readinessRecommendedIssueAction == .createSupportPackage && isCreatingFeedbackBundle
+        if isCreatingFeedbackBundle {
+            return readinessRecommendedIssueAction != .createSupportPackage
+                || !ownsFeedbackBundleCreation
+        }
+        return false
     }
 
     private var readinessRecommendedIssueAction: HealthIssueAction? {
@@ -1656,7 +1849,7 @@ struct HealthCheckDetailsView: View {
             return L("self_check.details.support_brief.last_failed")
         }
         if let report = healthCheckService.lastReport {
-            return Self.timeFormatter.string(from: report.checkedAt)
+            return timeFormatter.string(from: report.checkedAt)
         }
         return L("self_check.details.support_brief.not_checked")
     }
@@ -1713,6 +1906,8 @@ struct HealthCheckDetailsView: View {
         let dataQualityReady = metricInt("activities_end_time_null", in: metrics) == 0
             && metricInt("activities_invalid_range", in: metrics) == 0
             && metricInt("activities_overlap_sample", in: metrics) == 0
+            && metricInt("pending_work_blocks_overlap", in: metrics) == 0
+            && metricInt("pending_work_blocks_before_checkpoint", in: metrics) == 0
             && metricInt("rawevents_out_of_order", in: metrics) == 0
 
         let titleCaptureEnabled = metricBool("window_title_capture_enabled", in: metrics)
@@ -1721,9 +1916,88 @@ struct HealthCheckDetailsView: View {
 
         let autoDailyEnabled = metricBool("auto_daily_export_enabled", in: metrics)
         let autoWeeklyEnabled = metricBool("auto_weekly_export_enabled", in: metrics)
-        let dailyReady = !autoDailyEnabled || metricBool("daily_export_folder_configured", in: metrics)
-        let weeklyReady = !autoWeeklyEnabled || metricBool("weekly_export_folder_configured", in: metrics)
+        let dailyConfigured = metricBool("daily_export_folder_configured", in: metrics)
+        let weeklyConfigured = metricBool("weekly_export_folder_configured", in: metrics)
+        let dailyStatus = ReportDestinationHealthStatus(
+            rawValue: metrics["daily_export_folder_status"] ?? ""
+        ) ?? (dailyConfigured ? .verificationFailed : .notConfigured)
+        let weeklyStatus = ReportDestinationHealthStatus(
+            rawValue: metrics["weekly_export_folder_status"] ?? ""
+        ) ?? (weeklyConfigured ? .verificationFailed : .notConfigured)
+        let dailyReady = dailyStatus == .ready || (dailyStatus == .notConfigured && !autoDailyEnabled)
+        let weeklyReady = weeklyStatus == .ready || (weeklyStatus == .notConfigured && !autoWeeklyEnabled)
         let exportReady = dailyReady && weeklyReady
+        let hasConfiguredExportFolder = dailyStatus != .notConfigured || weeklyStatus != .notConfigured
+        let exportStatusText = exportReady && hasConfiguredExportFolder
+            ? L("self_check.details.evidence.exports_checked_read_only")
+            : (exportReady
+                ? L("self_check.details.evidence.ready")
+                : L("self_check.details.evidence.action_needed"))
+        let exportDetailKey: String
+        if exportReady && !hasConfiguredExportFolder {
+            exportDetailKey = "self_check.details.evidence.exports_not_configured"
+        } else {
+            exportDetailKey = exportReady
+                ? "self_check.details.evidence.exports_ready"
+                : "self_check.details.evidence.exports_attention"
+        }
+        let captureDeliveryStatus = CaptureDeliveryHealthStatus(
+            rawValue: metrics["runtime_capture_write_status"] ?? ""
+        ) ?? .notObserved
+        let captureWriteBacklog = metricInt("runtime_capture_write_backlog", in: metrics)
+        let captureWriteAverageMs = metricInt("runtime_capture_write_average_latency_ms", in: metrics)
+        let captureWriteSampleCount = metricInt("runtime_capture_write_sample_count", in: metrics)
+        let captureWriteFailureCount = metricInt("runtime_capture_write_failure_count", in: metrics)
+        let captureProjectionFailureCount = metricInt(
+            "runtime_capture_projection_failure_count",
+            in: metrics
+        )
+        let captureDeliveryFailureCount = metrics["runtime_capture_delivery_failure_count"] == nil
+            ? captureWriteFailureCount + captureProjectionFailureCount
+            : metricInt("runtime_capture_delivery_failure_count", in: metrics)
+        let todayRawEventCount = metricInt("today_raw_event_count", in: metrics)
+        let todayActivitySessionCount = metricInt("today_activity_session_count", in: metrics)
+        let todayMergedCount = metricInt("today_normalization_merged_count", in: metrics)
+        let todayDroppedCount = metricInt("today_normalization_dropped_count", in: metrics)
+        let hasCaptureReceipt = todayRawEventCount > 0 || todayActivitySessionCount > 0
+        let hasNormalizationAdjustments = todayMergedCount > 0 || todayDroppedCount > 0
+        let captureDetailKey: String
+        let captureStatusText: String
+        let captureStatusIconName: String
+        let captureTone: DesignSystem.StatusTone
+        switch captureDeliveryStatus {
+        case .notObserved:
+            captureDetailKey = "self_check.details.evidence.capture_not_observed"
+            captureStatusText = L("self_check.details.evidence.capture_waiting")
+            captureStatusIconName = "ellipsis"
+            captureTone = .neutral
+        case .healthy:
+            captureDetailKey = "self_check.details.evidence.capture_ready"
+            captureStatusText = String(
+                format: L("self_check.details.evidence.capture_saved_value"),
+                captureWriteSampleCount,
+                captureWriteAverageMs
+            )
+            captureStatusIconName = "checkmark"
+            captureTone = .success
+        case .delayed:
+            captureDetailKey = "self_check.details.evidence.capture_delayed"
+            captureStatusText = String(
+                format: L("self_check.details.evidence.capture_delayed_value"),
+                captureWriteBacklog,
+                captureWriteAverageMs
+            )
+            captureStatusIconName = "exclamationmark"
+            captureTone = .warning
+        case .failed:
+            captureDetailKey = "self_check.details.evidence.capture_failed"
+            captureStatusText = String(
+                format: L("self_check.details.evidence.capture_failed_value"),
+                captureDeliveryFailureCount
+            )
+            captureStatusIconName = "xmark"
+            captureTone = .critical
+        }
         let runtimeBacklog = metricInt("runtime_db_write_backlog", in: metrics)
             + metricInt("runtime_aggregation_backlog", in: metrics)
         let runtimeAverageMs = max(
@@ -1731,6 +2005,34 @@ struct HealthCheckDetailsView: View {
             metricInt("runtime_aggregation_average_latency_ms", in: metrics)
         )
         let runtimeReady = runtimeBacklog == 0
+        let trackingActivationExpected = metricBool("tracking_activation_expected", in: metrics)
+        let trackingRunning = metricBool("tracking_running", in: metrics)
+        let trackingPaused = metricBool("tracking_paused", in: metrics)
+        let trackingDetailKey: String
+        let trackingStatusText: String
+        let trackingStatusIconName: String
+        let trackingTone: DesignSystem.StatusTone
+        if !trackingActivationExpected {
+            trackingDetailKey = "self_check.details.evidence.tracking_pending_setup"
+            trackingStatusText = L("self_check.details.evidence.starts_after_setup")
+            trackingStatusIconName = "ellipsis"
+            trackingTone = .info
+        } else if trackingPaused {
+            trackingDetailKey = "self_check.details.evidence.tracking_paused"
+            trackingStatusText = L("self_check.details.evidence.paused")
+            trackingStatusIconName = "pause"
+            trackingTone = .warning
+        } else if trackingRunning {
+            trackingDetailKey = "self_check.details.evidence.tracking_ready"
+            trackingStatusText = L("self_check.details.evidence.ready")
+            trackingStatusIconName = "checkmark"
+            trackingTone = .success
+        } else {
+            trackingDetailKey = "self_check.details.evidence.tracking_attention"
+            trackingStatusText = L("self_check.details.evidence.action_needed")
+            trackingStatusIconName = "exclamationmark"
+            trackingTone = .critical
+        }
 
         return [
             HealthEvidenceItem(
@@ -1744,12 +2046,51 @@ struct HealthCheckDetailsView: View {
             ),
             HealthEvidenceItem(
                 titleKey: "self_check.details.evidence.tracking",
-                detailKey: metricBool("tracking_running", in: metrics) ? "self_check.details.evidence.tracking_ready" : "self_check.details.evidence.tracking_attention",
-                statusText: metricBool("tracking_running", in: metrics) ? L("self_check.details.evidence.ready") : L("self_check.details.evidence.action_needed"),
-                statusIconName: metricBool("tracking_running", in: metrics) ? "checkmark" : "exclamationmark",
+                detailKey: trackingDetailKey,
+                statusText: trackingStatusText,
+                statusIconName: trackingStatusIconName,
                 systemImage: "record.circle",
-                tone: metricBool("tracking_running", in: metrics) ? .success : .critical,
+                tone: trackingTone,
                 accessibilitySuffix: "tracking"
+            ),
+            HealthEvidenceItem(
+                titleKey: "self_check.details.evidence.capture",
+                detailKey: captureDetailKey,
+                statusText: captureStatusText,
+                statusIconName: captureStatusIconName,
+                systemImage: "externaldrive.badge.checkmark",
+                tone: captureTone,
+                accessibilitySuffix: "captureDelivery"
+            ),
+            HealthEvidenceItem(
+                titleKey: "self_check.details.evidence.capture_receipt",
+                detailKey: hasCaptureReceipt
+                    ? "self_check.details.evidence.capture_receipt_ready"
+                    : "self_check.details.evidence.capture_receipt_empty",
+                statusText: String(
+                    format: L("self_check.details.evidence.capture_receipt_value"),
+                    todayRawEventCount,
+                    todayActivitySessionCount
+                ),
+                statusIconName: hasCaptureReceipt ? "arrow.right" : "minus",
+                systemImage: "timeline.selection",
+                tone: hasCaptureReceipt ? .info : .neutral,
+                accessibilitySuffix: "captureReceipt"
+            ),
+            HealthEvidenceItem(
+                titleKey: "self_check.details.evidence.normalization",
+                detailKey: hasNormalizationAdjustments
+                    ? "self_check.details.evidence.normalization_adjusted"
+                    : "self_check.details.evidence.normalization_unchanged",
+                statusText: String(
+                    format: L("self_check.details.evidence.normalization_value"),
+                    todayMergedCount,
+                    todayDroppedCount
+                ),
+                statusIconName: hasNormalizationAdjustments ? "wand.and.stars" : "checkmark",
+                systemImage: "arrow.triangle.merge",
+                tone: hasNormalizationAdjustments ? .info : .success,
+                accessibilitySuffix: "normalization"
             ),
             HealthEvidenceItem(
                 titleKey: "self_check.details.evidence.permissions",
@@ -1762,8 +2103,8 @@ struct HealthCheckDetailsView: View {
             ),
             HealthEvidenceItem(
                 titleKey: "self_check.details.evidence.exports",
-                detailKey: exportReady ? "self_check.details.evidence.exports_ready" : "self_check.details.evidence.exports_attention",
-                statusText: exportReady ? L("self_check.details.evidence.ready") : L("self_check.details.evidence.action_needed"),
+                detailKey: exportDetailKey,
+                statusText: exportStatusText,
                 statusIconName: exportReady ? "checkmark" : "exclamationmark",
                 systemImage: "arrow.up.doc",
                 tone: exportReady ? .success : .warning,
@@ -1798,14 +2139,14 @@ struct HealthCheckDetailsView: View {
         Int(metrics[key] ?? "") ?? 0
     }
 
-    private static let timeFormatter: DateFormatter = {
+    private var timeFormatter: DateFormatter {
         let formatter = DateFormatter()
         formatter.dateStyle = .medium
         formatter.timeStyle = .medium
-        formatter.locale = .current
+        formatter.locale = locale
         formatter.timeZone = .current
         return formatter
-    }()
+    }
 }
 
 private struct HealthEvidenceItem: Identifiable {
@@ -1831,8 +2172,10 @@ private struct HealthIssuePresentation {
 
 private enum HealthIssueAction: Equatable {
     case runCheck
+    case resumeTracking
     case openPreferences
     case openExportSettings
+    case openPendingReview
     case grantAccessibility
     case openDataFolder
     case createSupportPackage
@@ -1841,10 +2184,14 @@ private enum HealthIssueAction: Equatable {
         switch self {
         case .runCheck:
             return "self_check.details.issue.action.run_check"
+        case .resumeTracking:
+            return "self_check.details.issue.action.resume_tracking"
         case .openPreferences:
             return "self_check.details.issue.action.open_preferences"
         case .openExportSettings:
             return "self_check.details.issue.action.open_export_settings"
+        case .openPendingReview:
+            return "self_check.details.issue.action.open_pending_review"
         case .grantAccessibility:
             return "self_check.details.issue.action.grant_permission"
         case .openDataFolder:
@@ -1858,10 +2205,14 @@ private enum HealthIssueAction: Equatable {
         switch self {
         case .runCheck:
             return "waveform.path.ecg"
+        case .resumeTracking:
+            return "play.fill"
         case .openPreferences:
             return "gearshape"
         case .openExportSettings:
             return "doc.text.magnifyingglass"
+        case .openPendingReview:
+            return "rectangle.stack.badge.person.crop"
         case .grantAccessibility:
             return "hand.raised"
         case .openDataFolder:
@@ -1873,7 +2224,7 @@ private enum HealthIssueAction: Equatable {
 
     var isProminent: Bool {
         switch self {
-        case .runCheck, .grantAccessibility:
+        case .runCheck, .resumeTracking, .openPendingReview, .grantAccessibility:
             return true
         case .openPreferences, .openExportSettings, .openDataFolder, .createSupportPackage:
             return false
@@ -1884,10 +2235,14 @@ private enum HealthIssueAction: Equatable {
         switch self {
         case .runCheck:
             return "runCheck"
+        case .resumeTracking:
+            return "resumeTracking"
         case .openPreferences:
             return "openPreferences"
         case .openExportSettings:
             return "openExportSettings"
+        case .openPendingReview:
+            return "openPendingReview"
         case .grantAccessibility:
             return "grantAccessibility"
         case .openDataFolder:

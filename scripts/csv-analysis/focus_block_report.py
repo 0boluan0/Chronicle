@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import sys
 from datetime import datetime
 
 
@@ -78,15 +79,17 @@ def main() -> None:
     filtered = [block for block in blocks if (block["end"] - block["start"]) >= min_seconds]
     filtered.sort(key=lambda block: block["end"] - block["start"], reverse=True)
 
-    print("tag,start,end,duration_minutes,app_count,apps")
+    writer = csv.writer(sys.stdout, lineterminator="\n")
+    writer.writerow(["tag", "start", "end", "duration_minutes", "app_count", "apps"])
     for block in filtered:
         duration_minutes = (block["end"] - block["start"]) / 60.0
         apps = sorted(app for app in block["apps"] if app)
         app_count = len(apps)
         app_list = "|".join(apps)
-        print(
-            f'{block["tag"]},{fmt_ts(block["start"])},{fmt_ts(block["end"])},{duration_minutes:.1f},{app_count},{app_list}'
-        )
+        writer.writerow([
+            block["tag"], fmt_ts(block["start"]), fmt_ts(block["end"]),
+            f"{duration_minutes:.1f}", app_count, app_list,
+        ])
 
 
 if __name__ == "__main__":

@@ -1,49 +1,49 @@
-# Task FEAT-001 — Ship Quick Marker v1 End-to-End Slice
+# Tasks JOURNEY-001 + ERASE-001 + REC-001 + RUNTIME-001 — Full-Xcode Verification
 
 ## Objective
-Implement a minimal, end-to-end Quick Marker v1 flow so a user can create markers from quick entry (menu bar and hotkey path), persist them locally, render them correctly on timeline, and support basic delete for mistaken markers.
 
-## Scope In
-- Wire quick-entry submission path to marker creation for both menu trigger and global hotkey trigger.
-- Support marker payload with text and precise timestamp for point markers.
-- Support interval marker creation (start/end) from quick entry when interval input is provided.
-- Persist created markers to local storage (SQLite/local repository path already used by Chronicle).
-- Ensure timeline data source/view-model includes newly created markers with correct point/interval semantics.
-- Add minimal delete action path for markers and persist deletion.
-- Add or update focused tests in `ChronicleTests` for these marker flows.
+Execute the immutable reviewed-Notes journey, archive-output wipe barrier regressions, pre-Defaults recovery, and production-like capture journeys under a full Xcode environment, then bind the results to one unchanged source state.
 
-## Scope Out
-- No redesign of menu bar UI or timeline UI.
-- No rule engine/tagging changes.
-- No stats aggregation changes.
-- No network/telemetry/update-check additions (offline-only invariant).
-- No broad refactor outside marker flow touchpoints.
-- No new DB migration unless strictly required for this slice.
+## Why This Is Next
 
-## Required Tests
-1. Add/update unit/integration tests covering:
-2. Quick entry creates a point marker with correct text + timestamp and persists it.
-3. Quick entry creates an interval marker with correct start/end and persists it.
-4. Newly created marker appears in timeline mapping with correct type/span.
-5. Deleting a marker removes it from persistence and timeline mapping.
-6. Run full suite:
-```bash
-xcodebuild -project Chronicle.xcodeproj -scheme Chronicle -destination 'platform=macOS' test -resultBundlePath build/TestResults/latest.xcresult
-```
+All four journeys are implemented with supplemental local gates, but Command Line Tools cannot load XCTest or run XCUI. None can close until the exact unit and bilingual release plans execute against the current source.
 
-## Acceptance Criteria
-- User can create point and interval markers via Quick Marker entry flow.
-- Marker text and timestamps are persisted locally and reload correctly.
-- Timeline reflects new markers correctly (point vs interval span behavior).
-- Marker delete works for incorrectly added items.
-- Marker-focused tests pass.
-- Full test suite passes locally.
-- Changes remain scoped to FEAT-001 without unrelated module refactors.
+## Scope
 
-## Output Format
-Provide your completion report in this exact structure:
-1. `Summary`: 3-6 bullets of what was implemented.
-2. `Files Changed`: list of modified file paths with one-line purpose each.
-3. `Tests Added/Updated`: list test names and what each verifies.
-4. `Test Execution`: exact commands run + pass/fail outcome.
-5. `Scope Check`: explicit confirmation of what was intentionally not changed.
+- Select a full Xcode developer directory with XCTest and macOS UI-testing support.
+- Run `./script/run_unit_tests.sh` and require all `465` declared tests to execute and pass.
+- Require the JOURNEY-001 coverage embedded in existing tests:
+  - `testReviewCompletionFailureDoesNotAdvanceCheckpoint`
+  - `testCompleteReviewFreezesEffectiveSnapshotAndAdvancesCheckpointAtomically`
+  - `testCompleteReviewRejectsInboxChangedAfterPreviewWithoutAdvancingCheckpoint`
+  - `testReviewRevisionPreviewCommitPreservesAncestorAndSupportsSplitMerge`
+  - `testReviewedTagMeaningSurvivesRenameAndDeletionInSnapshotHistoryAndMarkdown`
+  - `testPortableArchiveRoundTripUsesPassphraseAndNewDeviceKey`
+- Require the ERASE-001 regressions:
+  - `testArchiveWipeAtomicallyTakesOverOutputLeasesDefersQuitAndAllowsOnlyRetry`
+  - `testReportCSVCommitWindowDrainsBeforeWipeAndRejectsNewExports`
+  - `testFeedbackCancellationDrainsWriterLeaseBeforeWipeAndStaleDiagnosticsCannotRecreateOutput`
+- Run `./script/run_ui_smoke.sh full` without editing release inputs during execution.
+- Require 24 English and 24 Simplified Chinese tests, including:
+  - `testArchiveStartupFailureRecoverySurfaceSmoke`
+  - `testProductionLikeRuntimeReviewJourney`
+  - `testPendingReviewCaptureFailureEmptyStateSmoke`
+- Preserve the `.xcresult` bundles and record their source commit/fingerprint with the release evidence.
+- Re-run `REQUIRE_CLT_RUNTIME_SMOKE=1 ./script/run_release_preflight.sh` against the same unchanged source.
+
+## Acceptance
+
+- Unit execution reports exactly `465/465` passed tests with no failures, skips, or expected failures.
+- JOURNEY-001 proves note-only review, stale-preview rejection, immutable revision/Timeline/Markdown copies, optimistic live editing, live deletion retention, portable migration compatibility, and bilingual restart persistence.
+- ERASE-001 proves that wipe closes all new archive-output admission, drains final commits and queued cancellation cleanup, atomically takes the wipe lease, defers Quit, and prevents stale feedback work from recreating output.
+- Both full-language UI plans report exactly 24 passed tests and no SwiftUI runtime warnings.
+- REC-001 proves four recovery actions before AppState/Defaults surfaces exist, a strict diagnostics JSON allowlist with no private sentinel, safe invalid-archive rejection, a still-blocked retry, and real Quit termination.
+- RUNTIME-001 proves exact capture/self RawEvents, a closed Activity, projected Pending Review work, completed Timeline review, relaunch persistence, and truthful failure recovery with no recording claim.
+- Commenting any reviewed-Notes, erase, recovery, or runtime test, persistence boundary, query, fixture wiring, bilingual invocation, or language wiring makes release preflight or guard fixtures fail closed.
+- The final source-bound CLT receipt and receipt-required preflight remain current after XCTest and UI execution.
+
+## Out of Scope
+
+- Signing, notarization, or publication
+- Accessing real foreground-app or window-title data in tests
+- Marking JOURNEY-001, ERASE-001, REC-001, or RUNTIME-001 done from source parsing or CLT evidence alone

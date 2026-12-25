@@ -31,7 +31,7 @@
 
 Chronicle is a native macOS automatic work log. It turns foreground-app activity and explicitly permitted window-level context into auditable work blocks, then lets one person review a day or week without reconstructing it from memory. The encrypted in-app archive is the source of truth; export to tools such as Obsidian is optional and one way.
 
-Current source version: `1.1.0` (build `8`).
+Current source version: `1.2.0` (build `9`).
 
 Chronicle is not a cloud analytics platform, employee monitoring tool, screenshot recorder, or keylogger. It does not provide account sync, team dashboards, remote collection, or background upload of your timeline.
 
@@ -41,9 +41,9 @@ Chronicle is not a cloud analytics platform, employee monitoring tool, screensho
 | --- | --- |
 | Activity evidence | Foreground applications, idle periods, and window titles only for applications on the explicit allowlist. |
 | Work blocks | Transparent local grouping plus manual blocks, notes, tags, boundary edits, split, and merge. |
-| Review | A Pending Review inbox that creates immutable review snapshots and advances a durable checkpoint. |
+| Review | A live Pending Review inbox that admits newly projected activity automatically, defers refresh while a draft is protected, creates immutable review snapshots, and advances a durable checkpoint. |
 | Archive | Timeline, Notes, and descriptive Insights backed by the encrypted local Chronicle archive. |
-| Export & integrations | One-way managed Markdown and CSV output, with reviewed Markdown attempts recorded in encrypted export history or surfaced immediately if history recording fails. |
+| Export & integrations | One-way managed Markdown and CSV output, with receipt-backed safe CSV/Timesheet updates, relaunch-stable outcome explanations, and reviewed Markdown attempts recorded in encrypted export history or surfaced immediately if history recording fails. |
 | Localization | English and Simplified Chinese UI strings. |
 
 ## Download
@@ -73,7 +73,7 @@ Chronicle is designed around local ownership of activity data.
 - Window titles are read only for applications you explicitly add to the allowlist. Accessibility permission is needed only when that allowlist-based capture is active.
 - Exported Markdown, CSV, diagnostics, and telemetry snapshots are ordinary files outside Chronicle. Their storage and sharing are controlled by you.
 
-An Application Support copy can be reopened only for the same user on the same Mac while its Keychain key remains available. Copying only that folder to another Mac, or restoring it after the device-only key has been lost, does not produce a readable archive. Chronicle does not yet provide portable encrypted-archive export/import; use ordinary Markdown or CSV exports when portability is required, remembering that those files are plaintext.
+An Application Support copy can be reopened only for the same user on the same Mac while its Keychain key remains available. For Mac replacement or off-device recovery, use **Preferences → Privacy → Portable encrypted archive** to create a passphrase-protected `.chroniclearchive`, then restore it through the same screen on a compatible Chronicle build. Chronicle never stores or recovers that passphrase. Privacy shows whether the last locally verified portable copy still covers the current database revision; this advisory receipt contains only opaque random identifiers and a verification time, not the file's name or location, so it cannot prove the saved file still exists. Before replacement, Chronicle verifies the selected file read-only and shows its creation time, history range, and content counts; the final confirmation is bound to those exact encrypted bytes. Portable archives contain the complete in-app history, reviews, notes, categories, and rules; local settings and ordinary Markdown, CSV, diagnostics, or telemetry exports remain separate.
 
 For allowlisted applications, Chronicle supports privacy modes for title storage:
 
@@ -90,9 +90,9 @@ Chronicle runs from the macOS menu bar. The popover is a light controller for qu
 Typical workflow:
 
 1. Let Chronicle collect app-level evidence in the background; optionally allow window titles for selected applications.
-2. Add notes or manual work blocks when context matters or work happened away from the Mac.
-3. Open Pending Review, correct proposed work-block titles, tags, and boundaries if needed, then complete the review.
-4. Revisit immutable review snapshots through Timeline, Notes, and descriptive Insights. Raw activity remains expandable evidence, not a claim about intent or productivity.
+2. Add notes or manual work blocks when context matters or work happened away from the Mac. The global Quick Note shortcut defaults to ⌥⌘M and can be recorded, disabled, or restored under Preferences → General.
+3. Open Pending Review, where newly durable activity appears automatically. Correct proposed work-block titles, tags, and boundaries if needed, then complete the review; Chronicle holds incoming refreshes until an unsaved edit is resolved.
+4. Revisit immutable review snapshots through Timeline, Notes, and descriptive Insights. Long recorded blocks and hourly transition hotspots open directly onto the overlapping Timeline evidence, while the weekly view shows how recorded tag structure changes from day to day; raw activity remains expandable evidence, not a claim about focus, intent, or productivity.
 5. Optionally export managed Markdown or CSV into notes and analysis tools. Review completion never depends on export.
 
 Reviewed work logs use the canonical daily note `YYYY-MM-DD.md` and update only the
@@ -128,6 +128,16 @@ The default unit-test entrypoint builds the app and unit-test target only. It do
 ```sh
 ./script/run_unit_tests.sh
 ```
+
+### Source-Bound CLT Runtime Smoke
+
+After a fresh Debug build has produced the pinned `SQLCipher.framework`, run the supplementary Command Line Tools smoke:
+
+```sh
+./script/run_clt_runtime_smoke.sh
+```
+
+It parses the original production Swift inventory, compiles a freshly prepared full module plus `SQLiteBinding.m` under the project's macOS 14 Release conditions with warnings as errors and new module caches, then runs fixed navigation, draft-protection, CSV-ownership and stale-token fail-safety, window-close, and SQLCipher cases in an isolated directory. The sibling log and receipt under `build/clt-runtime-smoke/` bind the source fingerprint, prepared-source manifest, toolchain, dependency, and runtime output. This runner records unit-test inventory only; it does not import XCTest, type-check test bodies, or replace `run_unit_tests.sh`, Release Analyze, or UI automation.
 
 ### UI Smoke Tests
 
@@ -219,7 +229,7 @@ Stable releases require Developer ID signing, Apple notarization, stapling, and 
 
 Treat GitHub Releases as the public download source of truth. Local files under `dist/` may be developer or internal builds; do not update the Download section unless the matching tag, DMG, checksum, and release notes are published on GitHub.
 
-See [docs/stable-release-checklist.md](docs/stable-release-checklist.md), [docs/update-strategy.md](docs/update-strategy.md), and [docs/releases/v1.1.0.md](docs/releases/v1.1.0.md) for the current release checklist and v1.1.0 publication record.
+See [docs/stable-release-checklist.md](docs/stable-release-checklist.md), [docs/update-strategy.md](docs/update-strategy.md), [docs/releases/v1.2.0.md](docs/releases/v1.2.0.md), and [docs/releases/v1.1.0.md](docs/releases/v1.1.0.md) for the current release checklist, v1.2.0 candidate record, and v1.1.0 publication record.
 
 ## Documentation
 
@@ -244,4 +254,4 @@ Chronicle is licensed under the [MIT License](LICENSE). The root license covers 
 
 ## Project Status
 
-The current source targets Chronicle `1.1.0` and is being hardened for its next public stable release. Unit tests and an unsigned hosted-runner DMG dry-run are repeatable without release credentials; exact-tag UI evidence, Developer ID signing, notarization, clean-account upgrade evidence, and protected remote publication remain publication gates.
+The current source targets Chronicle `1.2.0` and is being hardened for its next public stable release. Unit tests and an unsigned hosted-runner DMG dry-run are repeatable without release credentials; exact-tag UI evidence, Developer ID signing, notarization, clean-account upgrade evidence, and protected remote publication remain publication gates.

@@ -23,70 +23,135 @@ enum AppWindowMetrics {
     static let welcomeMinimum = CGSize(width: 600, height: 460)
     static let quickMarkerDefault = CGSize(width: 800, height: 560)
     static let quickMarkerMinimum = CGSize(width: 520, height: 420)
-    static let popoverDefault = CGSize(width: 360, height: 390)
-    static let popoverMinimum = CGSize(width: 320, height: 340)
+    static let popoverDefault = CGSize(width: 380, height: 600)
+    static let popoverMinimum = CGSize(width: 340, height: 460)
 }
 
 struct AppWindowRouterCommands: Commands {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
+    @ObservedObject private var archiveStartupCoordinator: ArchiveStartupCoordinator
+
+    init(archiveStartupCoordinator: ArchiveStartupCoordinator) {
+        _archiveStartupCoordinator = ObservedObject(
+            wrappedValue: archiveStartupCoordinator
+        )
+    }
+
+    private var appState: AppState? {
+        archiveStartupCoordinator.appState
+    }
+
+    private var captureEntryAvailable: Bool {
+        guard let appState else { return false }
+        return CaptureEntryAvailabilityPolicy.isAvailable(
+            onboardingCompleted: appState.onboardingCompleted,
+            archiveReady: appState.archiveReady,
+            isUITestMode: AppRuntime.allowsCaptureBeforeOnboarding,
+            requiresUnconditionalTermination: ArchiveCriticalOperationCoordinator.shared
+                .requiresUnconditionalTermination
+        )
+    }
+
+    private func title(_ key: String, fallback: String) -> String {
+        guard appState != nil else { return fallback }
+        return L(key)
+    }
 
     var body: some Commands {
-        AppWindowRouter.shared.registerSceneHandlers(
-            openScene: { id in
-                openWindow(id: id)
-            },
-            dismissScene: { id in
-                dismissWindow(id: id)
-            }
-        )
+        if appState != nil {
+            AppWindowRouter.shared.registerSceneHandlers(
+                openScene: { id in
+                    openWindow(id: id)
+                },
+                dismissScene: { id in
+                    dismissWindow(id: id)
+                }
+            )
+        }
 
         return CommandMenu("Chronicle") {
-            Button(L("menu.open_dashboard")) {
-                TelemetryService.shared.increment("dashboard_opened")
-                AppWindowRouter.shared.openDashboard()
+            Group {
+                Button(title("menu.open_dashboard", fallback: "Open Dashboard")) {
+                    TelemetryService.shared.increment("dashboard_opened")
+                    AppWindowRouter.shared.openDashboard()
+                }
+                .keyboardShortcut("1", modifiers: [.command])
+
+                Button(title("dashboard.timeline", fallback: "Timeline")) {
+                    AppWindowRouter.shared.openDashboard(destination: .timeline)
+                }
+                .keyboardShortcut("2", modifiers: [.command])
+
+                Button(title("dashboard.notes", fallback: "Notes")) {
+                    AppWindowRouter.shared.openDashboard(destination: .notes)
+                }
+                .keyboardShortcut("3", modifiers: [.command])
+
+                Button(title("dashboard.insights", fallback: "Insights")) {
+                    AppWindowRouter.shared.openDashboard(destination: .insights)
+                }
+                .keyboardShortcut("4", modifiers: [.command])
+
+                Button(title("dashboard.integrations", fallback: "Integrations")) {
+                    AppWindowRouter.shared.openDashboard(destination: .integrations)
+                }
+                .keyboardShortcut("5", modifiers: [.command])
+
+                Divider()
+
+                Button(title("menu.quick_marker", fallback: "Quick Marker")) {
+                    AppWindowRouter.shared.openQuickMarker(mode: .point)
+                }
+                .keyboardShortcut("m", modifiers: [.command, .shift])
+                .disabled(!captureEntryAvailable)
+
+                Button(title("menu.review_pending", fallback: "Review Pending")) {
+                    TelemetryService.shared.increment("dashboard_opened")
+                    AppWindowRouter.shared.openDashboard(destination: .pendingReview)
+                }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+
+                Button(title("menu.open_integrations", fallback: "Open Integrations")) {
+                    AppWindowRouter.shared.openDashboard(destination: .integrations)
+                }
+                .keyboardShortcut("e", modifiers: [.command])
+
+                Divider()
+
+                Button(title("preferences.title", fallback: "Preferences")) {
+                    TelemetryService.shared.increment("preferences_opened")
+                    AppWindowRouter.shared.open(.settings())
+                }
+                .keyboardShortcut(",", modifiers: [.command])
+
+                Button(title("menu.app_health", fallback: "App Health")) {
+                    TelemetryService.shared.increment("support_opened")
+                    AppWindowRouter.shared.open(.settings(.supportHealth))
+                }
+
+                Button(title("menu.check_updates", fallback: "Check for Updates")) {
+                    AppAboutPanelPresenter.checkForUpdates()
+                }
+
+                Button(title("menu.welcome", fallback: "Welcome")) {
+                    TelemetryService.shared.increment("onboarding_reopened")
+                    AppWindowRouter.shared.open(.welcome)
+                }
+
+                Divider()
+
+                Button(title("menu.about", fallback: "About Chronicle")) {
+                    AppAboutPanelPresenter.show()
+                }
             }
-            .keyboardShortcut("1", modifiers: [.command])
-
-            Button(L("menu.quick_marker")) {
-                AppWindowRouter.shared.openQuickMarker(mode: .point)
-            }
-            .keyboardShortcut("m", modifiers: [.command, .shift])
-
-            Button(L("menu.review_pending")) {
-                TelemetryService.shared.increment("dashboard_opened")
-                AppWindowRouter.shared.openDashboard(destination: .pendingReview)
-            }
-            .keyboardShortcut("r", modifiers: [.command, .shift])
-
-            Button(L("menu.open_integrations")) {
-                AppWindowRouter.shared.openDashboard(destination: .integrations)
-            }
-            .keyboardShortcut("e", modifiers: [.command])
-
-            Divider()
-
-            Button(L("preferences.title")) {
-                TelemetryService.shared.increment("preferences_opened")
-                AppWindowRouter.shared.open(.settings())
-            }
-
-            Button(L("menu.app_health")) {
-                TelemetryService.shared.increment("support_opened")
-                AppWindowRouter.shared.open(.settings(.supportHealth))
-            }
-
-            Divider()
-
-            Button(L("menu.about")) {
-                AppAboutPanelPresenter.show()
-            }
+            .disabled(appState == nil)
         }
     }
 }
 
 private struct SceneWindowConfiguration {
-    let titleKey: String
+    let titleKey: String?
     let autosaveName: String?
     let minSize: CGSize?
     let resizable: Bool
@@ -115,13 +180,15 @@ private struct WindowConfigurationBridge: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
-        let title = L(configuration.titleKey)
+        let title = configuration.titleKey.map(L)
         let configuration = configuration
         let coordinator = context.coordinator
         DispatchQueue.main.async {
             guard let window = nsView.window else { return }
             AppActivationCoordinator.shared.registerStandardWindow(window)
-            window.title = title
+            if let title {
+                window.title = title
+            }
             if let autosaveName = configuration.autosaveName, window.frameAutosaveName.isEmpty {
                 window.setFrameAutosaveName(autosaveName)
             }
@@ -153,7 +220,7 @@ struct DashboardWindowSceneRoot: View {
                 .background(
                     WindowConfigurationBridge(
                         configuration: SceneWindowConfiguration(
-                            titleKey: "dashboard.title",
+                            titleKey: nil,
                             autosaveName: "ChronicleDashboardWindow",
                             minSize: AppWindowMetrics.dashboardMinimum,
                             resizable: true,

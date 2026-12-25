@@ -11,22 +11,20 @@ import SwiftUI
 private let reportsReadableContentWidth: CGFloat = 980
 
 enum ReportsWorkspaceMode: Equatable {
-    case dashboard
     case formatsAndTemplates
+    case reviewReminder
 
     var sections: [ReportsWorkspaceSection] {
         switch self {
-        case .dashboard:
-            return [.closeout, .dashboardWeekly, .reviewReminder]
         case .formatsAndTemplates:
             return [.exportReadiness, .csv, .dailyTemplate, .weeklyTemplate]
+        case .reviewReminder:
+            return [.reviewReminder]
         }
     }
 }
 
 enum ReportsWorkspaceSection: Hashable {
-    case closeout
-    case dashboardWeekly
     case reviewReminder
     case exportReadiness
     case csv
@@ -55,19 +53,34 @@ private enum ReportTemplateResetTarget {
             return "reports.template.reset_confirm.weekly_action"
         }
     }
+
+    var accessibilityPrefix: String {
+        switch self {
+        case .daily: return "reports.daily"
+        case .weekly: return "reports.weekly"
+        }
+    }
 }
 
-private enum CloseoutNextActionState {
-    case loading
-    case savingDailyLog
-    case needsFolder
-    case checkIssue
-    case saveFailed
-    case needsTimeline
-    case reviewLabels
-    case needsContext
-    case ready
-    case saved
+private enum ReportPresetApplicationTarget {
+    case daily(ReportTemplatePreset)
+    case weekly(ReportTemplatePreset)
+
+    var messageKey: String {
+        switch self {
+        case .daily:
+            return "reports.template.apply_confirm.daily_message"
+        case .weekly:
+            return "reports.template.apply_confirm.weekly_message"
+        }
+    }
+
+    var preset: ReportTemplatePreset {
+        switch self {
+        case .daily(let preset), .weekly(let preset):
+            return preset
+        }
+    }
 }
 
 private enum CSVFieldPreset: String, CaseIterable, Identifiable {
@@ -118,16 +131,23 @@ struct ReportsWorkspaceView: View {
     var useScrollView: Bool = true
     var mode: ReportsWorkspaceMode = .formatsAndTemplates
 
+    @Binding private var dailyNotes: String
+    @Binding private var weeklyNotes: String
+    private let onDepartureProtectionChange: (DashboardDepartureProtection) -> Void
+
     @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var languageManager: AppLanguageManager
     @ObservedObject private var settings = ReportSettings.shared
     @ObservedObject private var dailyExportState = DailyLogExportAction.state
+    @ObservedObject private var reportService = ReportService.shared
     @AppStorage("reports.csv.selectedColumns") private var csvSelectedColumnsRaw = CSVExportColumn.defaultStorageValue
-    @AppStorage("dashboard.selectedSection") private var selectedDashboardSectionRaw = DashboardView.Section.defaultSelection.rawValue
 
     @State private var dailyStatus: StatusMessage?
     @State private var weeklyStatus: StatusMessage?
     @State private var csvStatus: StatusMessage?
     @State private var timesheetStatus: StatusMessage?
+    @State private var isDailyCopyRunning = false
+    @State private var isWeeklyCopyRunning = false
     @State private var previewKind: ReportKind?
     @State private var previewDate = Date()
     @State private var previewTitle: String = ""
@@ -135,36 +155,63 @@ struct ReportsWorkspaceView: View {
     @State private var previewError: String?
     @State private var isPreviewLoading: Bool = false
     @State private var showPreviewSheet: Bool = false
+    @State private var previewRequestGeneration: Int = 0
     @State private var csvRangeMode: CSVRangeMode = .day
     @State private var customStartDate = Date()
     @State private var customEndDate = Date()
-    @State private var dailyNotes = ""
-    @State private var weeklyNotes = ""
     @State private var selectedDailyPreset: ReportTemplatePreset = .retrospective
     @State private var selectedWeeklyPreset: ReportTemplatePreset = .retrospective
-    @State private var closeoutSnapshot = CloseoutSnapshot.empty
-    @State private var closeoutSnapshotError: String?
-    @State private var isCloseoutSnapshotLoading = false
-    @State private var closeoutSnapshotRefreshSequence = 0
-    @State private var showCloseoutSnapshotIssueDetails = false
     @State private var reviewReminderNotificationStatus: StatusMessage?
+    @State private var reviewReminderAuthorizationGeneration = 0
     @State private var pendingTemplateReset: ReportTemplateResetTarget?
-    @FocusState private var dailyNotesFocused: Bool
+    @State private var pendingPresetApplication: ReportPresetApplicationTarget?
+
+    init(
+        showTitle: Bool = true,
+        useScrollView: Bool = true,
+        mode: ReportsWorkspaceMode = .formatsAndTemplates,
+        dailyNotes: Binding<String> = .constant(""),
+        weeklyNotes: Binding<String> = .constant(""),
+        onDepartureProtectionChange: @escaping (DashboardDepartureProtection) -> Void = { _ in }
+    ) {
+        self.showTitle = showTitle
+        self.useScrollView = useScrollView
+        self.mode = mode
+        _dailyNotes = dailyNotes
+        _weeklyNotes = weeklyNotes
+        self.onDepartureProtectionChange = onDepartureProtectionChange
+    }
 
     private var dailyReportIsGenerating: Bool {
-        dailyExportState.isRunning || dailyStatus?.text == L("reports.status.generating")
+        dailyExportState.isRunning
+            || isDailyCopyRunning
+            || reportService.activeExportOperations.contains(.daily)
     }
 
     private var weeklyReportIsGenerating: Bool {
-        weeklyStatus?.text == L("reports.status.generating")
+        isWeeklyCopyRunning || reportService.activeExportOperations.contains(.weekly)
     }
 
     private var csvExportIsRunning: Bool {
-        csvStatus?.text == L("reports.status.exporting")
+        reportService.activeExportOperations.contains(.csv)
     }
 
     private var timesheetExportIsRunning: Bool {
-        timesheetStatus?.text == L("reports.status.exporting")
+        reportService.activeExportOperations.contains(.timesheet)
+    }
+
+    private var departureProtection: DashboardDepartureProtection {
+        DashboardDepartureProtection(
+            hasUnsavedChanges: false,
+            hasPresentedEditor: showPreviewSheet
+                || pendingTemplateReset != nil
+                || pendingPresetApplication != nil,
+            isBusy: dailyReportIsGenerating
+                || weeklyReportIsGenerating
+                || csvExportIsRunning
+                || timesheetExportIsRunning
+                || isPreviewLoading
+        )
     }
 
     var body: some View {
@@ -174,22 +221,47 @@ struct ReportsWorkspaceView: View {
                     reportsContent
                         .padding(20)
                 }
+                .accessibilityIdentifier("reports.workspace.scroll")
             } else {
                 reportsContent
             }
         }
         .onAppear {
-            syncCsvRange(with: appState.dateRangeMode)
-            refreshCloseoutSnapshot(reason: "reports opened")
+            if mode == .formatsAndTemplates {
+                syncCsvRange(with: appState.dateRangeMode)
+            }
+            if mode.sections.contains(.reviewReminder) {
+                refreshReviewReminderNotificationAuthorization()
+            }
+            onDepartureProtectionChange(departureProtection)
         }
-        .onReceive(NotificationCenter.default.publisher(for: ActivityTracker.didRecordSessionNotification)) { _ in
-            refreshCloseoutSnapshot(reason: "activity tracker")
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if mode.sections.contains(.reviewReminder) {
+                refreshReviewReminderNotificationAuthorization()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .chronicleDailyReviewNotificationFailure)) { notification in
+            guard mode.sections.contains(.reviewReminder) else { return }
+            guard let reason = notification.object as? DailyReviewNotificationFailureReason else { return }
+            showReviewReminderNotificationFailure(reason)
         }
         .onChange(of: appState.dateRangeMode) { _, newValue in
-            syncCsvRange(with: newValue)
+            if mode == .formatsAndTemplates {
+                syncCsvRange(with: newValue)
+            }
         }
-        .sheet(isPresented: $showPreviewSheet) {
+        .onChange(of: languageManager.currentLanguage) { _, _ in
+            clearTransientExportStatuses()
+        }
+        .onChange(of: departureProtection) { _, protection in
+            onDepartureProtectionChange(protection)
+        }
+        .sheet(isPresented: $showPreviewSheet, onDismiss: {
+            invalidatePreviewRequest()
+        }) {
             previewSheet
+                .environmentObject(languageManager)
+                .environment(\.locale, languageManager.currentLocale)
         }
         .confirmationDialog(
             L("reports.template.reset_confirm.title"),
@@ -199,6 +271,15 @@ struct ReportsWorkspaceView: View {
             templateResetConfirmationActions
         } message: {
             Text(templateResetConfirmationMessage)
+        }
+        .confirmationDialog(
+            L("reports.template.apply_confirm.title"),
+            isPresented: presetApplicationConfirmationBinding,
+            titleVisibility: .visible
+        ) {
+            presetApplicationConfirmationActions
+        } message: {
+            Text(presetApplicationConfirmationMessage)
         }
     }
 
@@ -219,10 +300,6 @@ struct ReportsWorkspaceView: View {
     @ViewBuilder
     private func reportWorkspaceSection(_ section: ReportsWorkspaceSection) -> some View {
         switch section {
-        case .closeout:
-            closeoutSection
-        case .dashboardWeekly:
-            dashboardWeeklySection
         case .reviewReminder:
             reviewReminderSection
         case .exportReadiness:
@@ -264,7 +341,7 @@ struct ReportsWorkspaceView: View {
     private var reportsWorkspaceHeaderLead: some View {
         HStack(alignment: .center, spacing: DesignSystem.Spacing.md) {
             IconWell(
-                systemImage: mode == .dashboard ? "checklist" : "doc.text.magnifyingglass",
+                systemImage: "doc.text.magnifyingglass",
                 tone: planExportReadinessTone,
                 accessibilityLabel: L("preferences.export")
             )
@@ -276,7 +353,7 @@ struct ReportsWorkspaceView: View {
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
 
-                Text(LocalizedStringKey(reportPlanDetailKey))
+                Text(LocalizedStringKey(planExportFoldersReady ? "reports.plan.ready_detail" : "reports.plan.setup_detail"))
                     .font(DesignSystem.Typography.caption)
                     .foregroundColor(DesignSystem.Colors.secondaryText)
                     .lineLimit(3)
@@ -300,1080 +377,6 @@ struct ReportsWorkspaceView: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityIdentifier("reports.workspace.status")
-    }
-
-    private var closeoutSection: some View {
-        SectionCard(title: "reports.closeout.title") {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                closeoutHeader
-
-                if mode == .dashboard {
-                    dashboardCloseoutFlow
-                } else {
-                    closeoutActionButtons
-                }
-
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 210), spacing: DesignSystem.Spacing.md)],
-                    alignment: .leading,
-                    spacing: DesignSystem.Spacing.sm
-                ) {
-                    closeoutStatusItem(
-                        titleKey: "reports.closeout.destination",
-                        status: folderStatusLine(for: .daily),
-                        systemImage: "folder"
-                    )
-                    closeoutStatusItem(
-                        titleKey: "reports.closeout.last_report",
-                        status: lastRunLine(for: .daily),
-                        systemImage: "clock"
-                    )
-                    closeoutStatusItem(
-                        titleKey: "reports.closeout.reminder",
-                        status: dailyReminderStatus,
-                        systemImage: "bell"
-                    )
-                }
-
-                if mode == .dashboard && !appState.dailyReviewReminderEnabled {
-                    closeoutReminderPrompt
-                }
-
-                ReportCloseoutFeedbackView(
-                    status: dailyStatus,
-                    canOpenFolder: dailyFolderReady,
-                    accessibilityIdentifier: "reports.closeout.dailyStatus",
-                    openExportSettings: {
-                        AppWindowRouter.shared.openDashboard(destination: .integrations)
-                    },
-                    openFolder: {
-                        dailyStatus = handleOpenFolder(result: ReportService.shared.openDailyFolder())
-                    }
-                )
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private var dashboardCloseoutFlow: some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-            closeoutActionButtons
-
-            dashboardCloseoutWorkspace
-        }
-    }
-
-    private var dashboardCloseoutWorkspace: some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 320), spacing: DesignSystem.Spacing.md, alignment: .top)],
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.md
-        ) {
-            dashboardCloseoutEditorColumn
-            dashboardCloseoutEvidenceColumn
-        }
-        .accessibilityIdentifier("reports.closeout.workspace")
-    }
-
-    private var dashboardCloseoutEditorColumn: some View {
-        ReportCloseoutNotesView(text: $dailyNotes, isFocused: $dailyNotesFocused)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .accessibilityIdentifier("reports.closeout.editor")
-    }
-
-    private var dashboardCloseoutEvidenceColumn: some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-            closeoutReviewBrief
-        }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .accessibilityIdentifier("reports.closeout.evidence")
-    }
-
-    private var closeoutHeader: some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 260), spacing: DesignSystem.Spacing.md)],
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.sm
-        ) {
-            closeoutHeaderCopy
-            StatusPill(closeoutStatusText, systemImage: closeoutStatusIconName, tone: closeoutTone)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .accessibilityIdentifier("reports.closeout.header")
-    }
-
-    private var closeoutHeaderCopy: some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-            IconWell(systemImage: closeoutIconName, tone: closeoutTone)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(LocalizedStringKey(closeoutHeadlineKey))
-                    .font(.headline.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-
-                Text(LocalizedStringKey(closeoutDetailKey))
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private var dashboardWeeklySection: some View {
-        SectionCard(title: "reports.weekly.closeout.title") {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                dashboardWeeklyHeader
-
-                dashboardWeeklyActions
-
-                Divider()
-
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 210), spacing: DesignSystem.Spacing.md)],
-                    alignment: .leading,
-                    spacing: DesignSystem.Spacing.sm
-                ) {
-                    closeoutStatusItem(
-                        titleKey: "reports.weekly.closeout.destination",
-                        status: folderStatusLine(for: .weekly),
-                        systemImage: "folder"
-                    )
-                    closeoutStatusItem(
-                        titleKey: "reports.weekly.closeout.last_summary",
-                        status: lastRunLine(for: .weekly),
-                        systemImage: "clock"
-                    )
-                }
-
-                ReportCloseoutFeedbackView(
-                    status: weeklyStatus,
-                    canOpenFolder: weeklyFolderReady,
-                    accessibilityIdentifier: "reports.dashboardWeekly.status",
-                    openExportSettings: {
-                        AppWindowRouter.shared.openDashboard(destination: .integrations)
-                    },
-                    openFolder: {
-                        weeklyStatus = handleOpenFolder(result: ReportService.shared.openWeeklyFolder())
-                    }
-                )
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .accessibilityIdentifier("reports.dashboardWeekly")
-    }
-
-    private var dashboardWeeklyHeader: some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 260), spacing: DesignSystem.Spacing.md)],
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.sm
-        ) {
-            dashboardWeeklyHeaderCopy
-            StatusPill(
-                dashboardWeeklyStatusText,
-                systemImage: dashboardWeeklyStatusIconName,
-                tone: dashboardWeeklyTone
-            )
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .accessibilityIdentifier("reports.dashboardWeekly.header")
-    }
-
-    private var dashboardWeeklyHeaderCopy: some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-            IconWell(
-                systemImage: dashboardWeeklyIconName,
-                tone: dashboardWeeklyTone,
-                accessibilityLabel: L("reports.weekly.closeout.title")
-            )
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(LocalizedStringKey(dashboardWeeklyHeadlineKey))
-                    .font(.headline.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-
-                Text(LocalizedStringKey(dashboardWeeklyDetailKey))
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private var closeoutActionButtons: some View {
-        ActionButtonGrid(minimumItemWidth: 150) {
-            closeoutPrimaryActionButton
-            closeoutSecondaryActionButtons
-        }
-    }
-
-    @ViewBuilder
-    private var closeoutPrimaryActionButton: some View {
-        Button {
-            performCloseoutPrimaryAction()
-        } label: {
-            if closeoutNextActionState == .loading || closeoutNextActionState == .savingDailyLog {
-                ProgressActionButtonLabel(L(closeoutPrimaryActionTitleKey))
-            } else if closeoutPrimaryActionIsGenerating {
-                ProgressActionButtonLabel(L("reports.status.generating"))
-            } else {
-                reportActionButtonLabel(L(closeoutPrimaryActionTitleKey), systemImage: closeoutPrimaryActionIconName)
-            }
-        }
-        .buttonStyle(.borderedProminent)
-        .tint(closeoutNextActionTone.color)
-        .disabled(closeoutNextActionState == .loading || closeoutNextActionState == .savingDailyLog || closeoutPrimaryActionIsGenerating)
-        .accessibilityIdentifier(closeoutPrimaryActionAccessibilityIdentifier)
-    }
-
-    @ViewBuilder
-    private var closeoutSecondaryActionButtons: some View {
-        switch closeoutNextActionState {
-        case .loading, .savingDailyLog:
-            EmptyView()
-        case .needsFolder:
-            Button {
-                previewDaily(date: Date())
-            } label: {
-                reportActionButtonLabel(L("reports.closeout.action.preview_today"), systemImage: "doc.text.magnifyingglass")
-            }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("reports.closeout.previewToday")
-
-            Button {
-                selectedDashboardSectionRaw = DashboardView.Section.timeline.rawValue
-            } label: {
-                reportActionButtonLabel(L("reports.closeout.action.open_timeline"), systemImage: "clock")
-            }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("reports.closeout.openTimeline")
-        case .checkIssue:
-            Button {
-                AppWindowRouter.shared.open(.settings(.supportHealth))
-            } label: {
-                reportActionButtonLabel(L("reports.closeout.brief.issue.open_health"), systemImage: "stethoscope")
-            }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("reports.closeout.brief.issue.openHealth")
-        case .saveFailed:
-            Button {
-                previewDaily(date: Date())
-            } label: {
-                reportActionButtonLabel(L("reports.closeout.action.preview_today"), systemImage: "doc.text.magnifyingglass")
-            }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("reports.closeout.previewToday")
-
-            Button {
-                AppWindowRouter.shared.openDashboard(destination: .integrations)
-            } label: {
-                reportActionButtonLabel(L("reports.feedback.open_export"), systemImage: "gearshape")
-            }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("reports.closeout.openExportSettings")
-        case .needsTimeline:
-            Button {
-                selectedDashboardSectionRaw = DashboardView.Section.timeline.rawValue
-            } label: {
-                reportActionButtonLabel(L("reports.closeout.action.open_timeline"), systemImage: "clock")
-            }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("reports.closeout.openTimeline")
-        case .reviewLabels, .needsContext:
-            if dailyFolderReady {
-                Button {
-                    previewDaily(date: Date())
-                } label: {
-                    reportActionButtonLabel(L("reports.closeout.action.preview_today"), systemImage: "doc.text.magnifyingglass")
-                }
-                .buttonStyle(.bordered)
-                .accessibilityIdentifier("reports.closeout.previewToday")
-
-                Button {
-                    generateDaily(date: Date())
-                } label: {
-                    closeoutGenerateActionLabel(
-                        idleTitle: L("reports.closeout.action.save_today"),
-                        systemImage: "doc.badge.plus"
-                    )
-                }
-                .buttonStyle(.bordered)
-                .disabled(dailyReportIsGenerating)
-                .accessibilityIdentifier("reports.closeout.generateToday")
-            }
-        case .ready:
-            Button {
-                previewDaily(date: Date())
-            } label: {
-                reportActionButtonLabel(L("reports.closeout.action.preview_today"), systemImage: "doc.text.magnifyingglass")
-            }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("reports.closeout.previewToday")
-
-            Button {
-                dailyStatus = handleOpenFolder(result: ReportService.shared.openDailyFolder())
-            } label: {
-                reportActionButtonLabel(L("reports.closeout.action.open_folder"), systemImage: "folder")
-            }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("reports.closeout.openDailyFolder")
-        case .saved:
-            if dailyFolderReady {
-                Button {
-                    previewDaily(date: Date())
-                } label: {
-                    reportActionButtonLabel(L("reports.closeout.action.preview_today"), systemImage: "doc.text.magnifyingglass")
-                }
-                .buttonStyle(.bordered)
-                .accessibilityIdentifier("reports.closeout.previewToday")
-
-                Button {
-                    generateDaily(date: Date())
-                } label: {
-                    closeoutGenerateActionLabel(
-                        idleTitle: L("reports.closeout.action.regenerate"),
-                        systemImage: "arrow.clockwise"
-                    )
-                }
-                .buttonStyle(.bordered)
-                .disabled(dailyReportIsGenerating)
-                .accessibilityIdentifier("reports.closeout.generateToday")
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func closeoutGenerateActionLabel(idleTitle: String, systemImage: String) -> some View {
-        if dailyReportIsGenerating {
-            ProgressActionButtonLabel(L("reports.status.generating"))
-        } else {
-            reportActionButtonLabel(idleTitle, systemImage: systemImage)
-        }
-    }
-
-    private var dashboardWeeklyActions: some View {
-        ActionButtonGrid(minimumItemWidth: 150) {
-            dashboardWeeklyPrimaryActionButton
-            dashboardWeeklySecondaryActions
-        }
-    }
-
-    @ViewBuilder
-    private var dashboardWeeklyPrimaryActionButton: some View {
-        if !weeklyFolderReady {
-            Button {
-                chooseWeeklyFolder()
-            } label: {
-                reportActionButtonLabel(L("reports.weekly.closeout.action.choose_folder"), systemImage: "folder.badge.plus")
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(DesignSystem.Colors.accentSkyBlue)
-            .accessibilityIdentifier("reports.dashboardWeekly.chooseFolder")
-        } else if weeklyExportedThisWeek {
-            Button {
-                weeklyStatus = handleOpenFolder(result: ReportService.shared.openWeeklyFolder())
-            } label: {
-                reportActionButtonLabel(L("reports.weekly.closeout.action.open_folder"), systemImage: "folder")
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(DesignSystem.Colors.accentSkyBlue)
-            .accessibilityIdentifier("reports.dashboardWeekly.openFolder")
-        } else {
-            Button {
-                previewWeekly(date: appState.selectedDate)
-            } label: {
-                reportActionButtonLabel(L("reports.weekly.closeout.action.preview"), systemImage: "calendar.badge.clock")
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(DesignSystem.Colors.accentSkyBlue)
-            .accessibilityIdentifier("reports.dashboardWeekly.preview")
-        }
-    }
-
-    @ViewBuilder
-    private var dashboardWeeklySecondaryActions: some View {
-        if weeklyFolderReady {
-            if !weeklyExportedThisWeek {
-                Button {
-                    generateWeekly(date: appState.selectedDate)
-                } label: {
-                    reportActionButtonLabel(L("reports.weekly.closeout.action.save"), systemImage: "doc.badge.plus")
-                }
-                .buttonStyle(.bordered)
-                .accessibilityIdentifier("reports.dashboardWeekly.generate")
-            } else {
-                Button {
-                    previewWeekly(date: appState.selectedDate)
-                } label: {
-                    reportActionButtonLabel(L("reports.weekly.closeout.action.preview"), systemImage: "calendar.badge.clock")
-                }
-                .buttonStyle(.bordered)
-                .accessibilityIdentifier("reports.dashboardWeekly.preview")
-
-                Button {
-                    generateWeekly(date: appState.selectedDate)
-                } label: {
-                    reportActionButtonLabel(L("reports.weekly.closeout.action.regenerate"), systemImage: "arrow.clockwise")
-                }
-                .buttonStyle(.bordered)
-                .accessibilityIdentifier("reports.dashboardWeekly.generate")
-            }
-        }
-    }
-
-    private var closeoutReviewBrief: some View {
-        ReportToolSurface(
-            title: L("reports.closeout.brief.title"),
-            subtitle: L("reports.closeout.brief.detail"),
-            systemImage: "checklist",
-            tone: closeoutBriefTone
-        ) {
-            if isCloseoutSnapshotLoading {
-                closeoutBriefLoadingView
-                Divider()
-            }
-
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 175), spacing: DesignSystem.Spacing.md)],
-                alignment: .leading,
-                spacing: DesignSystem.Spacing.md
-            ) {
-                closeoutBriefItem(
-                    titleKey: "reports.closeout.brief.captured_title",
-                    value: closeoutCapturedValue,
-                    detail: closeoutCapturedDetail,
-                    systemImage: "timer",
-                    tone: closeoutSnapshot.activeSeconds > 0 ? .success : .neutral
-                )
-
-                closeoutBriefItem(
-                    titleKey: "reports.closeout.brief.cues_title",
-                    value: closeoutCuesValue,
-                    detail: closeoutCuesDetail,
-                    systemImage: "note.text",
-                    tone: closeoutSnapshot.cueCount > 0 ? .info : .neutral
-                )
-
-                closeoutBriefItem(
-                    titleKey: "reports.closeout.brief.blocks_title",
-                    value: closeoutBlocksValue,
-                    detail: closeoutBlocksDetail,
-                    systemImage: closeoutSnapshot.workBlocks.isEmpty ? "square.split.2x2" : "rectangle.stack.fill",
-                    tone: closeoutSnapshot.workBlocks.isEmpty ? .neutral : .success
-                )
-
-                closeoutBriefItem(
-                    titleKey: "reports.closeout.brief.labels_title",
-                    value: closeoutLabelsValue,
-                    detail: closeoutLabelsDetail,
-                    systemImage: closeoutSnapshot.untaggedActiveCount > 0 ? "exclamationmark.triangle.fill" : "rectangle.split.3x1",
-                    tone: closeoutSnapshot.untaggedActiveCount > 0 ? .warning : .success
-                )
-
-                closeoutBriefItem(
-                    titleKey: "reports.closeout.brief.notes_title",
-                    value: closeoutNotesValue,
-                    detail: closeoutNotesDetail,
-                    systemImage: hasDailyCloseoutNotes ? "text.badge.checkmark" : "text.badge.plus",
-                    tone: hasDailyCloseoutNotes ? .success : .info
-                )
-            }
-
-            if let closeoutSnapshotError {
-                Divider()
-                closeoutBriefIssueView(message: closeoutSnapshotError)
-            }
-        }
-        .accessibilityIdentifier("reports.closeout.brief")
-    }
-
-    private var closeoutBriefLoadingView: some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-            ProgressView()
-                .controlSize(.small)
-                .padding(.top, 2)
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text("reports.closeout.brief.loading_title")
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-
-                Text("reports.closeout.brief.loading_detail")
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: 0)
-
-            StatusPill(
-                L("reports.closeout.brief.loading_status"),
-                systemImage: "arrow.triangle.2.circlepath",
-                tone: .info
-            )
-            .fixedSize(horizontal: true, vertical: false)
-        }
-        .padding(DesignSystem.Spacing.sm)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
-                .fill(DesignSystem.StatusTone.info.color.opacity(0.07))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
-                .stroke(DesignSystem.StatusTone.info.color.opacity(0.18), lineWidth: 1)
-        )
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("reports.closeout.brief.loading")
-    }
-
-    private func closeoutBriefIssueView(message: String) -> some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 260), spacing: DesignSystem.Spacing.md)],
-                alignment: .leading,
-                spacing: DesignSystem.Spacing.md
-            ) {
-                closeoutBriefIssueSummary
-                closeoutBriefIssueActions
-            }
-
-            DisclosureGroup(isExpanded: $showCloseoutSnapshotIssueDetails) {
-                Text(message)
-                    .font(.caption.monospaced())
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, DesignSystem.Spacing.xs)
-            } label: {
-                Text("reports.closeout.brief.issue.support_details")
-                    .font(.caption.weight(.semibold))
-            }
-        }
-        .accessibilityIdentifier("reports.closeout.brief.issue")
-    }
-
-    private var closeoutBriefIssueSummary: some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.headline.weight(.semibold))
-                .foregroundColor(DesignSystem.StatusTone.warning.color)
-                .frame(width: 22)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("reports.closeout.brief.issue.title")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-
-                Text("reports.closeout.brief.issue.detail")
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                StatusPill(
-                    L("reports.closeout.brief.issue.status"),
-                    systemImage: "stethoscope",
-                    tone: .warning
-                )
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var closeoutBriefIssueActions: some View {
-        ActionButtonGrid(minimumItemWidth: 142) {
-            closeoutBriefIssueRetryButton
-            closeoutBriefIssueHealthButton
-        }
-    }
-
-    private var closeoutBriefIssueRetryButton: some View {
-        Button {
-            refreshCloseoutSnapshot(reason: "closeout brief issue retry")
-        } label: {
-            reportActionButtonLabel(L("reports.closeout.brief.issue.retry"), systemImage: "arrow.clockwise")
-        }
-        .buttonStyle(.bordered)
-        .disabled(isCloseoutSnapshotLoading)
-        .accessibilityIdentifier("reports.closeout.brief.issue.retry")
-    }
-
-    private var closeoutBriefIssueHealthButton: some View {
-        Button {
-            AppWindowRouter.shared.open(.settings(.supportHealth))
-        } label: {
-            reportActionButtonLabel(L("reports.closeout.brief.issue.open_health"), systemImage: "stethoscope")
-        }
-        .buttonStyle(.bordered)
-        .accessibilityIdentifier("reports.closeout.brief.issue.openHealth")
-    }
-
-    private var closeoutSaveConfidenceStrip: some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 260), spacing: DesignSystem.Spacing.md)],
-                alignment: .leading,
-                spacing: DesignSystem.Spacing.xs
-            ) {
-                closeoutSaveConfidenceTitle
-                StatusPill(closeoutSaveConfidenceStatusText, systemImage: closeoutSaveConfidenceIconName, tone: closeoutSaveConfidenceTone)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 180), spacing: DesignSystem.Spacing.md)],
-                alignment: .leading,
-                spacing: DesignSystem.Spacing.md
-            ) {
-                closeoutSaveConfidenceItem(
-                    titleKey: "reports.closeout.confidence.timeline_title",
-                    value: closeoutConfidenceTimelineValue,
-                    detail: closeoutConfidenceTimelineDetail,
-                    systemImage: "clock",
-                    tone: closeoutSnapshot.activeSeconds > 0 ? .success : .warning,
-                    accessibilityIdentifier: "reports.closeout.confidence.timeline"
-                )
-
-                closeoutSaveConfidenceItem(
-                    titleKey: "reports.closeout.confidence.source_title",
-                    value: closeoutConfidenceSourceValue,
-                    detail: closeoutConfidenceSourceDetail,
-                    systemImage: closeoutSnapshot.rawEventCount > 0 ? "dot.radiowaves.left.and.right" : "tray",
-                    tone: closeoutSnapshot.rawEventCount > 0 ? .success : (closeoutSnapshot.activeSeconds > 0 ? .info : .neutral),
-                    accessibilityIdentifier: "reports.closeout.confidence.source"
-                )
-
-                closeoutSaveConfidenceItem(
-                    titleKey: "reports.closeout.confidence.context_title",
-                    value: closeoutConfidenceContextValue,
-                    detail: closeoutConfidenceContextDetail,
-                    systemImage: "note.text",
-                    tone: closeoutHasHumanContext ? .success : .info,
-                    accessibilityIdentifier: "reports.closeout.confidence.context"
-                )
-
-                closeoutSaveConfidenceItem(
-                    titleKey: "reports.closeout.confidence.labels_title",
-                    value: closeoutConfidenceLabelsValue,
-                    detail: closeoutConfidenceLabelsDetail,
-                    systemImage: closeoutSnapshot.untaggedActiveCount > 0 ? "exclamationmark.triangle.fill" : "rectangle.split.3x1",
-                    tone: closeoutSnapshot.untaggedActiveCount > 0 ? .warning : .success,
-                    accessibilityIdentifier: "reports.closeout.confidence.labels"
-                )
-
-                closeoutSaveConfidenceItem(
-                    titleKey: "reports.closeout.confidence.blocks_title",
-                    value: closeoutConfidenceBlocksValue,
-                    detail: closeoutConfidenceBlocksDetail,
-                    systemImage: closeoutSnapshot.workBlocks.isEmpty ? "square.split.2x2" : "rectangle.stack.fill",
-                    tone: closeoutSnapshot.workBlocks.isEmpty ? .info : .success,
-                    accessibilityIdentifier: "reports.closeout.confidence.blocks"
-                )
-            }
-        }
-        .padding(.vertical, DesignSystem.Spacing.xs)
-        .accessibilityIdentifier("reports.closeout.confidence")
-    }
-
-    private var closeoutSaveConfidenceTitle: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("reports.closeout.confidence.title")
-                .font(.caption.weight(.semibold))
-                .foregroundColor(DesignSystem.Colors.primaryText)
-
-            Text("reports.closeout.confidence.detail")
-                .font(DesignSystem.Typography.caption)
-                .foregroundColor(DesignSystem.Colors.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func closeoutSaveConfidenceItem(
-        titleKey: LocalizedStringKey,
-        value: String,
-        detail: String,
-        systemImage: String,
-        tone: DesignSystem.StatusTone,
-        accessibilityIdentifier: String
-    ) -> some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
-            Image(systemName: systemImage)
-                .font(.caption.weight(.semibold))
-                .foregroundColor(tone.color)
-                .frame(width: 16)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(titleKey)
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Text(value)
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.82)
-
-                Text(detail)
-                    .font(.caption2)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: 0)
-        }
-        .frame(minWidth: 160, maxWidth: .infinity, alignment: .topLeading)
-        .accessibilityIdentifier(accessibilityIdentifier)
-    }
-
-    private func closeoutBriefItem(
-        titleKey: LocalizedStringKey,
-        value: String,
-        detail: String,
-        systemImage: String,
-        tone: DesignSystem.StatusTone
-    ) -> some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
-            Image(systemName: systemImage)
-                .font(.subheadline.weight(.semibold))
-                .foregroundColor(tone.color)
-                .frame(width: 18)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(titleKey)
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Text(value)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.82)
-
-                Text(detail)
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: 0)
-        }
-        .frame(minWidth: 148, maxWidth: .infinity, alignment: .topLeading)
-    }
-
-    private var closeoutReminderPrompt: some View {
-        HStack(alignment: .center, spacing: DesignSystem.Spacing.md) {
-            Image(systemName: "bell.badge")
-                .font(.headline.weight(.semibold))
-                .foregroundColor(DesignSystem.Colors.accentSkyBlue)
-                .frame(width: 24)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text("reports.closeout.reminder_prompt_title")
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-
-                Text("reports.closeout.reminder_prompt_detail")
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: DesignSystem.Spacing.md)
-
-            Button {
-                appState.dailyReviewReminderEnabled = true
-            } label: {
-                reportCompactActionLabel(L("reports.closeout.enable_reminder"), systemImage: "bell")
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .accessibilityIdentifier("reports.closeout.enableReminder")
-        }
-        .padding(DesignSystem.Spacing.md)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .fill(DesignSystem.Colors.accentSkyBlue.opacity(0.07))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .stroke(DesignSystem.Colors.accentSkyBlue.opacity(0.18), lineWidth: 1)
-        )
-        .accessibilityIdentifier("reports.closeout.reminderPrompt")
-    }
-
-    private func closeoutStatusItem(
-        titleKey: LocalizedStringKey,
-        status: StatusMessage,
-        systemImage: String
-    ) -> some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
-            Image(systemName: systemImage)
-                .font(.subheadline.weight(.semibold))
-                .foregroundColor(status.isError ? Color(nsColor: .systemOrange) : DesignSystem.Colors.accentSkyBlue)
-                .frame(width: 18)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(titleKey)
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Text(status.text)
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(status.isError ? Color(nsColor: .systemOrange) : DesignSystem.Colors.secondaryText)
-                    .lineLimit(3)
-                    .truncationMode(.middle)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                    .help(status.text)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            Spacer(minLength: DesignSystem.Spacing.sm)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var reviewPlanSection: some View {
-        SectionCard(title: "reports.plan.title") {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 260), spacing: DesignSystem.Spacing.md)],
-                    alignment: .leading,
-                    spacing: DesignSystem.Spacing.sm
-                ) {
-                    reportPlanHeaderCopy
-                    StatusPill(
-                        planExportReadinessHeadline,
-                        systemImage: planExportFoldersReady ? "checkmark" : "exclamationmark.triangle.fill",
-                        tone: planExportReadinessTone
-                    )
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-
-                Divider()
-
-                VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                    reportPlanBlock(
-                        titleKey: "reports.plan.daily_title",
-                        detail: String(format: L("reports.plan.daily_detail"), selectedReportDayText),
-                        systemImage: "doc.text",
-                        status: folderStatusLine(for: .daily)
-                    ) {
-                        dailyPlanActions
-                    }
-
-                    reportPlanBlock(
-                        titleKey: "reports.plan.weekly_title",
-                        detail: String(format: L("reports.plan.weekly_detail"), selectedReportDayText),
-                        systemImage: "calendar.badge.clock",
-                        status: folderStatusLine(for: .weekly)
-                    ) {
-                        weeklyPlanActions
-                    }
-
-                    if mode == .formatsAndTemplates {
-                        reportPlanBlock(
-                            titleKey: "reports.plan.csv_title",
-                            detail: String(format: L("reports.plan.csv_detail"), csvRangeSummary, selectedCSVColumns.count),
-                            systemImage: "tablecells",
-                            status: folderStatusLine(for: .csv)
-                        ) {
-                            csvPlanActions
-                        }
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private var reportPlanHeaderCopy: some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-            IconWell(
-                systemImage: planExportFoldersReady ? "doc.text.magnifyingglass" : "folder",
-                tone: planExportReadinessTone,
-                accessibilityLabel: L("reports.plan.title")
-            )
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(LocalizedStringKey(reportPlanHeadlineKey))
-                    .font(.headline.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-
-                Text(LocalizedStringKey(reportPlanDetailKey))
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private func reportPlanBlock<Actions: View>(
-        titleKey: LocalizedStringKey,
-        detail: String,
-        systemImage: String,
-        status: StatusMessage,
-        @ViewBuilder actions: () -> Actions
-    ) -> some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-            HStack(alignment: .center, spacing: DesignSystem.Spacing.sm) {
-                Image(systemName: systemImage)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(status.isError ? Color(nsColor: .systemOrange) : DesignSystem.Colors.accentSkyBlue)
-                    .frame(width: 18)
-
-                Text(titleKey)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-
-            Text(detail)
-                .font(DesignSystem.Typography.caption)
-                .foregroundColor(DesignSystem.Colors.secondaryText)
-                .lineLimit(3)
-                .fixedSize(horizontal: false, vertical: true)
-
-            StatusPill(
-                status.text,
-                systemImage: status.isError ? "exclamationmark.triangle.fill" : "checkmark",
-                tone: status.isError ? .warning : .success
-            )
-
-            HStack(spacing: DesignSystem.Spacing.sm) {
-                actions()
-            }
-            .padding(.top, DesignSystem.Spacing.xs)
-            .accessibilityElement(children: .contain)
-        }
-        .padding(DesignSystem.Spacing.md)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .fill(DesignSystem.Colors.background.opacity(0.52))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .stroke(DesignSystem.Colors.separator.opacity(0.36), lineWidth: 1)
-        )
-    }
-
-    @ViewBuilder
-    private var dailyPlanActions: some View {
-        if folderStatusLine(for: .daily).isError {
-            Button {
-                chooseDailyFolder()
-            } label: {
-                reportActionButtonLabel(L("reports.choose_folder"), systemImage: "folder.badge.plus")
-            }
-            .buttonStyle(.borderedProminent)
-            .accessibilityIdentifier("reports.plan.chooseDailyFolder")
-        } else {
-            Button {
-                previewDaily(date: appState.selectedDate)
-            } label: {
-                reportActionButtonLabel(L("reports.preview"), systemImage: "doc.text.magnifyingglass")
-            }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("reports.plan.previewDaily")
-
-            Button {
-                generateDaily(date: Date())
-            } label: {
-                reportGeneratingActionButtonLabel(
-                    isGenerating: dailyReportIsGenerating,
-                    idleTitle: L("reports.daily.generate_today"),
-                    systemImage: "doc.badge.plus"
-                )
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(dailyReportIsGenerating)
-            .accessibilityIdentifier("reports.plan.generateDailyToday")
-        }
-    }
-
-    @ViewBuilder
-    private var weeklyPlanActions: some View {
-        if folderStatusLine(for: .weekly).isError {
-            Button {
-                chooseWeeklyFolder()
-            } label: {
-                reportActionButtonLabel(L("reports.choose_folder"), systemImage: "folder.badge.plus")
-            }
-            .buttonStyle(.borderedProminent)
-            .accessibilityIdentifier("reports.plan.chooseWeeklyFolder")
-        } else {
-            Button {
-                previewWeekly(date: appState.selectedDate)
-            } label: {
-                reportActionButtonLabel(L("reports.preview"), systemImage: "calendar.badge.clock")
-            }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("reports.plan.previewWeekly")
-
-            Button {
-                generateWeekly(date: Date())
-            } label: {
-                reportGeneratingActionButtonLabel(
-                    isGenerating: weeklyReportIsGenerating,
-                    idleTitle: L("reports.weekly.generate_this"),
-                    systemImage: "calendar.badge.plus"
-                )
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(weeklyReportIsGenerating)
-            .accessibilityIdentifier("reports.plan.generateWeekly")
-        }
-    }
-
-    @ViewBuilder
-    private var csvPlanActions: some View {
-        if folderStatusLine(for: .csv).isError {
-            Button {
-                chooseCsvFolder()
-            } label: {
-                reportActionButtonLabel(L("reports.choose_folder"), systemImage: "folder.badge.plus")
-            }
-            .buttonStyle(.borderedProminent)
-            .accessibilityIdentifier("reports.plan.chooseCsvFolder")
-        } else {
-            Button {
-                exportCsv()
-            } label: {
-                reportExportingActionButtonLabel(
-                    isExporting: csvExportIsRunning,
-                    idleTitle: L("reports.export_now"),
-                    systemImage: "square.and.arrow.down"
-                )
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(csvExportIsRunning)
-            .accessibilityIdentifier("reports.plan.exportCsv")
-
-            Button {
-                exportTimesheet()
-            } label: {
-                reportExportingActionButtonLabel(
-                    isExporting: timesheetExportIsRunning,
-                    idleTitle: L("reports.timesheet.export"),
-                    systemImage: "tablecells"
-                )
-            }
-            .buttonStyle(.bordered)
-            .disabled(timesheetExportIsRunning)
-            .accessibilityIdentifier("reports.plan.exportTimesheet")
-        }
     }
 
     private var exportReadinessSection: some View {
@@ -1703,7 +706,7 @@ struct ReportsWorkspaceView: View {
 
                 csvStatusStack
 
-                if let diagnostics = settings.csvDiagnostics, diagnostics.errorDescription != nil {
+                if let diagnostics = settings.csvDiagnostics, diagnostics.userFacingErrorMessage != nil {
                     diagnosticsView(
                         diagnostics,
                         reselectAction: {
@@ -1805,14 +808,16 @@ struct ReportsWorkspaceView: View {
     }
 
     private var csvDestinationControls: some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 170), spacing: DesignSystem.Spacing.sm, alignment: .leading)],
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.sm
-        ) {
-            csvChooseFolderButton
-            csvOpenFolderButton
-            csvOverwriteToggle
+        VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 170), spacing: DesignSystem.Spacing.sm, alignment: .leading)],
+                alignment: .leading,
+                spacing: DesignSystem.Spacing.sm
+            ) {
+                csvChooseFolderButton
+                csvOpenFolderButton
+            }
+            csvReplaceOwnedToggle
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -1837,10 +842,31 @@ struct ReportsWorkspaceView: View {
         .accessibilityIdentifier("reports.csv.openFolder")
     }
 
-    private var csvOverwriteToggle: some View {
-        Toggle(L("reports.overwrite_existing"), isOn: $settings.overwriteCsvExports)
-            .toggleStyle(.switch)
-            .fixedSize()
+    private var csvReplaceOwnedToggle: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Toggle(L("reports.csv.replace_owned"), isOn: $settings.replaceOwnedCsvExports)
+                .toggleStyle(.switch)
+                .accessibilityIdentifier("reports.csv.replaceOwnedExports")
+
+            Text(
+                L(
+                    settings.replaceOwnedCsvExports
+                        ? "reports.csv.replace_owned_detail"
+                        : "reports.csv.keep_both_detail"
+                )
+            )
+            .font(DesignSystem.Typography.caption)
+            .foregroundColor(DesignSystem.Colors.secondaryText)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .disabled(csvExportIsRunning || timesheetExportIsRunning)
+        .help(
+            L(
+                settings.replaceOwnedCsvExports
+                    ? "reports.csv.replace_owned_detail"
+                    : "reports.csv.keep_both_detail"
+            )
+        )
     }
 
     private var csvRangeRow: some View {
@@ -2107,7 +1133,10 @@ struct ReportsWorkspaceView: View {
     private var csvStatusStack: some View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
             ExportStatusLine(status: csvStatus, accessibilityIdentifier: "reports.csvStatus")
-            ExportStatusLine(status: timesheetStatus, accessibilityIdentifier: "reports.timesheetStatus")
+            ExportStatusLine(
+                status: timesheetStatus ?? lastTimesheetRunLine,
+                accessibilityIdentifier: "reports.timesheetStatus"
+            )
             ExportStatusLine(status: lastRunLine(for: .csv), accessibilityIdentifier: "reports.csvLastRun")
         }
     }
@@ -2142,6 +1171,7 @@ struct ReportsWorkspaceView: View {
                         )
                     )
                         .toggleStyle(.switch)
+                        .accessibilityIdentifier("reports.reviewReminder.enabled")
 
                     Toggle(
                         L("reports.review_reminder.system_notification"),
@@ -2152,6 +1182,7 @@ struct ReportsWorkspaceView: View {
                     )
                     .disabled(!appState.dailyReviewReminderEnabled)
                     .toggleStyle(.switch)
+                    .accessibilityIdentifier("reports.reviewReminder.systemNotification")
 
                     HStack(spacing: 12) {
                         Text(L("reports.review_reminder.time"))
@@ -2159,12 +1190,13 @@ struct ReportsWorkspaceView: View {
                             .foregroundColor(.secondary)
 
                         DatePicker(
-                            "",
+                            L("reports.review_reminder.time"),
                             selection: dailyReviewReminderTimeBinding,
                             displayedComponents: .hourAndMinute
                         )
                         .labelsHidden()
                         .disabled(!appState.dailyReviewReminderEnabled)
+                        .accessibilityIdentifier("reports.reviewReminder.time")
 
                         Spacer(minLength: 0)
                     }
@@ -2270,6 +1302,8 @@ struct ReportsWorkspaceView: View {
     }
 
     private func updateDailyReviewSystemNotificationEnabled(_ enabled: Bool) {
+        reviewReminderAuthorizationGeneration &+= 1
+        let requestGeneration = reviewReminderAuthorizationGeneration
         reviewReminderNotificationStatus = nil
         guard enabled else {
             appState.dailyReviewSystemNotificationEnabled = false
@@ -2277,7 +1311,21 @@ struct ReportsWorkspaceView: View {
         }
 
         appState.dailyReviewSystemNotificationEnabled = true
-        DailyReviewReminderNotificationService.shared.requestAuthorization { granted in
+        DailyReviewReminderNotificationService.shared.requestAuthorization { granted, error in
+            guard requestGeneration == reviewReminderAuthorizationGeneration,
+                  appState.dailyReviewSystemNotificationEnabled else { return }
+            if let error {
+                AppLogger.log(
+                    "Enable daily review notification failed: \(UserFacingErrorMessage.technicalDescription(for: error))",
+                    category: "app"
+                )
+                appState.dailyReviewSystemNotificationEnabled = false
+                reviewReminderNotificationStatus = StatusMessage(
+                    text: L("reports.review_reminder.system_notification.authorization_failed"),
+                    isError: true
+                )
+                return
+            }
             if granted {
                 reviewReminderNotificationStatus = StatusMessage(
                     text: L("reports.review_reminder.system_notification.ready"),
@@ -2291,6 +1339,54 @@ struct ReportsWorkspaceView: View {
                 )
             }
         }
+    }
+
+    private func refreshReviewReminderNotificationAuthorization() {
+        guard appState.dailyReviewSystemNotificationEnabled else { return }
+        let expectedGeneration = reviewReminderAuthorizationGeneration
+        DailyReviewReminderNotificationService.shared.authorizationState { state in
+            guard expectedGeneration == reviewReminderAuthorizationGeneration,
+                  appState.dailyReviewSystemNotificationEnabled else { return }
+            switch state {
+            case .available:
+                reviewReminderNotificationStatus = StatusMessage(
+                    text: L("reports.review_reminder.system_notification.ready"),
+                    isError: false
+                )
+            case .denied:
+                appState.dailyReviewSystemNotificationEnabled = false
+                reviewReminderNotificationStatus = StatusMessage(
+                    text: L("reports.review_reminder.system_notification.denied"),
+                    isError: true
+                )
+            case .notDetermined:
+                appState.dailyReviewSystemNotificationEnabled = false
+                reviewReminderNotificationStatus = StatusMessage(
+                    text: L("reports.review_reminder.system_notification.permission_needed"),
+                    isError: true
+                )
+            case .unavailable:
+                appState.dailyReviewSystemNotificationEnabled = false
+                reviewReminderNotificationStatus = StatusMessage(
+                    text: L("reports.review_reminder.system_notification.authorization_failed"),
+                    isError: true
+                )
+            }
+        }
+    }
+
+    private func showReviewReminderNotificationFailure(_ reason: DailyReviewNotificationFailureReason) {
+        reviewReminderAuthorizationGeneration &+= 1
+        let key: String
+        switch reason {
+        case .permissionDenied:
+            key = "reports.review_reminder.system_notification.denied"
+        case .authorizationFailed:
+            key = "reports.review_reminder.system_notification.authorization_failed"
+        case .deliveryFailed:
+            key = "reports.review_reminder.system_notification.delivery_failed"
+        }
+        reviewReminderNotificationStatus = StatusMessage(text: L(key), isError: true)
     }
 
     private var reviewReminderTone: DesignSystem.StatusTone {
@@ -2340,6 +1436,28 @@ struct ReportsWorkspaceView: View {
         return String(format: L(key), reminderTime)
     }
 
+    private var dailyTemplateBinding: Binding<String> {
+        Binding(
+            get: {
+                settings.displayedDailyTemplate(
+                    languageIdentifier: languageManager.currentLanguage
+                )
+            },
+            set: { settings.setCustomDailyTemplate($0) }
+        )
+    }
+
+    private var weeklyTemplateBinding: Binding<String> {
+        Binding(
+            get: {
+                settings.displayedWeeklyTemplate(
+                    languageIdentifier: languageManager.currentLanguage
+                )
+            },
+            set: { settings.setCustomWeeklyTemplate($0) }
+        )
+    }
+
     private var dailySection: some View {
         SectionCard(title: "reports.daily.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.lg) {
@@ -2383,16 +1501,14 @@ struct ReportsWorkspaceView: View {
 
                 reportComposer(
                     kind: .daily,
-                    templateText: $settings.dailyTemplateText,
+                    templateText: dailyTemplateBinding,
                     notes: $dailyNotes,
                     selectedPreset: $selectedDailyPreset,
-                    presetPreview: selectedDailyPreset.dailyTemplate,
+                    presetPreview: selectedDailyPreset.dailyTemplate(
+                        languageIdentifier: languageManager.currentLanguage
+                    ),
                     applyPreset: {
-                        settings.dailyTemplateText = selectedDailyPreset.dailyTemplate
-                        dailyStatus = StatusMessage(
-                            text: String(format: L("reports.template_presets.applied"), L(selectedDailyPreset.titleKey)),
-                            isError: false
-                        )
+                        requestDailyPresetApplication(selectedDailyPreset)
                     }
                 )
 
@@ -2405,7 +1521,7 @@ struct ReportsWorkspaceView: View {
                     lastRunIdentifier: "reports.dailyLastRun"
                 )
 
-                if let diagnostics = settings.dailyDiagnostics, diagnostics.errorDescription != nil {
+                if let diagnostics = settings.dailyDiagnostics, diagnostics.userFacingErrorMessage != nil {
                     diagnosticsView(
                         diagnostics,
                         reselectAction: {
@@ -2453,16 +1569,14 @@ struct ReportsWorkspaceView: View {
 
                 reportComposer(
                     kind: .weekly,
-                    templateText: $settings.weeklyTemplateText,
+                    templateText: weeklyTemplateBinding,
                     notes: $weeklyNotes,
                     selectedPreset: $selectedWeeklyPreset,
-                    presetPreview: selectedWeeklyPreset.weeklyTemplate,
+                    presetPreview: selectedWeeklyPreset.weeklyTemplate(
+                        languageIdentifier: languageManager.currentLanguage
+                    ),
                     applyPreset: {
-                        settings.weeklyTemplateText = selectedWeeklyPreset.weeklyTemplate
-                        weeklyStatus = StatusMessage(
-                            text: String(format: L("reports.template_presets.applied"), L(selectedWeeklyPreset.titleKey)),
-                            isError: false
-                        )
+                        requestWeeklyPresetApplication(selectedWeeklyPreset)
                     }
                 )
 
@@ -2475,7 +1589,7 @@ struct ReportsWorkspaceView: View {
                     lastRunIdentifier: "reports.weeklyLastRun"
                 )
 
-                if let diagnostics = settings.weeklyDiagnostics, diagnostics.errorDescription != nil {
+                if let diagnostics = settings.weeklyDiagnostics, diagnostics.userFacingErrorMessage != nil {
                     diagnosticsView(
                         diagnostics,
                         reselectAction: {
@@ -2631,11 +1745,13 @@ struct ReportsWorkspaceView: View {
                 resetTemplate(pendingTemplateReset)
                 self.pendingTemplateReset = nil
             }
+            .accessibilityIdentifier("\(pendingTemplateReset.accessibilityPrefix).resetConfirm")
         }
 
         Button(L("actions.cancel"), role: .cancel) {
             pendingTemplateReset = nil
         }
+        .accessibilityIdentifier("reports.template.resetCancel")
     }
 
     private var templateResetConfirmationMessage: String {
@@ -2643,13 +1759,90 @@ struct ReportsWorkspaceView: View {
         return L(pendingTemplateReset.messageKey)
     }
 
+    private var presetApplicationConfirmationBinding: Binding<Bool> {
+        Binding(
+            get: { pendingPresetApplication != nil },
+            set: { isPresented in
+                if !isPresented {
+                    pendingPresetApplication = nil
+                }
+            }
+        )
+    }
+
+    @ViewBuilder
+    private var presetApplicationConfirmationActions: some View {
+        if let pendingPresetApplication {
+            Button(L("reports.template.apply_confirm.action"), role: .destructive) {
+                applyPreset(pendingPresetApplication)
+                self.pendingPresetApplication = nil
+            }
+            .accessibilityIdentifier("reports.template.applyConfirm")
+        }
+
+        Button(L("actions.cancel"), role: .cancel) {
+            pendingPresetApplication = nil
+        }
+        .accessibilityIdentifier("reports.template.applyCancel")
+    }
+
+    private var presetApplicationConfirmationMessage: String {
+        guard let pendingPresetApplication else { return "" }
+        return String(
+            format: L(pendingPresetApplication.messageKey),
+            L(pendingPresetApplication.preset.titleKey)
+        )
+    }
+
+    private func requestDailyPresetApplication(_ preset: ReportTemplatePreset) {
+        if settings.dailyTemplateIsCustom {
+            pendingPresetApplication = .daily(preset)
+        } else {
+            applyPreset(.daily(preset))
+        }
+    }
+
+    private func requestWeeklyPresetApplication(_ preset: ReportTemplatePreset) {
+        if settings.weeklyTemplateIsCustom {
+            pendingPresetApplication = .weekly(preset)
+        } else {
+            applyPreset(.weekly(preset))
+        }
+    }
+
+    private func applyPreset(_ target: ReportPresetApplicationTarget) {
+        let preset = target.preset
+        switch target {
+        case .daily:
+            settings.applyDailyPreset(
+                preset,
+                languageIdentifier: languageManager.currentLanguage
+            )
+            dailyStatus = StatusMessage(
+                text: String(format: L("reports.template_presets.applied"), L(preset.titleKey)),
+                isError: false
+            )
+        case .weekly:
+            settings.applyWeeklyPreset(
+                preset,
+                languageIdentifier: languageManager.currentLanguage
+            )
+            weeklyStatus = StatusMessage(
+                text: String(format: L("reports.template_presets.applied"), L(preset.titleKey)),
+                isError: false
+            )
+        }
+    }
+
     private func resetTemplate(_ target: ReportTemplateResetTarget) {
         switch target {
         case .daily:
-            settings.resetDailyTemplate()
+            settings.resetDailyTemplate(languageIdentifier: languageManager.currentLanguage)
+            selectedDailyPreset = .retrospective
             dailyStatus = StatusMessage(text: L("reports.template.reset_confirm.daily_done"), isError: false)
         case .weekly:
-            settings.resetWeeklyTemplate()
+            settings.resetWeeklyTemplate(languageIdentifier: languageManager.currentLanguage)
+            selectedWeeklyPreset = .retrospective
             weeklyStatus = StatusMessage(text: L("reports.template.reset_confirm.weekly_done"), isError: false)
         }
     }
@@ -2735,14 +1928,13 @@ struct ReportsWorkspaceView: View {
         ActionButtonLabel(title, systemImage: systemImage, fillsWidth: false)
     }
 
-    private static let previewDateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
+    private static var previewDateFormatter: DateFormatter {
+        let formatter = AppLanguageManager.shared.makeDateFormatter()
         formatter.calendar = .current
-        formatter.locale = .current
         formatter.timeZone = .current
         formatter.dateFormat = "yyyy-MM-dd"
         return formatter
-    }()
+    }
 
     private static let blockTimeFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -2877,18 +2069,24 @@ struct ReportsWorkspaceView: View {
         presetPreview: String,
         applyPreset: @escaping () -> Void
     ) -> some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
+        let accessibilityPrefix = kind == .daily ? "reports.daily" : "reports.weekly"
+
+        return VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
             LazyVGrid(
                 columns: [GridItem(.adaptive(minimum: 320), spacing: DesignSystem.Spacing.md)],
                 alignment: .leading,
                 spacing: DesignSystem.Spacing.md
             ) {
-                ReportTemplateEditorView(text: templateText)
+                ReportTemplateEditorView(
+                    text: templateText,
+                    accessibilityPrefix: accessibilityPrefix
+                )
 
                 VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
                     ReportPresetPanelView(
                         selectedPreset: selectedPreset,
                         previewText: presetPreview,
+                        accessibilityPrefix: accessibilityPrefix,
                         applyAction: applyPreset
                     )
 
@@ -2897,7 +2095,10 @@ struct ReportsWorkspaceView: View {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
 
-            ReportNotesEditorView(text: notes)
+            ReportNotesEditorView(
+                text: notes,
+                accessibilityPrefix: accessibilityPrefix
+            )
         }
     }
 
@@ -2985,25 +2186,35 @@ struct ReportsWorkspaceView: View {
 
     private func previewDaily(date: Date) {
         let day = Self.previewDateFormatter.string(from: date)
-        beginPreview(kind: .daily, date: date, title: String(format: L("reports.preview.title.daily"), day))
+        let requestGeneration = beginPreview(
+            kind: .daily,
+            date: date,
+            title: String(format: L("reports.preview.title.daily"), day)
+        )
         ReportService.shared.previewDailyReport(date: date, notes: dailyNotes) { result in
             DispatchQueue.main.async {
-                finishPreview(result: result)
+                finishPreview(result: result, requestGeneration: requestGeneration)
             }
         }
     }
 
     private func previewWeekly(date: Date) {
         let day = Self.previewDateFormatter.string(from: date)
-        beginPreview(kind: .weekly, date: date, title: String(format: L("reports.preview.title.weekly"), day))
+        let requestGeneration = beginPreview(
+            kind: .weekly,
+            date: date,
+            title: String(format: L("reports.preview.title.weekly"), day)
+        )
         ReportService.shared.previewWeeklyReport(for: date, notes: weeklyNotes) { result in
             DispatchQueue.main.async {
-                finishPreview(result: result)
+                finishPreview(result: result, requestGeneration: requestGeneration)
             }
         }
     }
 
-    private func beginPreview(kind: ReportKind, date: Date, title: String) {
+    @discardableResult
+    private func beginPreview(kind: ReportKind, date: Date, title: String) -> Int {
+        previewRequestGeneration &+= 1
         previewKind = kind
         previewDate = date
         previewTitle = title
@@ -3011,32 +2222,53 @@ struct ReportsWorkspaceView: View {
         previewError = nil
         isPreviewLoading = true
         showPreviewSheet = true
+        return previewRequestGeneration
     }
 
-    private func finishPreview(result: Result<String, Error>) {
+    private func finishPreview(result: Result<String, Error>, requestGeneration: Int) {
+        guard requestGeneration == previewRequestGeneration, showPreviewSheet else { return }
         isPreviewLoading = false
         switch result {
         case .success(let content):
             previewContent = content
         case .failure(let error):
-            previewError = error.localizedDescription
+            previewError = UserFacingErrorMessage.loggedMessage(
+                for: error,
+                context: "Generate report preview failed",
+                category: "report"
+            )
         }
     }
 
-    private func copyPreviewToClipboard() {
-        let value = previewContent
-        guard !value.isEmpty else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(value, forType: .string)
+    private func invalidatePreviewRequest() {
+        previewRequestGeneration &+= 1
+        isPreviewLoading = false
     }
 
-    private func generatePreviewReport() {
-        guard let previewKind else { return }
+    private func copyPreviewToClipboard() -> Bool {
+        let value = previewContent
+        guard !value.isEmpty else { return false }
+        return ClipboardService.copy(value)
+    }
+
+    private func generatePreviewReport() -> Bool {
+        guard let previewKind else { return false }
         switch previewKind {
         case .daily:
-            generateDaily(date: previewDate)
+            return generateDaily(date: previewDate)
         case .weekly:
-            generateWeekly(date: previewDate)
+            return generateWeekly(date: previewDate)
+        }
+    }
+
+    private var previewExportIsRunning: Bool {
+        switch previewKind {
+        case .daily:
+            return dailyReportIsGenerating
+        case .weekly:
+            return weeklyReportIsGenerating
+        case nil:
+            return false
         }
     }
 
@@ -3058,6 +2290,7 @@ struct ReportsWorkspaceView: View {
             content: previewContent,
             error: previewError,
             exportTitle: previewExportTitle,
+            isExporting: previewExportIsRunning,
             onRetry: retryPreview,
             onExport: generatePreviewReport,
             onCopy: copyPreviewToClipboard
@@ -3074,39 +2307,48 @@ struct ReportsWorkspaceView: View {
         }
     }
 
-    private func generateDaily(date: Date) {
-        guard !dailyReportIsGenerating else { return }
+    @discardableResult
+    private func generateDaily(date: Date) -> Bool {
+        guard !dailyReportIsGenerating else { return false }
         TelemetryService.shared.increment("export_daily_clicked")
         dailyStatus = StatusMessage(text: L("reports.status.generating"), isError: false)
-        ReportService.shared.generateDailyReport(date: date, notes: dailyNotes) { result in
+        let started = reportService.generateDailyReport(date: date, notes: dailyNotes) { result in
             DispatchQueue.main.async {
                 switch result {
                 case .success(let info):
                     let message = String(format: L("reports.daily.saved"), info.fileName)
                     dailyStatus = StatusMessage(text: message, isError: false)
-                    settings.recordExportResult(kind: .daily, message: message, isError: false)
+                    settings.recordExportSuccess(kind: .daily, fileName: info.fileName)
                     TelemetryService.shared.increment("export_daily_success")
                 case .failure(let error):
                     let message = errorMessageWithReselectHint(error)
                     dailyStatus = StatusMessage(text: message, isError: true)
-                    settings.recordExportResult(kind: .daily, message: message, isError: true)
+                    settings.recordExportFailure(kind: .daily)
                     TelemetryService.shared.increment("export_daily_failure")
                 }
             }
         }
+        if !started {
+            dailyStatus = StatusMessage(text: L("reports.status.already_running"), isError: false)
+        }
+        return started
     }
 
     private func copyDailyToClipboard(date: Date) {
         guard !dailyReportIsGenerating else { return }
         TelemetryService.shared.increment("export_daily_copy_clicked")
+        isDailyCopyRunning = true
         dailyStatus = StatusMessage(text: L("reports.status.generating"), isError: false)
         ReportService.shared.previewDailyReport(date: date, notes: dailyNotes) { result in
             DispatchQueue.main.async {
+                isDailyCopyRunning = false
                 switch result {
                 case .success(let markdown):
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(markdown, forType: .string)
-                    dailyStatus = StatusMessage(text: L("reports.status.copied"), isError: false)
+                    let copied = ClipboardService.copy(markdown)
+                    dailyStatus = StatusMessage(
+                        text: L(copied ? "reports.status.copied" : "status.clipboard_copy_failed"),
+                        isError: !copied
+                    )
                 case .failure(let error):
                     dailyStatus = StatusMessage(text: errorMessageWithReselectHint(error), isError: true)
                 }
@@ -3114,39 +2356,48 @@ struct ReportsWorkspaceView: View {
         }
     }
 
-    private func generateWeekly(date: Date) {
-        guard !weeklyReportIsGenerating else { return }
+    @discardableResult
+    private func generateWeekly(date: Date) -> Bool {
+        guard !weeklyReportIsGenerating else { return false }
         TelemetryService.shared.increment("export_weekly_clicked")
         weeklyStatus = StatusMessage(text: L("reports.status.generating"), isError: false)
-        ReportService.shared.generateWeeklyReport(for: date, notes: weeklyNotes) { result in
+        let started = reportService.generateWeeklyReport(for: date, notes: weeklyNotes) { result in
             DispatchQueue.main.async {
                 switch result {
                 case .success(let info):
                     let message = String(format: L("reports.weekly.saved"), info.fileName)
                     weeklyStatus = StatusMessage(text: message, isError: false)
-                    settings.recordExportResult(kind: .weekly, message: message, isError: false)
+                    settings.recordExportSuccess(kind: .weekly, fileName: info.fileName)
                     TelemetryService.shared.increment("export_weekly_success")
                 case .failure(let error):
                     let message = errorMessageWithReselectHint(error)
                     weeklyStatus = StatusMessage(text: message, isError: true)
-                    settings.recordExportResult(kind: .weekly, message: message, isError: true)
+                    settings.recordExportFailure(kind: .weekly)
                     TelemetryService.shared.increment("export_weekly_failure")
                 }
             }
         }
+        if !started {
+            weeklyStatus = StatusMessage(text: L("reports.status.already_running"), isError: false)
+        }
+        return started
     }
 
     private func copyWeeklyToClipboard(date: Date) {
         guard !weeklyReportIsGenerating else { return }
         TelemetryService.shared.increment("export_weekly_copy_clicked")
+        isWeeklyCopyRunning = true
         weeklyStatus = StatusMessage(text: L("reports.status.generating"), isError: false)
         ReportService.shared.previewWeeklyReport(for: date, notes: weeklyNotes) { result in
             DispatchQueue.main.async {
+                isWeeklyCopyRunning = false
                 switch result {
                 case .success(let markdown):
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(markdown, forType: .string)
-                    weeklyStatus = StatusMessage(text: L("reports.status.copied"), isError: false)
+                    let copied = ClipboardService.copy(markdown)
+                    weeklyStatus = StatusMessage(
+                        text: L(copied ? "reports.status.copied" : "status.clipboard_copy_failed"),
+                        isError: !copied
+                    )
                 case .failure(let error):
                     weeklyStatus = StatusMessage(text: errorMessageWithReselectHint(error), isError: true)
                 }
@@ -3160,12 +2411,13 @@ struct ReportsWorkspaceView: View {
         let content: String
         let error: String?
         let exportTitle: String
+        let isExporting: Bool
         let onRetry: () -> Void
-        let onExport: () -> Void
-        let onCopy: () -> Void
+        let onExport: () -> Bool
+        let onCopy: () -> Bool
 
         @Environment(\.dismiss) private var dismiss
-        @State private var copyFeedbackVisible = false
+        @State private var copyStatus: StatusMessage?
         @State private var showIssueDetails = false
 
         var body: some View {
@@ -3213,7 +2465,7 @@ struct ReportsWorkspaceView: View {
                 maxHeight: .infinity
             )
             .onChange(of: content) { _, _ in
-                copyFeedbackVisible = false
+                copyStatus = nil
             }
         }
 
@@ -3330,15 +2582,32 @@ struct ReportsWorkspaceView: View {
                 alignment: .leading,
                 spacing: DesignSystem.Spacing.sm
             ) {
-                if copyFeedbackVisible {
-                    StatusPill(L("reports.preview.copied"), systemImage: "checkmark", tone: .success)
+                if isExporting {
+                    StatusPill(
+                        L("reports.status.generating"),
+                        systemImage: "arrow.triangle.2.circlepath",
+                        tone: .info
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("reports.preview.exportStatus")
+                }
+
+                if let copyStatus {
+                    StatusPill(
+                        copyStatus.text,
+                        systemImage: copyStatus.isError ? "xmark.circle.fill" : "checkmark",
+                        tone: copyStatus.isError ? .critical : .success
+                    )
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityIdentifier("reports.preview.copyStatus")
                 }
 
                 Button {
-                    onCopy()
-                    copyFeedbackVisible = true
+                    let copied = onCopy()
+                    copyStatus = StatusMessage(
+                        text: L(copied ? "reports.preview.copied" : "status.clipboard_copy_failed"),
+                        isError: !copied
+                    )
                 } label: {
                     previewActionLabel(L("reports.copy"), systemImage: "doc.on.doc")
                 }
@@ -3348,13 +2617,14 @@ struct ReportsWorkspaceView: View {
                 .accessibilityIdentifier("reports.preview.copy")
 
                 Button {
-                    onExport()
-                    dismiss()
+                    if onExport() {
+                        dismiss()
+                    }
                 } label: {
                     previewActionLabel(exportTitle, systemImage: "square.and.arrow.down")
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(content.isEmpty || isLoading || error != nil)
+                .disabled(content.isEmpty || isLoading || error != nil || isExporting)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("reports.preview.save")
 
@@ -3684,16 +2954,92 @@ struct ReportsWorkspaceView: View {
             )
             .shadow(color: Color.black.opacity(0.045), radius: 7, x: 0, y: 2)
             .frame(maxWidth: .infinity, alignment: .top)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("reports.preview.document")
         }
 
-        @ViewBuilder
         private var markdownBody: some View {
-            if let renderedMarkdown {
-                Text(renderedMarkdown)
-            } else {
-                Text(markdown)
+            LazyVStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(markdownLines.enumerated()), id: \.offset) { _, line in
+                    markdownLine(line)
+                }
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(L("reports.preview.document.title"))
+            .accessibilityValue(markdown)
+            .accessibilityIdentifier("reports.preview.document.content")
+        }
+
+        private var markdownLines: [String] {
+            markdown
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\r", with: "\n")
+                .components(separatedBy: "\n")
+        }
+
+        @ViewBuilder
+        private func markdownLine(_ line: String) -> some View {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+
+            if trimmed.isEmpty {
+                Color.clear
+                    .frame(height: 8)
+                    .accessibilityHidden(true)
+            } else if trimmed.hasPrefix("### ") {
+                Text(inlineMarkdown(String(trimmed.dropFirst(4))))
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.top, 3)
+            } else if trimmed.hasPrefix("## ") {
+                Text(inlineMarkdown(String(trimmed.dropFirst(3))))
+                    .font(.headline)
+                    .padding(.top, 5)
+            } else if trimmed.hasPrefix("# ") {
+                Text(inlineMarkdown(String(trimmed.dropFirst(2))))
+                    .font(.title3.weight(.bold))
+                    .padding(.bottom, 2)
+            } else if let bulletText = unorderedListText(in: trimmed) {
+                HStack(alignment: .firstTextBaseline, spacing: DesignSystem.Spacing.sm) {
+                    Text("•")
+                        .fontWeight(.semibold)
+
+                    Text(inlineMarkdown(bulletText))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.leading, DesignSystem.Spacing.sm)
+            } else if trimmed.hasPrefix("> ") {
+                HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
+                    Capsule()
+                        .fill(DesignSystem.Colors.separator)
+                        .frame(width: 3)
+
+                    Text(inlineMarkdown(String(trimmed.dropFirst(2))))
+                        .foregroundColor(DesignSystem.Colors.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else if trimmed.contains("|") {
+                Text(verbatim: trimmed)
+                    .font(.system(.caption, design: .monospaced))
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(inlineMarkdown(line))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+
+        private func unorderedListText(in line: String) -> String? {
+            guard line.count >= 2 else { return nil }
+            let prefix = line.prefix(2)
+            guard prefix == "- " || prefix == "* " || prefix == "+ " else { return nil }
+            return String(line.dropFirst(2))
+        }
+
+        private func inlineMarkdown(_ value: String) -> AttributedString {
+            (try? AttributedString(
+                markdown: value,
+                options: AttributedString.MarkdownParsingOptions(
+                    interpretedSyntax: .inlineOnlyPreservingWhitespace
+                )
+            )) ?? AttributedString(value)
         }
 
         private var previewDocumentHeader: some View {
@@ -3726,14 +3072,6 @@ struct ReportsWorkspaceView: View {
             .accessibilityIdentifier("reports.preview.document.header")
         }
 
-        private var renderedMarkdown: AttributedString? {
-            try? AttributedString(
-                markdown: markdown,
-                options: AttributedString.MarkdownParsingOptions(
-                    interpretedSyntax: .full
-                )
-            )
-        }
     }
 
     private func exportCsv() {
@@ -3743,21 +3081,34 @@ struct ReportsWorkspaceView: View {
         csvStatus = StatusMessage(text: L("reports.status.exporting"), isError: false)
         let range = csvExportRange()
         let columns = selectedCSVColumns
-        ReportService.shared.exportCSV(range: range, columns: columns) { result in
+        let started = reportService.exportCSV(range: range, columns: columns) { result in
             DispatchQueue.main.async {
                 switch result {
                 case .success(let info):
-                    let message = String(format: L("reports.csv.saved"), info.fileName)
+                    let message = localizedDelimitedExportSuccessReceipt(
+                        artifactKind: .activity,
+                        disposition: info.disposition,
+                        preservedConflictingFiles: info.preservedConflictingFiles,
+                        fileName: info.fileName
+                    )
                     csvStatus = StatusMessage(text: message, isError: false)
-                    settings.recordExportResult(kind: .csv, message: message, isError: false)
+                    settings.recordExportSuccess(
+                        kind: .csv,
+                        fileName: info.fileName,
+                        disposition: info.disposition,
+                        preservedConflictingFiles: info.preservedConflictingFiles
+                    )
                     TelemetryService.shared.increment("export_csv_success")
                 case .failure(let error):
                     let message = errorMessageWithReselectHint(error)
                     csvStatus = StatusMessage(text: message, isError: true)
-                    settings.recordExportResult(kind: .csv, message: message, isError: true)
+                    settings.recordExportFailure(kind: .csv)
                     TelemetryService.shared.increment("export_csv_failure")
                 }
             }
+        }
+        if !started {
+            csvStatus = StatusMessage(text: L("reports.status.already_running"), isError: false)
         }
     }
 
@@ -3767,19 +3118,33 @@ struct ReportsWorkspaceView: View {
         TelemetryService.shared.increment("export_timesheet_clicked")
         timesheetStatus = StatusMessage(text: L("reports.status.exporting"), isError: false)
         let range = csvExportRange()
-        ReportService.shared.exportTimesheet(range: range) { result in
+        let started = reportService.exportTimesheet(range: range) { result in
             DispatchQueue.main.async {
                 switch result {
                 case .success(let info):
-                    let message = String(format: L("reports.timesheet.saved"), info.fileName)
+                    let message = localizedDelimitedExportSuccessReceipt(
+                        artifactKind: .timesheet,
+                        disposition: info.disposition,
+                        preservedConflictingFiles: info.preservedConflictingFiles,
+                        fileName: info.fileName
+                    )
                     timesheetStatus = StatusMessage(text: message, isError: false)
+                    settings.recordTimesheetExportSuccess(
+                        fileName: info.fileName,
+                        disposition: info.disposition,
+                        preservedConflictingFiles: info.preservedConflictingFiles
+                    )
                     TelemetryService.shared.increment("export_timesheet_success")
                 case .failure(let error):
                     let message = errorMessageWithReselectHint(error)
                     timesheetStatus = StatusMessage(text: message, isError: true)
+                    settings.recordTimesheetExportFailure()
                     TelemetryService.shared.increment("export_timesheet_failure")
                 }
             }
+        }
+        if !started {
+            timesheetStatus = StatusMessage(text: L("reports.status.already_running"), isError: false)
         }
     }
 
@@ -3873,6 +3238,10 @@ struct ReportsWorkspaceView: View {
             csvRangeMode = .week
         case .month:
             csvRangeMode = .month
+        case .year:
+            // CSV has its own explicit range control, including Custom. Do not
+            // silently rewrite that export choice when leaving annual Insights.
+            break
         }
     }
 
@@ -3883,7 +3252,7 @@ struct ReportsWorkspaceView: View {
                 settings.setDiagnostics(nil, for: .daily)
                 dailyStatus = StatusMessage(text: L("reports.daily.folder_updated"), isError: false)
             } catch {
-                dailyStatus = StatusMessage(text: error.localizedDescription, isError: true)
+                dailyStatus = StatusMessage(text: errorMessageWithReselectHint(error), isError: true)
             }
         }
     }
@@ -3895,7 +3264,7 @@ struct ReportsWorkspaceView: View {
                 settings.setDiagnostics(nil, for: .weekly)
                 weeklyStatus = StatusMessage(text: L("reports.weekly.folder_updated"), isError: false)
             } catch {
-                weeklyStatus = StatusMessage(text: error.localizedDescription, isError: true)
+                weeklyStatus = StatusMessage(text: errorMessageWithReselectHint(error), isError: true)
             }
         }
     }
@@ -3907,7 +3276,7 @@ struct ReportsWorkspaceView: View {
                 settings.setDiagnostics(nil, for: .csv)
                 csvStatus = StatusMessage(text: L("reports.csv.folder_updated"), isError: false)
             } catch {
-                csvStatus = StatusMessage(text: error.localizedDescription, isError: true)
+                csvStatus = StatusMessage(text: errorMessageWithReselectHint(error), isError: true)
             }
         }
     }
@@ -3976,7 +3345,7 @@ struct ReportsWorkspaceView: View {
     private func diagnosticsView(_ diagnostics: ReportExportDiagnostics, reselectAction: @escaping () -> Void) -> some View {
         ReportToolSurface(
             title: L("reports.folder.issue_title"),
-            subtitle: diagnostics.errorDescription,
+            subtitle: diagnostics.userFacingErrorMessage,
             systemImage: "folder.badge.questionmark",
             tone: .warning
         ) {
@@ -3985,7 +3354,7 @@ struct ReportsWorkspaceView: View {
                 alignment: .leading,
                 spacing: DesignSystem.Spacing.sm
             ) {
-                if let errorDescription = diagnostics.errorDescription {
+                if let errorDescription = diagnostics.userFacingErrorMessage {
                     diagnosticDetailCard(
                         text: errorDescription,
                         systemImage: "exclamationmark.triangle.fill",
@@ -4049,7 +3418,7 @@ struct ReportsWorkspaceView: View {
         if settings.bookmarkData(for: kind) == nil {
             return StatusMessage(text: L("reports.folder.not_set"), isError: true)
         }
-        if let diagnostics = diagnostics(for: kind), let error = diagnostics.errorDescription {
+        if let diagnostics = diagnostics(for: kind), let error = diagnostics.userFacingErrorMessage {
             let message = String(format: L("reports.folder.issue"), error)
             return StatusMessage(text: message, isError: true)
         }
@@ -4069,7 +3438,7 @@ struct ReportsWorkspaceView: View {
     }
 
     private var planExportFolderKinds: [ReportFolderKind] {
-        mode == .dashboard ? [.daily, .weekly] : [.daily, .weekly, .csv]
+        ReportFolderKind.allCases
     }
 
     private var planReadyExportFolderCount: Int {
@@ -4086,571 +3455,6 @@ struct ReportsWorkspaceView: View {
 
     private var weeklyFolderReady: Bool {
         !folderStatusLine(for: .weekly).isError
-    }
-
-    private var dailyExportedToday: Bool {
-        settings.dailyExportSucceeded(for: Date())
-    }
-
-    private var dailyExportFailedToday: Bool {
-        settings.dailyExportFailed(for: Date())
-    }
-
-    private var weeklyExportedThisWeek: Bool {
-        settings.weeklyExportSucceeded(for: appState.selectedDate)
-    }
-
-    private var hasDailyCloseoutNotes: Bool {
-        !dailyNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private var closeoutHeadlineKey: String {
-        if !dailyFolderReady {
-            return "reports.closeout.setup_title"
-        }
-        if dailyReportIsGenerating {
-            return "reports.closeout.saving_title"
-        }
-        if dailyExportedToday {
-            return "reports.closeout.done_title"
-        }
-        if dailyExportFailedToday {
-            return "reports.closeout.failed_title"
-        }
-        if isCloseoutSnapshotLoading {
-            return "reports.closeout.loading_title"
-        }
-        return "reports.closeout.ready_title"
-    }
-
-    private var closeoutDetailKey: String {
-        if !dailyFolderReady {
-            return "reports.closeout.setup_detail"
-        }
-        if dailyReportIsGenerating {
-            return "reports.closeout.saving_detail"
-        }
-        if dailyExportedToday {
-            return "reports.closeout.done_detail"
-        }
-        if dailyExportFailedToday {
-            return "reports.closeout.failed_detail"
-        }
-        if isCloseoutSnapshotLoading {
-            return "reports.closeout.loading_detail"
-        }
-        return "reports.closeout.ready_detail"
-    }
-
-    private var closeoutTone: DesignSystem.StatusTone {
-        if !dailyFolderReady {
-            return .warning
-        }
-        if dailyReportIsGenerating {
-            return .info
-        }
-        if dailyExportedToday {
-            return .success
-        }
-        if dailyExportFailedToday {
-            return .critical
-        }
-        if isCloseoutSnapshotLoading {
-            return .info
-        }
-        return .info
-    }
-
-    private var closeoutIconName: String {
-        if !dailyFolderReady {
-            return "folder.badge.plus"
-        }
-        if dailyReportIsGenerating {
-            return "arrow.clockwise"
-        }
-        if dailyExportedToday {
-            return "checkmark.seal.fill"
-        }
-        if dailyExportFailedToday {
-            return "exclamationmark.triangle.fill"
-        }
-        if isCloseoutSnapshotLoading {
-            return "arrow.triangle.2.circlepath"
-        }
-        return "doc.badge.plus"
-    }
-
-    private var closeoutStatusText: String {
-        if !dailyFolderReady {
-            return L("reports.readiness.needs_setup")
-        }
-        if dailyReportIsGenerating {
-            return L("reports.closeout.status.saving")
-        }
-        if dailyExportedToday {
-            return L("reports.closeout.status.done")
-        }
-        if dailyExportFailedToday {
-            return L("reports.closeout.status.failed")
-        }
-        if isCloseoutSnapshotLoading {
-            return L("reports.closeout.status.loading")
-        }
-        return L("reports.closeout.status.ready")
-    }
-
-    private var closeoutStatusIconName: String {
-        if !dailyFolderReady {
-            return "exclamationmark.triangle.fill"
-        }
-        if dailyReportIsGenerating {
-            return "arrow.clockwise"
-        }
-        if dailyExportedToday {
-            return "checkmark"
-        }
-        if dailyExportFailedToday {
-            return "exclamationmark.triangle.fill"
-        }
-        if isCloseoutSnapshotLoading {
-            return "arrow.triangle.2.circlepath"
-        }
-        return "doc.badge.plus"
-    }
-
-    private var closeoutNextActionTone: DesignSystem.StatusTone {
-        switch closeoutNextActionState {
-        case .loading, .savingDailyLog:
-            return .info
-        case .needsFolder, .checkIssue, .needsTimeline, .reviewLabels:
-            return .warning
-        case .saveFailed:
-            return .critical
-        case .needsContext:
-            return .info
-        case .ready, .saved:
-            return .success
-        }
-    }
-
-    private var closeoutNextActionState: CloseoutNextActionState {
-        if !dailyFolderReady {
-            return .needsFolder
-        }
-        if dailyReportIsGenerating {
-            return .savingDailyLog
-        }
-        if dailyExportedToday {
-            return .saved
-        }
-        if dailyExportFailedToday {
-            return .saveFailed
-        }
-        if isCloseoutSnapshotLoading {
-            return .loading
-        }
-        if closeoutSnapshotError != nil {
-            return .checkIssue
-        }
-        if closeoutSnapshot.activeSeconds <= 0 {
-            return .needsTimeline
-        }
-        if closeoutSnapshot.untaggedActiveCount > 0 {
-            return .reviewLabels
-        }
-        if !closeoutHasHumanContext {
-            return .needsContext
-        }
-        return .ready
-    }
-
-    private var closeoutPrimaryActionTitleKey: String {
-        switch closeoutNextActionState {
-        case .loading:
-            return "reports.closeout.action.loading"
-        case .savingDailyLog:
-            return "reports.closeout.action.saving"
-        case .needsFolder:
-            return "reports.closeout.action.choose_folder"
-        case .checkIssue:
-            return "reports.closeout.brief.issue.retry"
-        case .saveFailed:
-            return "reports.closeout.action.retry_save"
-        case .needsTimeline:
-            return "reports.closeout.action.add_note"
-        case .reviewLabels:
-            return "reports.closeout.action.review_categories"
-        case .needsContext:
-            return "reports.closeout.action.add_note"
-        case .ready:
-            return "reports.closeout.action.save_today"
-        case .saved:
-            return "reports.closeout.action.open_folder"
-        }
-    }
-
-    private var closeoutPrimaryActionIconName: String {
-        switch closeoutNextActionState {
-        case .loading:
-            return "arrow.triangle.2.circlepath"
-        case .savingDailyLog:
-            return "arrow.clockwise"
-        case .needsFolder:
-            return "folder.badge.plus"
-        case .checkIssue:
-            return "arrow.clockwise"
-        case .saveFailed:
-            return "arrow.clockwise"
-        case .needsTimeline, .needsContext:
-            return "text.badge.plus"
-        case .reviewLabels:
-            return "rectangle.split.3x1"
-        case .ready:
-            return "doc.badge.plus"
-        case .saved:
-            return "folder"
-        }
-    }
-
-    private var closeoutPrimaryActionAccessibilityIdentifier: String {
-        switch closeoutNextActionState {
-        case .loading:
-            return "reports.closeout.loading"
-        case .savingDailyLog:
-            return "reports.closeout.savingDailyLog"
-        case .needsFolder:
-            return "reports.closeout.chooseDailyFolder"
-        case .checkIssue:
-            return "reports.closeout.brief.issue.retry"
-        case .saveFailed:
-            return "reports.closeout.retrySave"
-        case .needsTimeline, .needsContext:
-            return "reports.closeout.focusNotes"
-        case .reviewLabels:
-            return "reports.closeout.reviewCategories"
-        case .ready:
-            return "reports.closeout.generateToday"
-        case .saved:
-            return "reports.closeout.openDailyFolder"
-        }
-    }
-
-    private var closeoutPrimaryActionIsGenerating: Bool {
-        dailyReportIsGenerating && (closeoutNextActionState == .saveFailed || closeoutNextActionState == .ready)
-    }
-
-    private func performCloseoutPrimaryAction() {
-        switch closeoutNextActionState {
-        case .loading, .savingDailyLog:
-            return
-        case .needsFolder:
-            chooseDailyFolder()
-        case .checkIssue:
-            refreshCloseoutSnapshot(reason: "closeout next action retry")
-        case .saveFailed:
-            generateDaily(date: Date())
-        case .needsTimeline, .needsContext:
-            dailyNotesFocused = true
-        case .reviewLabels:
-            AppWindowRouter.shared.open(.settings(.tagWizard))
-        case .ready:
-            generateDaily(date: Date())
-        case .saved:
-            dailyStatus = handleOpenFolder(result: ReportService.shared.openDailyFolder())
-        }
-    }
-
-    private var closeoutBriefTone: DesignSystem.StatusTone {
-        if isCloseoutSnapshotLoading {
-            return .info
-        }
-        if closeoutSnapshotError != nil {
-            return .warning
-        }
-        if closeoutSnapshot.untaggedActiveCount > 0 {
-            return .warning
-        }
-        if closeoutSnapshot.activeSeconds > 0 || closeoutSnapshot.cueCount > 0 || hasDailyCloseoutNotes {
-            return .success
-        }
-        return .neutral
-    }
-
-    private var closeoutHasHumanContext: Bool {
-        closeoutSnapshot.cueCount > 0 || hasDailyCloseoutNotes
-    }
-
-    private var closeoutSaveConfidenceStatusText: String {
-        if isCloseoutSnapshotLoading {
-            return L("reports.closeout.confidence.status.loading")
-        }
-        if closeoutSnapshot.activeSeconds <= 0 {
-            return L("reports.closeout.confidence.status.needs_timeline")
-        }
-        if closeoutSnapshot.untaggedActiveCount > 0 {
-            return L("reports.closeout.confidence.status.review_labels")
-        }
-        if !closeoutHasHumanContext {
-            return L("reports.closeout.confidence.status.add_context")
-        }
-        return L("reports.closeout.confidence.status.ready")
-    }
-
-    private var closeoutSaveConfidenceIconName: String {
-        if isCloseoutSnapshotLoading {
-            return "arrow.triangle.2.circlepath"
-        }
-        if closeoutSnapshot.activeSeconds <= 0 {
-            return "clock.badge.exclamationmark"
-        }
-        if closeoutSnapshot.untaggedActiveCount > 0 {
-            return "exclamationmark.triangle.fill"
-        }
-        if !closeoutHasHumanContext {
-            return "note.text"
-        }
-        return "checkmark.seal.fill"
-    }
-
-    private var closeoutSaveConfidenceTone: DesignSystem.StatusTone {
-        if isCloseoutSnapshotLoading {
-            return .info
-        }
-        if closeoutSnapshot.activeSeconds <= 0 || closeoutSnapshot.untaggedActiveCount > 0 {
-            return .warning
-        }
-        if !closeoutHasHumanContext {
-            return .info
-        }
-        return .success
-    }
-
-    private var closeoutConfidenceTimelineValue: String {
-        closeoutSnapshot.activeSeconds > 0
-            ? L("reports.closeout.confidence.timeline_ready")
-            : L("reports.closeout.confidence.timeline_empty")
-    }
-
-    private var closeoutConfidenceTimelineDetail: String {
-        closeoutSnapshot.activeSeconds > 0
-            ? String(format: L("reports.closeout.confidence.timeline_ready_detail"), closeoutSnapshot.sessionCount)
-            : L("reports.closeout.confidence.timeline_empty_detail")
-    }
-
-    private var closeoutConfidenceSourceValue: String {
-        String(format: L("reports.closeout.confidence.source_value"), closeoutSnapshot.rawEventCount)
-    }
-
-    private var closeoutConfidenceSourceDetail: String {
-        if closeoutSnapshot.rawEventCount > 0 {
-            return String(format: L("reports.closeout.confidence.source_ready_detail"), closeoutSnapshot.sessionCount)
-        }
-        if closeoutSnapshot.activeSeconds > 0 {
-            return L("reports.closeout.confidence.source_compacted_detail")
-        }
-        return L("reports.closeout.confidence.source_empty_detail")
-    }
-
-    private var closeoutConfidenceContextValue: String {
-        closeoutHasHumanContext
-            ? L("reports.closeout.confidence.context_ready")
-            : L("reports.closeout.confidence.context_optional")
-    }
-
-    private var closeoutConfidenceContextDetail: String {
-        closeoutHasHumanContext
-            ? L("reports.closeout.confidence.context_ready_detail")
-            : L("reports.closeout.confidence.context_optional_detail")
-    }
-
-    private var closeoutConfidenceLabelsValue: String {
-        if closeoutSnapshot.untaggedActiveCount <= 0 {
-            return L("reports.closeout.confidence.labels_ready")
-        }
-        return String(format: L("reports.closeout.confidence.labels_value"), closeoutSnapshot.untaggedActiveCount)
-    }
-
-    private var closeoutConfidenceLabelsDetail: String {
-        closeoutSnapshot.untaggedActiveCount > 0
-            ? L("reports.closeout.confidence.labels_review_detail")
-            : L("reports.closeout.confidence.labels_ready_detail")
-    }
-
-    private var closeoutConfidenceBlocksValue: String {
-        guard let block = closeoutSnapshot.topWorkBlock else {
-            return closeoutSnapshot.activeSeconds > 0
-                ? L("reports.closeout.confidence.blocks_building")
-                : L("reports.closeout.confidence.blocks_empty")
-        }
-        return String(format: L("reports.closeout.confidence.blocks_value"), formatDuration(block.durationSeconds))
-    }
-
-    private var closeoutConfidenceBlocksDetail: String {
-        guard let block = closeoutSnapshot.topWorkBlock else {
-            return closeoutSnapshot.activeSeconds > 0
-                ? L("reports.closeout.confidence.blocks_building_detail")
-                : L("reports.closeout.confidence.blocks_empty_detail")
-        }
-        return String(format: L("reports.closeout.confidence.blocks_ready_detail"), block.title)
-    }
-
-    private var closeoutCapturedValue: String {
-        if closeoutSnapshot.activeSeconds <= 0 {
-            return L("reports.closeout.brief.captured_empty")
-        }
-        return formatDuration(closeoutSnapshot.activeSeconds)
-    }
-
-    private var closeoutCapturedDetail: String {
-        if closeoutSnapshot.sessionCount <= 0 {
-            return L("reports.closeout.brief.captured_empty_detail")
-        }
-        return String(format: L("reports.closeout.brief.captured_detail"), closeoutSnapshot.sessionCount)
-    }
-
-    private var closeoutCuesValue: String {
-        if closeoutSnapshot.cueCount <= 0 {
-            return L("reports.closeout.brief.cues_empty")
-        }
-        return String(format: L("reports.closeout.brief.cues_value"), closeoutSnapshot.cueCount)
-    }
-
-    private var closeoutCuesDetail: String {
-        closeoutSnapshot.cueCount > 0
-            ? L("reports.closeout.brief.cues_detail")
-            : L("reports.closeout.brief.cues_empty_detail")
-    }
-
-    private var closeoutBlocksValue: String {
-        guard let block = closeoutSnapshot.topWorkBlock else {
-            return L("reports.closeout.brief.blocks_empty")
-        }
-        return formatDuration(block.durationSeconds)
-    }
-
-    private var closeoutBlocksDetail: String {
-        guard let block = closeoutSnapshot.topWorkBlock else {
-            if closeoutSnapshot.activeSeconds <= 0 {
-                return L("reports.closeout.brief.blocks_empty_detail")
-            }
-            return L("reports.closeout.brief.blocks_fragmented_detail")
-        }
-        return String(
-            format: L("reports.closeout.brief.blocks_detail"),
-            block.title,
-            closeoutBlockTimeRange(block)
-        )
-    }
-
-    private func closeoutBlockTimeRange(_ block: WorkBlockInsight) -> String {
-        String(
-            format: L("reports.closeout.brief.blocks_time_range"),
-            Self.blockTimeFormatter.string(from: Date(timeIntervalSince1970: TimeInterval(block.startTime))),
-            Self.blockTimeFormatter.string(from: Date(timeIntervalSince1970: TimeInterval(block.endTime)))
-        )
-    }
-
-    private var closeoutLabelsValue: String {
-        if closeoutSnapshot.untaggedActiveCount <= 0 {
-            return L("reports.closeout.brief.labels_ready")
-        }
-        return String(format: L("reports.closeout.brief.labels_value"), closeoutSnapshot.untaggedActiveCount)
-    }
-
-    private var closeoutLabelsDetail: String {
-        closeoutSnapshot.untaggedActiveCount > 0
-            ? L("reports.closeout.brief.labels_detail")
-            : L("reports.closeout.brief.labels_ready_detail")
-    }
-
-    private var closeoutNotesValue: String {
-        hasDailyCloseoutNotes
-            ? L("reports.closeout.brief.notes_ready")
-            : L("reports.closeout.brief.notes_optional")
-    }
-
-    private var closeoutNotesDetail: String {
-        hasDailyCloseoutNotes
-            ? L("reports.closeout.brief.notes_ready_detail")
-            : L("reports.closeout.brief.notes_optional_detail")
-    }
-
-    private var dailyReminderStatus: StatusMessage {
-        if appState.dailyReviewReminderEnabled {
-            return StatusMessage(text: L("reports.closeout.reminder_on"), isError: false)
-        }
-        return StatusMessage(text: L("reports.closeout.reminder_off"), isError: false)
-    }
-
-    private var dashboardWeeklyHeadlineKey: String {
-        if !weeklyFolderReady {
-            return "reports.weekly.closeout.setup_title"
-        }
-        if weeklyExportedThisWeek {
-            return "reports.weekly.closeout.done_title"
-        }
-        return "reports.weekly.closeout.ready_title"
-    }
-
-    private var dashboardWeeklyDetailKey: String {
-        if !weeklyFolderReady {
-            return "reports.weekly.closeout.setup_detail"
-        }
-        if weeklyExportedThisWeek {
-            return "reports.weekly.closeout.done_detail"
-        }
-        return "reports.weekly.closeout.ready_detail"
-    }
-
-    private var dashboardWeeklyTone: DesignSystem.StatusTone {
-        if !weeklyFolderReady {
-            return .warning
-        }
-        if weeklyExportedThisWeek {
-            return .success
-        }
-        return .info
-    }
-
-    private var dashboardWeeklyIconName: String {
-        if !weeklyFolderReady {
-            return "folder.badge.plus"
-        }
-        if weeklyExportedThisWeek {
-            return "checkmark.seal.fill"
-        }
-        return "calendar.badge.clock"
-    }
-
-    private var dashboardWeeklyStatusText: String {
-        if !weeklyFolderReady {
-            return L("reports.readiness.needs_setup")
-        }
-        if weeklyExportedThisWeek {
-            return L("reports.weekly.closeout.status.done")
-        }
-        return L("reports.weekly.closeout.status.ready")
-    }
-
-    private var dashboardWeeklyStatusIconName: String {
-        if !weeklyFolderReady {
-            return "exclamationmark.triangle.fill"
-        }
-        if weeklyExportedThisWeek {
-            return "checkmark"
-        }
-        return "calendar.badge.clock"
-    }
-
-    private var reportPlanHeadlineKey: String {
-        planExportFoldersReady ? "reports.plan.ready_title" : "reports.plan.setup_title"
-    }
-
-    private var reportPlanDetailKey: String {
-        if mode == .dashboard {
-            return planExportFoldersReady ? "reports.plan.dashboard_ready_detail" : "reports.plan.dashboard_setup_detail"
-        }
-        return planExportFoldersReady ? "reports.plan.ready_detail" : "reports.plan.setup_detail"
     }
 
     private var exportReadinessHeadline: String {
@@ -4752,14 +3556,14 @@ struct ReportsWorkspaceView: View {
     }
 
     private func lastRunLine(for kind: ReportFolderKind) -> StatusMessage {
-        let (timestamp, message, isError): (Double, String?, Bool) = {
+        let (timestamp, fileName, isError): (Double, String?, Bool) = {
             switch kind {
             case .daily:
-                return (settings.lastDailyExportAt, settings.lastDailyExportMessage, settings.lastDailyExportIsError)
+                return (settings.lastDailyExportAt, settings.lastDailyExportFileName, settings.lastDailyExportIsError)
             case .weekly:
-                return (settings.lastWeeklyExportAt, settings.lastWeeklyExportMessage, settings.lastWeeklyExportIsError)
+                return (settings.lastWeeklyExportAt, settings.lastWeeklyExportFileName, settings.lastWeeklyExportIsError)
             case .csv:
-                return (settings.lastCsvExportAt, settings.lastCsvExportMessage, settings.lastCsvExportIsError)
+                return (settings.lastCsvExportAt, settings.lastCsvExportFileName, settings.lastCsvExportIsError)
             }
         }()
 
@@ -4768,10 +3572,118 @@ struct ReportsWorkspaceView: View {
         }
         let date = Date(timeIntervalSince1970: timestamp)
         let formatted = Self.statusDateFormatter.string(from: date)
-        let fallback = isError ? L("reports.status.failed") : L("reports.status.success")
-        let resultText = (message?.isEmpty == false) ? (message ?? fallback) : fallback
+        let resultText: String
+        if isError {
+            // Error payloads from older builds may contain paths or low-level
+            // descriptions. Derive fresh localized recovery copy from state.
+            resultText = L("reports.status.previous_failure")
+        } else {
+            resultText = localizedSuccessReceipt(for: kind, fileName: fileName)
+        }
         let line = String(format: L("reports.status.last_run"), formatted, resultText)
         return StatusMessage(text: line, isError: isError)
+    }
+
+    private var lastTimesheetRunLine: StatusMessage {
+        let timestamp = settings.lastTimesheetExportAt
+        let isError = settings.lastTimesheetExportIsError
+        guard timestamp > 0 else {
+            return StatusMessage(text: L("reports.status.not_run"), isError: false)
+        }
+        let formatted = Self.statusDateFormatter.string(
+            from: Date(timeIntervalSince1970: timestamp)
+        )
+        let resultText: String
+        if isError {
+            resultText = L("reports.status.previous_failure")
+        } else {
+            resultText = localizedDelimitedExportSuccessReceipt(
+                artifactKind: .timesheet,
+                disposition: settings.lastTimesheetExportDisposition,
+                preservedConflictingFiles: settings.lastTimesheetExportPreservedConflictingFiles,
+                fileName: settings.lastTimesheetExportFileName
+            )
+        }
+        return StatusMessage(
+            text: String(format: L("reports.status.last_run"), formatted, resultText),
+            isError: isError
+        )
+    }
+
+    private func localizedSuccessReceipt(for kind: ReportFolderKind, fileName: String?) -> String {
+        switch kind {
+        case .daily:
+            return localizedSuccessReceipt(key: "reports.daily.saved", fileName: fileName)
+        case .weekly:
+            return localizedSuccessReceipt(key: "reports.weekly.saved", fileName: fileName)
+        case .csv:
+            return localizedDelimitedExportSuccessReceipt(
+                artifactKind: .activity,
+                disposition: settings.lastCsvExportDisposition,
+                preservedConflictingFiles: settings.lastCsvExportPreservedConflictingFiles,
+                fileName: fileName
+            )
+        }
+    }
+
+    private func localizedDelimitedExportSuccessReceipt(
+        artifactKind: CSVExportArtifactKind,
+        disposition: CSVExportDisposition?,
+        preservedConflictingFiles: Bool,
+        fileName: String?
+    ) -> String {
+        guard let fileName, !fileName.isEmpty else {
+            return L("reports.status.success")
+        }
+
+        let key: String
+        switch artifactKind {
+        case .activity:
+            switch disposition {
+            case .createdNewFile:
+                key = preservedConflictingFiles
+                    ? "reports.csv.created_preserving_conflicts"
+                    : "reports.csv.created"
+            case .updatedOwnedFile:
+                key = preservedConflictingFiles
+                    ? "reports.csv.updated_owned_preserving_conflicts"
+                    : "reports.csv.updated_owned"
+            case .savedNumberedCopy:
+                key = "reports.csv.saved_copy"
+            case nil:
+                key = "reports.csv.saved"
+            }
+        case .timesheet:
+            switch disposition {
+            case .createdNewFile:
+                key = preservedConflictingFiles
+                    ? "reports.timesheet.created_preserving_conflicts"
+                    : "reports.timesheet.created"
+            case .updatedOwnedFile:
+                key = preservedConflictingFiles
+                    ? "reports.timesheet.updated_owned_preserving_conflicts"
+                    : "reports.timesheet.updated_owned"
+            case .savedNumberedCopy:
+                key = "reports.timesheet.saved_copy"
+            case nil:
+                key = "reports.timesheet.saved"
+            }
+        }
+        return String(format: L(key), fileName)
+    }
+
+    private func localizedSuccessReceipt(key: String, fileName: String?) -> String {
+        guard let fileName, !fileName.isEmpty else {
+            return L("reports.status.success")
+        }
+        return String(format: L(key), fileName)
+    }
+
+    private func clearTransientExportStatuses() {
+        dailyStatus = nil
+        weeklyStatus = nil
+        csvStatus = nil
+        timesheetStatus = nil
     }
 
     private func diagnostics(for kind: ReportFolderKind) -> ReportExportDiagnostics? {
@@ -4786,184 +3698,14 @@ struct ReportsWorkspaceView: View {
     }
 
     private func errorMessageWithReselectHint(_ error: Error) -> String {
-        String(format: L("reports.reselect_hint"), error.localizedDescription)
-    }
-
-    private func refreshCloseoutSnapshot(reason: String) {
-        guard mode == .dashboard else { return }
-
-        closeoutSnapshotRefreshSequence += 1
-        let refreshSequence = closeoutSnapshotRefreshSequence
-        isCloseoutSnapshotLoading = true
-
-        let bounds = DateRangeMode.day.bounds(for: Date())
-        let filters = AggregationFilters(
-            includeIdle: true,
-            countOverlaysInTotals: false,
-            tagId: nil,
-            appName: nil,
-            bundleId: nil,
-            searchQuery: nil
+        let safeMessage = UserFacingErrorMessage.loggedMessage(
+            for: error,
+            context: "Access or write report destination failed",
+            category: "report"
         )
-
-        let group = DispatchGroup()
-        var timelineItems: [TimelineItem] = []
-        var tagRows: [TagRow] = []
-        var rawEventCount = 0
-        var snapshotError: String?
-
-        group.enter()
-        AggregationService.shared.fetchTimelineItems(
-            rangeStart: bounds.start,
-            rangeEnd: bounds.end,
-            filters: filters,
-            limit: nil
-        ) { result in
-            switch result {
-            case .success(let items):
-                timelineItems = items
-            case .failure(let error):
-                snapshotError = error.localizedDescription
-            }
-            group.leave()
-        }
-
-        group.enter()
-        DatabaseService.shared.fetchRawEventCount(start: bounds.start, end: bounds.end) { result in
-            switch result {
-            case .success(let count):
-                rawEventCount = count
-            case .failure(let error):
-                snapshotError = error.localizedDescription
-            }
-            group.leave()
-        }
-
-        group.enter()
-        AggregationService.shared.fetchTags { result in
-            switch result {
-            case .success(let rows):
-                tagRows = rows
-            case .failure(let error):
-                snapshotError = error.localizedDescription
-            }
-            group.leave()
-        }
-
-        group.notify(queue: .main) {
-            guard refreshSequence == self.closeoutSnapshotRefreshSequence else { return }
-
-            self.isCloseoutSnapshotLoading = false
-            if let snapshotError {
-                self.closeoutSnapshotError = snapshotError
-            } else {
-                self.closeoutSnapshot = CloseoutSnapshot(
-                    items: timelineItems,
-                    bounds: bounds,
-                    tags: tagRows,
-                    rawEventCount: rawEventCount
-                )
-                self.closeoutSnapshotError = nil
-                self.showCloseoutSnapshotIssueDetails = false
-            }
-            AppLogger.log("Reports closeout snapshot refresh: \(reason)", category: "ui")
-        }
+        return String(format: L("reports.reselect_hint"), safeMessage)
     }
 
-    private func formatDuration(_ seconds: Int64) -> String {
-        TimeFormatters.durationText(start: 0, end: max(0, seconds))
-    }
-
-}
-
-private struct CloseoutSnapshot: Equatable {
-    let activeSeconds: Int64
-    let idleSeconds: Int64
-    let sessionCount: Int
-    let cueCount: Int
-    let rawEventCount: Int
-    let untaggedActiveCount: Int
-    let workBlocks: [WorkBlockInsight]
-
-    static let empty = CloseoutSnapshot(
-        activeSeconds: 0,
-        idleSeconds: 0,
-        sessionCount: 0,
-        cueCount: 0,
-        rawEventCount: 0,
-        untaggedActiveCount: 0,
-        workBlocks: []
-    )
-
-    init(
-        activeSeconds: Int64,
-        idleSeconds: Int64,
-        sessionCount: Int,
-        cueCount: Int,
-        rawEventCount: Int,
-        untaggedActiveCount: Int,
-        workBlocks: [WorkBlockInsight]
-    ) {
-        self.activeSeconds = activeSeconds
-        self.idleSeconds = idleSeconds
-        self.sessionCount = sessionCount
-        self.cueCount = cueCount
-        self.rawEventCount = rawEventCount
-        self.untaggedActiveCount = untaggedActiveCount
-        self.workBlocks = workBlocks
-    }
-
-    var topWorkBlock: WorkBlockInsight? {
-        workBlocks.first
-    }
-
-    init(items: [TimelineItem], bounds: (start: Int64, end: Int64), tags: [TagRow], rawEventCount: Int = 0) {
-        var activeSeconds: Int64 = 0
-        var idleSeconds: Int64 = 0
-        var sessionCount = 0
-        var cueCount = 0
-        var untaggedActiveCount = 0
-        var activities: [ActivityRow] = []
-
-        for item in items {
-            switch item {
-            case .activity(let activity):
-                activities.append(activity)
-                sessionCount += 1
-                let duration = Self.clippedDuration(activity: activity, bounds: bounds)
-                if activity.isIdle {
-                    idleSeconds += duration
-                } else {
-                    activeSeconds += duration
-                    if activity.tagId == nil {
-                        untaggedActiveCount += 1
-                    }
-                }
-            case .marker, .markerSpan:
-                cueCount += 1
-            }
-        }
-
-        self.activeSeconds = activeSeconds
-        self.idleSeconds = idleSeconds
-        self.sessionCount = sessionCount
-        self.cueCount = cueCount
-        self.rawEventCount = rawEventCount
-        self.untaggedActiveCount = untaggedActiveCount
-        self.workBlocks = WorkBlockInsightBuilder.build(
-            activities: activities,
-            tags: tags,
-            rangeStart: bounds.start,
-            rangeEnd: bounds.end,
-            untaggedTitle: L("reports.closeout.brief.blocks_untagged")
-        )
-    }
-
-    private static func clippedDuration(activity: ActivityRow, bounds: (start: Int64, end: Int64)) -> Int64 {
-        let start = max(activity.startTime, bounds.start)
-        let end = min(activity.endTime, bounds.end)
-        return max(0, end - start)
-    }
 }
 
 private struct ReportToolSurface<Content: View>: View {
@@ -5003,6 +3745,7 @@ private struct ReportToolSurface<Content: View>: View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
             HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
                 IconWell(systemImage: systemImage, tone: tone, accessibilityLabel: title)
+                    .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title)
@@ -5039,6 +3782,7 @@ private struct ReportToolSurface<Content: View>: View {
 
 private struct ReportTemplateEditorView: View {
     @Binding var text: String
+    let accessibilityPrefix: String
 
     var body: some View {
         ReportToolSurface(
@@ -5046,7 +3790,7 @@ private struct ReportTemplateEditorView: View {
             subtitle: String(format: L("reports.template.characters"), text.count),
             systemImage: "curlybraces",
             tone: .info,
-            accessibilityIdentifier: "reports.template.editor"
+            accessibilityIdentifier: "\(accessibilityPrefix).template.editor"
         ) {
             ZStack(alignment: .topLeading) {
                 TextEditor(text: $text)
@@ -5054,7 +3798,8 @@ private struct ReportTemplateEditorView: View {
                     .scrollContentBackground(.hidden)
                     .padding(DesignSystem.Spacing.sm)
                     .frame(minHeight: 250, idealHeight: 280, maxHeight: 340)
-                    .accessibilityIdentifier("reports.template.text")
+                    .accessibilityLabel(L("reports.template.editor"))
+                    .accessibilityIdentifier("\(accessibilityPrefix).template.text")
 
                 if text.isEmpty {
                     Text(L("reports.template.empty_placeholder"))
@@ -5080,6 +3825,7 @@ private struct ReportTemplateEditorView: View {
 private struct ReportPresetPanelView: View {
     @Binding var selectedPreset: ReportTemplatePreset
     let previewText: String
+    let accessibilityPrefix: String
     let applyAction: () -> Void
 
     var body: some View {
@@ -5088,7 +3834,7 @@ private struct ReportPresetPanelView: View {
             subtitle: L("reports.template_presets.subtitle"),
             systemImage: "sparkles",
             tone: .success,
-            accessibilityIdentifier: "reports.templatePresets"
+            accessibilityIdentifier: "\(accessibilityPrefix).templatePresets"
         ) {
             LazyVGrid(
                 columns: [GridItem(.adaptive(minimum: 132), spacing: DesignSystem.Spacing.sm)],
@@ -5112,6 +3858,8 @@ private struct ReportPresetPanelView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
                         .padding(DesignSystem.Spacing.sm)
+                        .accessibilityLabel(L("reports.template_presets.preview"))
+                        .accessibilityIdentifier("\(accessibilityPrefix).templatePresets.preview")
                 }
                 .frame(minHeight: 130, maxHeight: 170)
                 .background(
@@ -5136,7 +3884,7 @@ private struct ReportPresetPanelView: View {
         .labelsHidden()
         .pickerStyle(.menu)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityIdentifier("reports.templatePresets.picker")
+        .accessibilityIdentifier("\(accessibilityPrefix).templatePresets.picker")
     }
 
     private var applyPresetButton: some View {
@@ -5146,7 +3894,7 @@ private struct ReportPresetPanelView: View {
             presetActionLabel(L("reports.template_presets.apply"), systemImage: "checkmark.circle")
         }
         .buttonStyle(.bordered)
-        .accessibilityIdentifier("reports.templatePresets.apply")
+        .accessibilityIdentifier("\(accessibilityPrefix).templatePresets.apply")
     }
 
     private func presetActionLabel(_ title: String, systemImage: String) -> some View {
@@ -5211,6 +3959,7 @@ private struct ReportVariablesPanelView: View {
 
 private struct ReportNotesEditorView: View {
     @Binding var text: String
+    let accessibilityPrefix: String
 
     var body: some View {
         ReportToolSurface(
@@ -5218,7 +3967,7 @@ private struct ReportNotesEditorView: View {
             subtitle: L("reports.notes.hint"),
             systemImage: "note.text",
             tone: .neutral,
-            accessibilityIdentifier: "reports.notes.editor"
+            accessibilityIdentifier: "\(accessibilityPrefix).notes.editor"
         ) {
             Label {
                 Text("reports.notes.helper")
@@ -5239,7 +3988,7 @@ private struct ReportNotesEditorView: View {
                     .scrollContentBackground(.hidden)
                     .padding(DesignSystem.Spacing.sm)
                     .frame(minHeight: 96, maxHeight: 140)
-                    .accessibilityIdentifier("reports.notes.text")
+                    .accessibilityIdentifier("\(accessibilityPrefix).notes.text")
 
                 if text.isEmpty {
                     Text(L("reports.notes_placeholder"))
@@ -5259,206 +4008,6 @@ private struct ReportNotesEditorView: View {
                     .stroke(DesignSystem.Colors.separator.opacity(0.45), lineWidth: 1)
             )
         }
-    }
-}
-
-private struct ReportCloseoutNotesView: View {
-    @Binding var text: String
-    let isFocused: FocusState<Bool>.Binding
-
-    var body: some View {
-        ReportToolSurface(
-            title: L("reports.closeout.notes_title"),
-            subtitle: L("reports.closeout.notes_detail"),
-            systemImage: "text.badge.checkmark",
-            tone: .info
-        ) {
-            closeoutNoteStarters
-
-            ZStack(alignment: .topLeading) {
-                TextEditor(text: $text)
-                    .font(.body)
-                    .scrollContentBackground(.hidden)
-                    .focused(isFocused)
-                    .padding(DesignSystem.Spacing.sm)
-                    .frame(minHeight: 82, idealHeight: 96, maxHeight: 120)
-                    .accessibilityIdentifier("reports.closeout.notes")
-
-                if text.isEmpty {
-                    Text(L("reports.closeout.notes_placeholder"))
-                        .font(.body)
-                        .foregroundColor(DesignSystem.Colors.secondaryText)
-                        .padding(.horizontal, DesignSystem.Spacing.lg)
-                        .padding(.vertical, DesignSystem.Spacing.md)
-                        .allowsHitTesting(false)
-                }
-            }
-            .background(
-                RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                    .fill(Color(nsColor: .textBackgroundColor).opacity(0.92))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                    .stroke(DesignSystem.Colors.separator.opacity(0.45), lineWidth: 1)
-            )
-        }
-    }
-
-    private var closeoutNoteStarters: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: DesignSystem.Spacing.sm) {
-                ForEach(closeoutStarters) { starter in
-                    Button {
-                        appendStarter(starter)
-                    } label: {
-                        Label(L(starter.titleKey), systemImage: starter.systemImage)
-                            .labelStyle(.titleAndIcon)
-                            .font(DesignSystem.Typography.caption)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .accessibilityIdentifier("reports.closeout.starter.\(starter.id)")
-                }
-            }
-            .padding(.vertical, 1)
-        }
-    }
-
-    private var closeoutStarters: [CloseoutStarter] {
-        [
-            CloseoutStarter(id: "win", titleKey: "reports.closeout.starter.win", templateKey: "reports.closeout.template.win", systemImage: "checkmark.seal"),
-            CloseoutStarter(id: "decision", titleKey: "reports.closeout.starter.decision", templateKey: "reports.closeout.template.decision", systemImage: "checkmark.circle"),
-            CloseoutStarter(id: "next", titleKey: "reports.closeout.starter.next", templateKey: "reports.closeout.template.next", systemImage: "arrow.right"),
-            CloseoutStarter(id: "blocked", titleKey: "reports.closeout.starter.blocked", templateKey: "reports.closeout.template.blocked", systemImage: "exclamationmark.triangle")
-        ]
-    }
-
-    private func appendStarter(_ starter: CloseoutStarter) {
-        let template = L(starter.templateKey)
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            text = template
-        } else {
-            text += "\n\(template)"
-        }
-    }
-}
-
-private struct CloseoutStarter: Identifiable {
-    let id: String
-    let titleKey: String
-    let templateKey: String
-    let systemImage: String
-}
-
-private struct ReportCloseoutFeedbackView: View {
-    let status: StatusMessage?
-    let canOpenFolder: Bool
-    let accessibilityIdentifier: String
-    let openExportSettings: () -> Void
-    let openFolder: () -> Void
-
-    var body: some View {
-        if let status {
-            RowSurface(tone: feedbackTone(for: status), isHovering: false) {
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 220), spacing: DesignSystem.Spacing.md, alignment: .leading)],
-                    alignment: .leading,
-                    spacing: DesignSystem.Spacing.sm
-                ) {
-                    feedbackCopy(for: status)
-                    feedbackActions(for: status)
-                }
-            }
-            .accessibilityIdentifier(accessibilityIdentifier)
-        }
-    }
-
-    private func feedbackCopy(for status: StatusMessage) -> some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-            IconWell(
-                systemImage: feedbackIconName(for: status),
-                tone: feedbackTone(for: status),
-                accessibilityLabel: L(feedbackTitleKey(for: status))
-            )
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(LocalizedStringKey(feedbackTitleKey(for: status)))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Text(status.text)
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(4)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .help(status.text)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
-
-    @ViewBuilder
-    private func feedbackActions(for status: StatusMessage) -> some View {
-        if status.isError {
-            Button {
-                openExportSettings()
-            } label: {
-                feedbackActionLabel(L("reports.feedback.open_export"), systemImage: "gearshape")
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .accessibilityIdentifier("\(accessibilityIdentifier).openExport")
-        } else if canOpenFolder && !isGenerating(status) {
-            Button {
-                openFolder()
-            } label: {
-                feedbackActionLabel(L("reports.open_folder"), systemImage: "folder")
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .accessibilityIdentifier("\(accessibilityIdentifier).openFolder")
-        }
-    }
-
-    private func feedbackActionLabel(_ title: String, systemImage: String) -> some View {
-        ActionButtonLabel(title, systemImage: systemImage, fillsWidth: false)
-    }
-
-    private func feedbackTitleKey(for status: StatusMessage) -> String {
-        if status.isError {
-            return "reports.feedback.error_title"
-        }
-        if isGenerating(status) {
-            return "reports.feedback.saving_title"
-        }
-        return "reports.feedback.saved_title"
-    }
-
-    private func feedbackIconName(for status: StatusMessage) -> String {
-        if status.isError {
-            return "exclamationmark.triangle.fill"
-        }
-        if isGenerating(status) {
-            return "arrow.triangle.2.circlepath"
-        }
-        return "checkmark.circle.fill"
-    }
-
-    private func feedbackTone(for status: StatusMessage) -> DesignSystem.StatusTone {
-        if status.isError {
-            return .critical
-        }
-        return isGenerating(status) ? .info : .success
-    }
-
-    private func isGenerating(_ status: StatusMessage) -> Bool {
-        status.text == L("reports.status.generating")
     }
 }
 
@@ -5485,21 +4034,19 @@ private enum CSVRangeMode: String, CaseIterable, Identifiable {
 }
 
 private extension ReportsWorkspaceView {
-    static let reminderTimeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
+    static var reminderTimeFormatter: DateFormatter {
+        let formatter = AppLanguageManager.shared.makeDateFormatter()
         formatter.dateStyle = .none
         formatter.timeStyle = .short
-        formatter.locale = Locale.current
         formatter.timeZone = TimeZone.current
         return formatter
-    }()
+    }
 
-    static let statusDateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
+    static var statusDateFormatter: DateFormatter {
+        let formatter = AppLanguageManager.shared.makeDateFormatter()
         formatter.dateStyle = .short
         formatter.timeStyle = .short
-        formatter.locale = Locale.current
         formatter.timeZone = TimeZone.current
         return formatter
-    }()
+    }
 }

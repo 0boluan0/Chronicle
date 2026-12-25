@@ -73,6 +73,13 @@ struct RuntimePerformanceSnapshot: Equatable {
     let dbWriteAverageLatencyMs: Int
     let dbWriteMaxLatencyMs: Int
     let dbWriteSampleCount: Int
+    let captureWriteBacklog: Int
+    let captureWriteLastLatencyMs: Int
+    let captureWriteAverageLatencyMs: Int
+    let captureWriteMaxLatencyMs: Int
+    let captureWriteSampleCount: Int
+    let captureWriteFailureCount: Int
+    let captureProjectionFailureCount: Int
     let aggregationBacklog: Int
     let aggregationLastLatencyMs: Int
     let aggregationAverageLatencyMs: Int
@@ -85,18 +92,107 @@ struct RuntimePerformanceSnapshot: Equatable {
         dbWriteAverageLatencyMs: 0,
         dbWriteMaxLatencyMs: 0,
         dbWriteSampleCount: 0,
+        captureWriteBacklog: 0,
+        captureWriteLastLatencyMs: 0,
+        captureWriteAverageLatencyMs: 0,
+        captureWriteMaxLatencyMs: 0,
+        captureWriteSampleCount: 0,
+        captureWriteFailureCount: 0,
+        captureProjectionFailureCount: 0,
         aggregationBacklog: 0,
         aggregationLastLatencyMs: 0,
         aggregationAverageLatencyMs: 0,
         aggregationMaxLatencyMs: 0,
         aggregationSampleCount: 0
     )
+
+    /// End-to-end capture delivery failures observed during this launch. Raw
+    /// event writes and their Activity projection are separate durability
+    /// stages, but either failure makes the visible timeline incomplete.
+    var captureDeliveryFailureCount: Int {
+        max(0, captureWriteFailureCount) + max(0, captureProjectionFailureCount)
+    }
+
+    func replacingCaptureWriteFailureCount(_ count: Int) -> RuntimePerformanceSnapshot {
+        RuntimePerformanceSnapshot(
+            dbWriteBacklog: dbWriteBacklog,
+            dbWriteLastLatencyMs: dbWriteLastLatencyMs,
+            dbWriteAverageLatencyMs: dbWriteAverageLatencyMs,
+            dbWriteMaxLatencyMs: dbWriteMaxLatencyMs,
+            dbWriteSampleCount: dbWriteSampleCount,
+            captureWriteBacklog: captureWriteBacklog,
+            captureWriteLastLatencyMs: captureWriteLastLatencyMs,
+            captureWriteAverageLatencyMs: captureWriteAverageLatencyMs,
+            captureWriteMaxLatencyMs: captureWriteMaxLatencyMs,
+            captureWriteSampleCount: captureWriteSampleCount,
+            captureWriteFailureCount: max(0, count),
+            captureProjectionFailureCount: captureProjectionFailureCount,
+            aggregationBacklog: aggregationBacklog,
+            aggregationLastLatencyMs: aggregationLastLatencyMs,
+            aggregationAverageLatencyMs: aggregationAverageLatencyMs,
+            aggregationMaxLatencyMs: aggregationMaxLatencyMs,
+            aggregationSampleCount: aggregationSampleCount
+        )
+    }
+}
+
+/// One truthful presentation state shared by the status item and its popover.
+/// A capture-delivery failure outranks pause/recording because either the raw
+/// event or its visible Activity projection was lost during this launch.
+enum CaptureRuntimePresentationState: Equatable {
+    case archivePreparing
+    case archiveUnavailable
+    case setupRequired
+    case captureSaveFailed
+    case paused
+    case recording
+
+    static func resolve(
+        archiveReady: Bool,
+        archiveErrorMessage: String?,
+        onboardingCompleted: Bool,
+        trackingPaused: Bool,
+        captureDeliveryFailureCount: Int
+    ) -> CaptureRuntimePresentationState {
+        let hasArchiveError = archiveErrorMessage?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .isEmpty == false
+
+        if !archiveReady {
+            return hasArchiveError ? .archiveUnavailable : .archivePreparing
+        }
+        if !onboardingCompleted {
+            return .setupRequired
+        }
+        if captureDeliveryFailureCount > 0 {
+            return .captureSaveFailed
+        }
+        return trackingPaused ? .paused : .recording
+    }
+}
+
+enum TimelineFocusSource: Equatable {
+    case insights
+    case savedReview
 }
 
 struct TimelineFocusRange: Equatable {
     let title: String
     let startTime: Int64
     let endTime: Int64
+    let source: TimelineFocusSource
+
+    init(
+        title: String,
+        startTime: Int64,
+        endTime: Int64,
+        source: TimelineFocusSource = .insights
+    ) {
+        self.title = title
+        self.startTime = startTime
+        self.endTime = endTime
+        self.source = source
+    }
 }
 
 struct IdleRuntimeStatus: Equatable {
@@ -104,6 +200,20 @@ struct IdleRuntimeStatus: Equatable {
     var suppressionMediaPlaying = false
     var suppressionFrontmostAllowed = false
     var suppressionResumeGrace = false
+
+    var activeSuppressionReasons: [IdleSuppressionReason] {
+        var reasons: [IdleSuppressionReason] = []
+        if suppressionMediaPlaying { reasons.append(.mediaPlaying) }
+        if suppressionFrontmostAllowed { reasons.append(.frontmostAllowed) }
+        if suppressionResumeGrace { reasons.append(.resumeGrace) }
+        return reasons
+    }
+}
+
+enum IdleSuppressionReason: String, CaseIterable, Hashable {
+    case mediaPlaying
+    case frontmostAllowed
+    case resumeGrace
 }
 
 final class IdleSampleState: ObservableObject {
@@ -163,6 +273,14 @@ final class IdleRuntimeState: ObservableObject {
     }
 }
 
+nonisolated struct ArchiveRecoveryNotice: Equatable, Identifiable, Sendable {
+    let transactionIDs: [String]
+
+    var id: String {
+        transactionIDs.joined(separator: ",")
+    }
+}
+
 final class AppState: ObservableObject {
     static let shared = AppState()
 
@@ -177,11 +295,36 @@ final class AppState: ObservableObject {
     /// A launch-time archive failure is distinct from an ordinary query error: capture never
     /// starts until this is cleared by a successful encrypted-database open.
     @Published var archiveStartupErrorMessage: String?
+    /// A successfully recovered archive is usable, but the failed restore must
+    /// not become invisible. SQLCipher owns the durable recovery terminal;
+    /// AppState owns only its acknowledgeable presentation.
+    @Published private(set) var archiveRecoveryNotice: ArchiveRecoveryNotice?
+    @Published private(set) var archiveRecoveryObservedCount: Int
+    @Published private(set) var lastArchiveRecoveryObservedAt: Date?
     /// False while the encrypted archive is being opened and after a startup failure. UI must
     /// never claim capture is running until this becomes true.
     @Published var archiveReady = AppRuntime.disablesRuntimeServices
     @Published var lastDbErrorMessage: String?
-    @Published var autoMergedSegmentsToday = 0
+    @Published private(set) var normalizationAdjustmentDayKey: String? {
+        didSet { defaults.set(normalizationAdjustmentDayKey, forKey: Keys.normalizationAdjustmentDayKey) }
+    }
+    @Published private(set) var autoMergedSegmentsToday = 0 {
+        didSet { defaults.set(autoMergedSegmentsToday, forKey: Keys.autoMergedSegmentsToday) }
+    }
+    @Published private(set) var autoDroppedSegmentsToday = 0 {
+        didSet { defaults.set(autoDroppedSegmentsToday, forKey: Keys.autoDroppedSegmentsToday) }
+    }
+    @Published private(set) var idleSuppressionReceiptDayKey: String? {
+        didSet { defaults.set(idleSuppressionReceiptDayKey, forKey: Keys.idleSuppressionReceiptDayKey) }
+    }
+    @Published private(set) var idleSuppressionReasonsSeenToday: Set<IdleSuppressionReason> {
+        didSet {
+            defaults.set(
+                idleSuppressionReasonsSeenToday.map(\.rawValue).sorted(),
+                forKey: Keys.idleSuppressionReasonsSeenToday
+            )
+        }
+    }
     @Published var trackingAggregationEnabled: Bool {
         didSet { defaults.set(trackingAggregationEnabled, forKey: Keys.trackingAggregationEnabled) }
     }
@@ -337,7 +480,20 @@ final class AppState: ObservableObject {
     @Published var exportNowMessageIsError: Bool = false
     let launchDate = Date()
 
+    var captureRuntimePresentationState: CaptureRuntimePresentationState {
+        CaptureRuntimePresentationState.resolve(
+            archiveReady: archiveReady,
+            archiveErrorMessage: archiveStartupErrorMessage,
+            onboardingCompleted: onboardingCompleted,
+            trackingPaused: trackingPaused,
+            captureDeliveryFailureCount: runtimePerformance.captureDeliveryFailureCount
+        )
+    }
+
     private let defaults: UserDefaults
+    private var acknowledgedArchiveRecoveryTransactionIDs: Set<String>
+    private var observedArchiveRecoveryTransactionIDs: Set<String>
+    private var announcedArchiveRecoveryNoticeIDs: Set<String> = []
 
     private convenience init() {
         self.init(defaults: AppRuntime.configuredDefaults())
@@ -345,7 +501,52 @@ final class AppState: ObservableObject {
 
     private init(defaults: UserDefaults) {
         self.defaults = defaults
+        acknowledgedArchiveRecoveryTransactionIDs = Set(
+            (defaults.stringArray(
+                forKey: Keys.acknowledgedArchiveRecoveryTransactionIDs
+            ) ?? []).filter(Self.isCanonicalRecoveryTransactionID)
+        )
+        observedArchiveRecoveryTransactionIDs = Set(
+            (defaults.stringArray(
+                forKey: Keys.observedArchiveRecoveryTransactionIDs
+            ) ?? []).filter(Self.isCanonicalRecoveryTransactionID)
+        )
+        archiveRecoveryObservedCount = observedArchiveRecoveryTransactionIDs.count
+        if let timestamp = defaults.object(
+            forKey: Keys.lastArchiveRecoveryObservedAt
+        ) as? Double,
+           timestamp > 0 {
+            lastArchiveRecoveryObservedAt = Date(timeIntervalSince1970: timestamp)
+        } else {
+            lastArchiveRecoveryObservedAt = nil
+        }
+        archiveRecoveryNotice = nil
         onboardingCompleted = defaults.object(forKey: Keys.onboardingCompleted) as? Bool ?? false
+        let todayAdjustmentKey = Self.normalizationDayKey(for: Date())
+        let storedAdjustmentKey = defaults.string(forKey: Keys.normalizationAdjustmentDayKey)
+        normalizationAdjustmentDayKey = todayAdjustmentKey
+        if storedAdjustmentKey == todayAdjustmentKey {
+            autoMergedSegmentsToday = max(0, defaults.integer(forKey: Keys.autoMergedSegmentsToday))
+            autoDroppedSegmentsToday = max(0, defaults.integer(forKey: Keys.autoDroppedSegmentsToday))
+        } else {
+            autoMergedSegmentsToday = 0
+            autoDroppedSegmentsToday = 0
+            defaults.set(todayAdjustmentKey, forKey: Keys.normalizationAdjustmentDayKey)
+            defaults.set(0, forKey: Keys.autoMergedSegmentsToday)
+            defaults.set(0, forKey: Keys.autoDroppedSegmentsToday)
+        }
+        let storedIdleSuppressionDayKey = defaults.string(forKey: Keys.idleSuppressionReceiptDayKey)
+        idleSuppressionReceiptDayKey = todayAdjustmentKey
+        if storedIdleSuppressionDayKey == todayAdjustmentKey {
+            idleSuppressionReasonsSeenToday = Set(
+                (defaults.stringArray(forKey: Keys.idleSuppressionReasonsSeenToday) ?? [])
+                    .compactMap(IdleSuppressionReason.init(rawValue:))
+            )
+        } else {
+            idleSuppressionReasonsSeenToday = []
+            defaults.set(todayAdjustmentKey, forKey: Keys.idleSuppressionReceiptDayKey)
+            defaults.set([], forKey: Keys.idleSuppressionReasonsSeenToday)
+        }
         ignoreChronicleSelf = defaults.object(forKey: Keys.ignoreChronicleSelf) as? Bool ?? true
         windowTitleCaptureEnabled = defaults.object(forKey: Keys.windowTitleCaptureEnabled) as? Bool ?? Self.defaultWindowTitleCaptureEnabled
         if let raw = defaults.string(forKey: Keys.windowTitlePrivacyMode),
@@ -429,6 +630,17 @@ final class AppState: ObservableObject {
 
     private enum Keys {
         static let onboardingCompleted = "onboarding.completed"
+        static let acknowledgedArchiveRecoveryTransactionIDs =
+            "archive.recovery.acknowledgedTransactionIDs"
+        static let observedArchiveRecoveryTransactionIDs =
+            "archive.recovery.observedTransactionIDs"
+        static let lastArchiveRecoveryObservedAt =
+            "archive.recovery.lastObservedAt"
+        static let normalizationAdjustmentDayKey = "runtime.normalizationAdjustmentDayKey"
+        static let autoMergedSegmentsToday = "runtime.autoMergedSegmentsToday"
+        static let autoDroppedSegmentsToday = "runtime.autoDroppedSegmentsToday"
+        static let idleSuppressionReceiptDayKey = "runtime.idleSuppressionReceiptDayKey"
+        static let idleSuppressionReasonsSeenToday = "runtime.idleSuppressionReasonsSeenToday"
         static let ignoreChronicleSelf = "settings.ignoreChronicleSelf"
         static let windowTitleCaptureEnabled = "settings.windowTitleCaptureEnabled"
         static let windowTitlePrivacyMode = "settings.windowTitlePrivacyMode"
@@ -528,7 +740,12 @@ final class AppState: ObservableObject {
         countOverlaysInTotals = Self.defaultCountOverlaysInTotals
     }
 
-    func focusTimelineRange(title: String, startTime: Int64, endTime: Int64) {
+    func focusTimelineRange(
+        title: String,
+        startTime: Int64,
+        endTime: Int64,
+        source: TimelineFocusSource = .insights
+    ) {
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard endTime > startTime else {
             timelineFocusRange = nil
@@ -538,7 +755,8 @@ final class AppState: ObservableObject {
         timelineFocusRange = TimelineFocusRange(
             title: trimmedTitle,
             startTime: startTime,
-            endTime: endTime
+            endTime: endTime,
+            source: source
         )
     }
 
@@ -726,8 +944,143 @@ final class AppState: ObservableObject {
         ]
     }
 
+    /// Publishes only authenticated SQLCipher rollback terminals that have not
+    /// been explicitly acknowledged. Returning true lets the app bring the
+    /// non-modal recovery surface forward exactly when a new notice appears.
+    @discardableResult
+    func presentArchiveRecoveryNotice(
+        transactionIDs: [String],
+        observedAt: Date = Date()
+    ) -> Bool {
+        let authenticated = Set(
+            transactionIDs.filter(Self.isCanonicalRecoveryTransactionID)
+        )
+        let newlyObserved = authenticated
+            .subtracting(observedArchiveRecoveryTransactionIDs)
+        if !newlyObserved.isEmpty {
+            observedArchiveRecoveryTransactionIDs.formUnion(newlyObserved)
+            archiveRecoveryObservedCount = observedArchiveRecoveryTransactionIDs.count
+            lastArchiveRecoveryObservedAt = observedAt
+            defaults.set(
+                observedArchiveRecoveryTransactionIDs.sorted(),
+                forKey: Keys.observedArchiveRecoveryTransactionIDs
+            )
+            defaults.set(
+                observedAt.timeIntervalSince1970,
+                forKey: Keys.lastArchiveRecoveryObservedAt
+            )
+        }
+        let pending = authenticated
+            .subtracting(acknowledgedArchiveRecoveryTransactionIDs)
+            .sorted()
+        guard !pending.isEmpty else {
+            archiveRecoveryNotice = nil
+            return false
+        }
+        let notice = ArchiveRecoveryNotice(transactionIDs: pending)
+        guard archiveRecoveryNotice != notice else { return false }
+        archiveRecoveryNotice = notice
+        return true
+    }
+
+    /// The ID comparison prevents a delayed action from an older window from
+    /// dismissing a newer recovery event that arrived in the meantime.
+    func dismissArchiveRecoveryNotice(id: String) {
+        guard let notice = archiveRecoveryNotice,
+              notice.id == id else { return }
+        acknowledgedArchiveRecoveryTransactionIDs.formUnion(notice.transactionIDs)
+        defaults.set(
+            acknowledgedArchiveRecoveryTransactionIDs.sorted(),
+            forKey: Keys.acknowledgedArchiveRecoveryTransactionIDs
+        )
+        archiveRecoveryNotice = nil
+    }
+
+    func clearArchiveRecoveryNotice() {
+        archiveRecoveryNotice = nil
+    }
+
+    func shouldAnnounceArchiveRecoveryNotice(id: String) -> Bool {
+        announcedArchiveRecoveryNoticeIDs.insert(id).inserted
+    }
+
+    nonisolated private static func isCanonicalRecoveryTransactionID(_ value: String) -> Bool {
+        UUID(uuidString: value)?.uuidString == value
+    }
+
     static func makeTestInstance(defaults: UserDefaults) -> AppState {
         AppState(defaults: defaults)
+    }
+
+    func recordNormalizationAdjustment(
+        merged: Int,
+        dropped: Int,
+        at date: Date = Date()
+    ) {
+        let safeMerged = max(0, merged)
+        let safeDropped = max(0, dropped)
+        guard safeMerged > 0 || safeDropped > 0 else { return }
+
+        resetNormalizationAdjustmentDayIfNeeded(for: date)
+
+        autoMergedSegmentsToday = Self.saturatedAdd(autoMergedSegmentsToday, safeMerged)
+        autoDroppedSegmentsToday = Self.saturatedAdd(autoDroppedSegmentsToday, safeDropped)
+    }
+
+    func normalizationAdjustmentCounts(
+        at date: Date = Date()
+    ) -> (merged: Int, dropped: Int) {
+        resetNormalizationAdjustmentDayIfNeeded(for: date)
+        return (autoMergedSegmentsToday, autoDroppedSegmentsToday)
+    }
+
+    func recordIdleSuppressionReasons(
+        _ reasons: [IdleSuppressionReason],
+        at date: Date = Date()
+    ) {
+        resetIdleSuppressionReceiptDayIfNeeded(for: date)
+        let next = idleSuppressionReasonsSeenToday.union(reasons)
+        guard next != idleSuppressionReasonsSeenToday else { return }
+        idleSuppressionReasonsSeenToday = next
+    }
+
+    func idleSuppressionReasonsSeen(
+        at date: Date = Date()
+    ) -> [IdleSuppressionReason] {
+        resetIdleSuppressionReceiptDayIfNeeded(for: date)
+        return IdleSuppressionReason.allCases.filter {
+            idleSuppressionReasonsSeenToday.contains($0)
+        }
+    }
+
+    private func resetNormalizationAdjustmentDayIfNeeded(for date: Date) {
+        let dayKey = Self.normalizationDayKey(for: date)
+        guard normalizationAdjustmentDayKey != dayKey else { return }
+        normalizationAdjustmentDayKey = dayKey
+        autoMergedSegmentsToday = 0
+        autoDroppedSegmentsToday = 0
+    }
+
+    private func resetIdleSuppressionReceiptDayIfNeeded(for date: Date) {
+        let dayKey = Self.normalizationDayKey(for: date)
+        guard idleSuppressionReceiptDayKey != dayKey else { return }
+        idleSuppressionReceiptDayKey = dayKey
+        idleSuppressionReasonsSeenToday = []
+    }
+
+    private static func normalizationDayKey(for date: Date) -> String {
+        let components = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        return String(
+            format: "%04d-%02d-%02d",
+            components.year ?? 0,
+            components.month ?? 0,
+            components.day ?? 0
+        )
+    }
+
+    private static func saturatedAdd(_ lhs: Int, _ rhs: Int) -> Int {
+        guard rhs <= Int.max - lhs else { return Int.max }
+        return lhs + rhs
     }
 
     private static func clampMinutesOfDay(_ value: Int) -> Int {
@@ -865,6 +1218,7 @@ nonisolated final class TelemetryService: @unchecked Sendable {
         "feedback_bundle_failure",
         "telemetry_export_success",
         "telemetry_export_failure",
+        "capture_write_failure",
         "check_updates_opened",
         "releases_page_opened"
     ]
@@ -886,18 +1240,38 @@ final class RuntimePerformanceMonitor {
 
     fileprivate enum Kind {
         case dbWrite
+        case captureWrite
         case aggregation
     }
 
     private let queue = DispatchQueue(label: "com.chronicle.runtime-performance")
     private let maxSamples = 120
+    private let snapshotPublisher: (RuntimePerformanceSnapshot) -> Void
 
     private var dbWriteBacklog = 0
     private var dbWriteSamples: [Int] = []
+    private var captureWriteBacklog = 0
+    private var captureWriteSamples: [Int] = []
+    private var captureWriteFailureCount = 0
+    private var captureProjectionFailureCount = 0
     private var aggregationBacklog = 0
     private var aggregationSamples: [Int] = []
 
-    private init() {}
+    private init(
+        snapshotPublisher: @escaping (RuntimePerformanceSnapshot) -> Void = { snapshot in
+            DispatchQueue.main.async {
+                AppState.shared.runtimePerformance = snapshot
+            }
+        }
+    ) {
+        self.snapshotPublisher = snapshotPublisher
+    }
+
+    #if DEBUG
+    static func makeTestInstance() -> RuntimePerformanceMonitor {
+        RuntimePerformanceMonitor(snapshotPublisher: { _ in })
+    }
+    #endif
 
     func beginDBWrite() -> Token {
         let token = Token(kind: .dbWrite, startedAt: .now())
@@ -910,6 +1284,32 @@ final class RuntimePerformanceMonitor {
 
     func endDBWrite(_ token: Token) {
         complete(token)
+    }
+
+    /// Measures the user-visible capture delivery path from submission until the
+    /// encrypted RawEvents insert finishes. It intentionally excludes event
+    /// contents and records only bounded, in-memory operational aggregates.
+    func beginCaptureWrite() -> Token {
+        let token = Token(kind: .captureWrite, startedAt: .now())
+        queue.async {
+            self.captureWriteBacklog += 1
+        }
+        return token
+    }
+
+    func endCaptureWrite(_ token: Token, succeeded: Bool) {
+        complete(token, succeeded: succeeded)
+    }
+
+    /// Records a durable RawEvent whose Activity projection could not be
+    /// inserted or given its correct boundary. This launch-scoped signal must
+    /// only be used for visible Timeline/Review loss, not optional enrichment
+    /// such as tag resolution.
+    func recordCaptureProjectionFailure() {
+        queue.async {
+            self.captureProjectionFailureCount += 1
+            self.publishLocked()
+        }
     }
 
     func beginAggregation() -> Token {
@@ -925,18 +1325,30 @@ final class RuntimePerformanceMonitor {
         complete(token)
     }
 
-    private func complete(_ token: Token) {
+    private func complete(_ token: Token, succeeded: Bool = true) {
         let elapsedMs = elapsedMilliseconds(since: token.startedAt)
         queue.async {
+            var shouldPublish = true
             switch token.kind {
             case .dbWrite:
                 self.dbWriteBacklog = max(0, self.dbWriteBacklog - 1)
                 self.append(elapsedMs, into: &self.dbWriteSamples)
+            case .captureWrite:
+                self.captureWriteBacklog = max(0, self.captureWriteBacklog - 1)
+                self.append(elapsedMs, into: &self.captureWriteSamples)
+                if !succeeded {
+                    self.captureWriteFailureCount += 1
+                }
+                // Raw-event inserts are also DB writes. Their paired DB token
+                // publishes the combined snapshot, avoiding duplicate UI work.
+                shouldPublish = false
             case .aggregation:
                 self.aggregationBacklog = max(0, self.aggregationBacklog - 1)
                 self.append(elapsedMs, into: &self.aggregationSamples)
             }
-            self.publishLocked()
+            if shouldPublish {
+                self.publishLocked()
+            }
         }
     }
 
@@ -954,21 +1366,37 @@ final class RuntimePerformanceMonitor {
     }
 
     private func publishLocked() {
-        let snapshot = RuntimePerformanceSnapshot(
+        snapshotPublisher(snapshotLocked())
+    }
+
+    /// Returns a queue-consistent snapshot for diagnostics. Health checks use
+    /// this instead of waiting for the main-thread presentation copy to catch up.
+    func currentSnapshot() -> RuntimePerformanceSnapshot {
+        queue.sync {
+            snapshotLocked()
+        }
+    }
+
+    private func snapshotLocked() -> RuntimePerformanceSnapshot {
+        RuntimePerformanceSnapshot(
             dbWriteBacklog: dbWriteBacklog,
             dbWriteLastLatencyMs: dbWriteSamples.last ?? 0,
             dbWriteAverageLatencyMs: average(dbWriteSamples),
             dbWriteMaxLatencyMs: dbWriteSamples.max() ?? 0,
             dbWriteSampleCount: dbWriteSamples.count,
+            captureWriteBacklog: captureWriteBacklog,
+            captureWriteLastLatencyMs: captureWriteSamples.last ?? 0,
+            captureWriteAverageLatencyMs: average(captureWriteSamples),
+            captureWriteMaxLatencyMs: captureWriteSamples.max() ?? 0,
+            captureWriteSampleCount: captureWriteSamples.count,
+            captureWriteFailureCount: captureWriteFailureCount,
+            captureProjectionFailureCount: captureProjectionFailureCount,
             aggregationBacklog: aggregationBacklog,
             aggregationLastLatencyMs: aggregationSamples.last ?? 0,
             aggregationAverageLatencyMs: average(aggregationSamples),
             aggregationMaxLatencyMs: aggregationSamples.max() ?? 0,
             aggregationSampleCount: aggregationSamples.count
         )
-        DispatchQueue.main.async {
-            AppState.shared.runtimePerformance = snapshot
-        }
     }
 
     private func average(_ values: [Int]) -> Int {

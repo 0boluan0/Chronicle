@@ -4,7 +4,9 @@
 //
 
 import Darwin
+import CryptoKit
 import Foundation
+import Security
 import SQLCipher
 
 enum SQLCipherDatabase {
@@ -106,7 +108,7 @@ enum SQLCipherDatabase {
         case encryptedOrUnknown
     }
 
-    nonisolated struct FileIdentity: Codable, Equatable {
+    nonisolated struct FileIdentity: Codable, Equatable, Sendable {
         let device: UInt64
         let inode: UInt64
         let linkCount: UInt64
@@ -122,6 +124,15 @@ enum SQLCipherDatabase {
     nonisolated struct OpenedConnection {
         let handle: OpaquePointer
         let cipherVersion: String
+    }
+
+    /// SQLCipher accepts either Chronicle's random device key or a user-held
+    /// passphrase. Device archives continue to use raw 256-bit material; the
+    /// passphrase form is reserved for portable archives so SQLCipher can use
+    /// its own per-file salt and KDF.
+    nonisolated enum KeyMaterial {
+        case raw(Data)
+        case passphrase(String)
     }
 
     nonisolated private struct CrossDirectoryMigrationReceipt: Codable, Equatable {
@@ -173,6 +184,314 @@ enum SQLCipherDatabase {
         let backupIdentity: FileIdentity
     }
 
+    nonisolated private struct PortableRestoreArtifact: Codable, Equatable {
+        let role: String
+        let originalPath: String
+        let recoveryPath: String
+        let identity: FileIdentity
+    }
+
+    nonisolated enum PortableRestoreOrigin: String, Codable, Equatable {
+        case knownHealthyReplacement
+        case unavailableRecovery
+    }
+
+    nonisolated private struct PortableRestoreReceipt: Codable, Equatable {
+        let version: Int
+        let transactionID: String
+        let databasePath: String
+        let candidatePath: String
+        let candidateIdentity: FileIdentity
+        // Version 2 receipts bind the post-materialization encrypted bytes and
+        // the random identity stored inside that exact candidate. The digest
+        // protects the short commit transaction; the installation identifier
+        // remains stable across later user writes and is therefore the durable
+        // authority for selecting one completed manifest after many restores.
+        let candidateSHA256: String?
+        let candidateInstallationID: String?
+        // Version 3 healthy-replacement receipts also attest the exact archive
+        // that was healthy immediately before the swap. The retained inode is
+        // not sufficient on its own: these bindings let automatic rollback
+        // prove that the restored canonical bytes still represent that archive.
+        // Unavailable recovery cannot make this claim and leaves both nil.
+        let originalPrimarySHA256: String?
+        let originalPrimaryInstallationID: String?
+        let originalPrimary: PortableRestoreArtifact?
+        let retainedArtifacts: [PortableRestoreArtifact]
+        let keyPlan: PortableRestoreKeyDescriptor
+        // Optional keeps in-flight receipts from earlier Draft builds
+        // decodable. Missing provenance is treated conservatively as an
+        // unavailable recovery whose retained originals must not be deleted.
+        let origin: PortableRestoreOrigin?
+    }
+
+    nonisolated private enum PortableRestoreValidationPhase: String, CaseIterable {
+        case pending
+        case active
+        case passed
+        case rolledBack = "rolled-back"
+    }
+
+    nonisolated private enum PortableRestoreValidationEntryKind: Equatable {
+        case phase(PortableRestoreValidationPhase)
+        case rollback
+    }
+
+    nonisolated private struct PortableRestoreValidationEntry {
+        let transactionID: String
+        let kind: PortableRestoreValidationEntryKind
+        let url: URL
+    }
+
+    nonisolated private struct ValidatedPortableRestoreRollbackTerminal {
+        let transactionID: String
+        let originalPrimaryIdentity: FileIdentity
+        let originalPrimaryInstallationID: String
+    }
+
+    /// Immutable, non-secret authority for the one launch in which a newly
+    /// installed healthy replacement is allowed to become user-visible. The
+    /// file's name, not mutable JSON, advances through the four phases.
+    nonisolated private struct PortableRestoreValidationControl: Codable, Equatable {
+        let version: Int
+        let transactionID: String
+        let databasePath: String
+        let manifestPath: String
+        let manifestIdentity: FileIdentity
+        let manifestSHA256: String
+        let candidatePath: String
+        let candidateIdentity: FileIdentity
+        let candidateInstallationID: String
+        let originalPrimary: PortableRestoreArtifact
+        let originalPrimarySHA256: String
+        let originalPrimaryInstallationID: String
+        let keyPlan: PortableRestoreKeyDescriptor
+    }
+
+    /// Written before any side file produced by the failed candidate is moved.
+    /// It makes the multi-file quarantine restartable without ever presenting a
+    /// candidate WAL or journal beside the restored original primary.
+    nonisolated private struct PortableRestoreValidationRollbackReceipt: Codable, Equatable {
+        let version: Int
+        let transactionID: String
+        let databasePath: String
+        let manifestIdentity: FileIdentity
+        let manifestSHA256: String
+        let validationControlIdentity: FileIdentity
+        let validationControlSHA256: String
+        let candidateSidecars: [PortableRestoreArtifact]
+    }
+
+    /// Pre-commit portable recovery is intentionally split across two
+    /// immutable control files. The singleton staging receipt is installed
+    /// before any candidate or Keychain mutation and therefore also acts as
+    /// the cross-process preparation mutex. The candidate claim is installed
+    /// only after a secure seed leaf has been created and binds that exact
+    /// inode before it may be truncated into SQLite pages.
+    nonisolated private struct PortableRestoreStagingReceipt: Codable, Equatable {
+        let version: Int
+        let transactionID: String
+        let databasePath: String
+        let databaseParentDevice: UInt64
+        let databaseParentInode: UInt64
+        let candidatePath: String
+        let candidateSeedSHA256: String
+        let keyPlan: PortableRestoreKeyDescriptor
+    }
+
+    nonisolated private struct PortableRestoreCandidateClaim: Codable, Equatable {
+        let version: Int
+        let transactionID: String
+        let databasePath: String
+        let candidatePath: String
+        let stagingReceiptIdentity: FileIdentity
+        let stagingReceiptSHA256: String
+        let candidateIdentity: FileIdentity
+        let candidateSeedSHA256: String
+    }
+
+    nonisolated struct PortableRestoreStagingPlan: Equatable {
+        let transactionID: String
+        let candidateURL: URL
+        let candidateSeed: Data
+        let stagingReceiptIdentity: FileIdentity
+        let stagingReceiptSHA256: String
+        let keyPlan: PortableRestoreKeyDescriptor
+    }
+
+    nonisolated struct PortableRestoreStagingCandidate: Equatable {
+        let transactionID: String
+        let candidateURL: URL
+        let candidateIdentity: FileIdentity
+        let candidateSeedSHA256: String
+    }
+
+    nonisolated struct PortableRestoreCandidateContent: Equatable, Sendable {
+        let identity: FileIdentity
+        let encryptedSHA256: String
+        let installationID: String
+    }
+
+    nonisolated final class PortableRestoreValidationLease: @unchecked Sendable {
+        let transactionID: String
+        fileprivate let manifestURL: URL
+        fileprivate let manifestIdentity: FileIdentity
+        fileprivate let manifestSHA256: String
+        fileprivate let activeControlURL: URL
+        fileprivate let activeControlIdentity: FileIdentity
+        fileprivate let activeControlSHA256: String
+
+        fileprivate init(
+            transactionID: String,
+            manifestURL: URL,
+            manifestIdentity: FileIdentity,
+            manifestSHA256: String,
+            activeControlURL: URL,
+            activeControlIdentity: FileIdentity,
+            activeControlSHA256: String
+        ) {
+            self.transactionID = transactionID
+            self.manifestURL = manifestURL
+            self.manifestIdentity = manifestIdentity
+            self.manifestSHA256 = manifestSHA256
+            self.activeControlURL = activeControlURL
+            self.activeControlIdentity = activeControlIdentity
+            self.activeControlSHA256 = activeControlSHA256
+        }
+    }
+
+    nonisolated enum PortableRestoreValidationStartResult {
+        case none
+        case validate(PortableRestoreValidationLease)
+        case rolledBack(transactionID: String)
+    }
+
+    nonisolated private final class LoadedPortableRestoreReceipt: @unchecked Sendable {
+        let receipt: PortableRestoreReceipt
+        let receiptURL: URL
+        let receiptIdentity: FileIdentity
+        let receiptData: Data
+        let descriptor: Int32
+
+        init(
+            receipt: PortableRestoreReceipt,
+            receiptURL: URL,
+            receiptIdentity: FileIdentity,
+            receiptData: Data,
+            descriptor: Int32
+        ) {
+            self.receipt = receipt
+            self.receiptURL = receiptURL
+            self.receiptIdentity = receiptIdentity
+            self.receiptData = receiptData
+            self.descriptor = descriptor
+        }
+
+        deinit { Darwin.close(descriptor) }
+    }
+
+    nonisolated private final class LoadedPortableRestoreValidationControl: @unchecked Sendable {
+        let control: PortableRestoreValidationControl
+        let phase: PortableRestoreValidationPhase
+        let url: URL
+        let identity: FileIdentity
+        let data: Data
+        let descriptor: Int32
+
+        init(
+            control: PortableRestoreValidationControl,
+            phase: PortableRestoreValidationPhase,
+            url: URL,
+            identity: FileIdentity,
+            data: Data,
+            descriptor: Int32
+        ) {
+            self.control = control
+            self.phase = phase
+            self.url = url
+            self.identity = identity
+            self.data = data
+            self.descriptor = descriptor
+        }
+
+        deinit { Darwin.close(descriptor) }
+    }
+
+    nonisolated private final class LoadedPortableRestoreValidationRollbackReceipt: @unchecked Sendable {
+        let receipt: PortableRestoreValidationRollbackReceipt
+        let url: URL
+        let identity: FileIdentity
+        let data: Data
+        let descriptor: Int32
+
+        init(
+            receipt: PortableRestoreValidationRollbackReceipt,
+            url: URL,
+            identity: FileIdentity,
+            data: Data,
+            descriptor: Int32
+        ) {
+            self.receipt = receipt
+            self.url = url
+            self.identity = identity
+            self.data = data
+            self.descriptor = descriptor
+        }
+
+        deinit { Darwin.close(descriptor) }
+    }
+
+    nonisolated private final class LoadedPortableRestoreStagingReceipt: @unchecked Sendable {
+        let receipt: PortableRestoreStagingReceipt
+        let receiptURL: URL
+        let receiptIdentity: FileIdentity
+        let receiptData: Data
+        let receiptSHA256: String
+        let descriptor: Int32
+
+        init(
+            receipt: PortableRestoreStagingReceipt,
+            receiptURL: URL,
+            receiptIdentity: FileIdentity,
+            receiptData: Data,
+            receiptSHA256: String,
+            descriptor: Int32
+        ) {
+            self.receipt = receipt
+            self.receiptURL = receiptURL
+            self.receiptIdentity = receiptIdentity
+            self.receiptData = receiptData
+            self.receiptSHA256 = receiptSHA256
+            self.descriptor = descriptor
+        }
+
+        deinit { Darwin.close(descriptor) }
+    }
+
+    nonisolated private final class LoadedPortableRestoreCandidateClaim: @unchecked Sendable {
+        let claim: PortableRestoreCandidateClaim
+        let claimURL: URL
+        let claimIdentity: FileIdentity
+        let claimData: Data
+        let descriptor: Int32
+
+        init(
+            claim: PortableRestoreCandidateClaim,
+            claimURL: URL,
+            claimIdentity: FileIdentity,
+            claimData: Data,
+            descriptor: Int32
+        ) {
+            self.claim = claim
+            self.claimURL = claimURL
+            self.claimIdentity = claimIdentity
+            self.claimData = claimData
+            self.descriptor = descriptor
+        }
+
+        deinit { Darwin.close(descriptor) }
+    }
+
     nonisolated private struct LoadedInPlaceMigrationReceipt {
         let receipt: InPlaceMigrationReceipt
         let receiptURL: URL
@@ -203,6 +522,33 @@ enum SQLCipherDatabase {
         let inode: UInt64
         let linkCount: UInt64
         let fileType: mode_t
+    }
+
+    nonisolated struct ArchiveWipeTargetBinding: Codable, Equatable, Sendable {
+        let databasePath: String
+        let parentPath: String
+        let parentDevice: UInt64?
+        let parentInode: UInt64?
+
+        var databaseURL: URL {
+            URL(fileURLWithPath: databasePath)
+        }
+
+        var parentWasPresent: Bool {
+            parentDevice != nil && parentInode != nil
+        }
+    }
+
+    nonisolated struct ArchiveWipeIntentPlan: Equatable, Sendable {
+        let markerData: Data
+        let targetBindings: [ArchiveWipeTargetBinding]
+    }
+
+    nonisolated private struct ArchiveWipeIntentReceipt: Codable, Equatable {
+        let version: Int
+        let transactionID: String
+        let canonicalDatabasePath: String
+        let targets: [ArchiveWipeTargetBinding]
     }
 
     nonisolated fileprivate struct TrustedDirectoryHandle {
@@ -239,6 +585,49 @@ enum SQLCipherDatabase {
     nonisolated private static let crossDirectoryMigrationReceiptVersion = 1
     nonisolated private static let crossDirectoryMigrationMarkerTable = "ChronicleCrossDirectoryMigration"
     nonisolated private static let inPlaceMigrationReceiptVersion = 1
+    nonisolated private static let archiveWipeIntentReceiptVersion = 1
+    nonisolated private static let portableArchiveFormatVersion: Int64 = 1
+    nonisolated private static let portableArchiveMetadataTable = "ChroniclePortableArchiveMetadata"
+    nonisolated static let archiveContentIdentityTable = "ChronicleArchiveContentIdentity"
+    nonisolated static let archiveContentTrackedTables = [
+        "Activities",
+        "ActivitySplitAliases",
+        "AppMappings",
+        "ExportRecords",
+        "Markers",
+        "MarkerSpans",
+        "RawEvents",
+        "ReviewSnapshotBlocks",
+        "ReviewSnapshotNotes",
+        "ReviewSnapshots",
+        "Rules",
+        "Tags",
+        "WorkBlockEvidence",
+        "WorkBlockOverrides",
+        "WorkBlockStructuralEdits",
+        "WorkBlocks",
+    ]
+    nonisolated private static let portableRestoreContentBindingVersion = 2
+    nonisolated private static let portableRestoreReceiptVersion = 3
+    nonisolated private static let portableRestoreStagingVersion = 1
+    nonisolated private static let portableRestoreValidationVersion = 1
+    nonisolated private static let portableRestoreCandidateSeedLength = 32
+    nonisolated private static let portableRestoreMarkerTable = "ChroniclePortableRestoreTransaction"
+    nonisolated private static let supportedSchemaMigrationIDs: Set<String> = [
+        "2026_01_add_bundle_id",
+        "2026_02_raw_events",
+        "2026_03_effective_tag_columns",
+        "2026_04_rules_match_bundle_id",
+        "2026_05_app_mappings_tagging_mode",
+        "2026_06_review_domain",
+        "2026_07_review_revision_leaf",
+        "2026_08_export_history",
+        "2026_09_review_snapshot_tag_name",
+        "2026_10_activity_split_aliases",
+        "2026_11_work_block_structural_edits",
+        "2026_12_archive_content_identity",
+        "2026_13_review_snapshot_notes",
+    ]
 
     /// Opens the stable per-archive lock inode used by every current Chronicle process.
     /// Shared holders cover preparation, migration, and the complete SQLCipher handle lifetime;
@@ -417,12 +806,46 @@ enum SQLCipherDatabase {
         key: Data,
         createIfMissing: Bool = true,
         expectedPathState: InspectedPathState? = nil,
+        afterSecureLeafCreated: ((FileIdentity) throws -> Void)? = nil,
         beforeSQLiteOpen: (() throws -> Void)? = nil,
         reconcilePendingInPlaceMigrationArtifacts: Bool = true,
         trustedRoots: TrustedPathScope
     ) throws -> OpenedConnection {
+        try openEncryptedDatabase(
+            at: url,
+            keyMaterial: .raw(key),
+            createIfMissing: createIfMissing,
+            expectedPathState: expectedPathState,
+            afterSecureLeafCreated: afterSecureLeafCreated,
+            beforeSQLiteOpen: beforeSQLiteOpen,
+            reconcilePendingInPlaceMigrationArtifacts: reconcilePendingInPlaceMigrationArtifacts,
+            trustedRoots: trustedRoots
+        )
+    }
+
+    nonisolated static func openEncryptedDatabase(
+        at url: URL,
+        keyMaterial: KeyMaterial,
+        createIfMissing: Bool = true,
+        expectedPathState: InspectedPathState? = nil,
+        afterSecureLeafCreated: ((FileIdentity) throws -> Void)? = nil,
+        beforeSQLiteOpen: (() throws -> Void)? = nil,
+        reconcilePendingInPlaceMigrationArtifacts: Bool = false,
+        readOnly: Bool = false,
+        trustedRoots: TrustedPathScope
+    ) throws -> OpenedConnection {
+        guard !readOnly || !createIfMissing else {
+            throw DatabaseError.openFailed(
+                "A read-only encrypted database open cannot create a missing archive."
+            )
+        }
         if reconcilePendingInPlaceMigrationArtifacts,
            try !migrationArtifactURLs(for: url, trustedRoots: trustedRoots).isEmpty {
+            guard case .raw(let migrationKey) = keyMaterial else {
+                throw DatabaseError.migrationFailed(
+                    "Portable archive keys cannot authorize device-archive migration recovery."
+                )
+            }
             let processLock = try acquireMigrationProcessLock(
                 for: url,
                 trustedRoots: trustedRoots
@@ -433,7 +856,7 @@ enum SQLCipherDatabase {
             }
             try reconcilePendingInPlaceMigration(
                 for: url,
-                key: key,
+                key: migrationKey,
                 trustedRoots: trustedRoots
             )
         }
@@ -467,12 +890,16 @@ enum SQLCipherDatabase {
                     "The securely created database leaf changed before SQLite could open it."
                 )
             }
+            if let createdIdentity = pathState.identity {
+                try afterSecureLeafCreated?(createdIdentity)
+            }
         } else {
             try requirePathState(pathState, at: url, trustedRoots: trustedRoots)
         }
 
         var connection: OpaquePointer?
-        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX | SQLITE_OPEN_NOFOLLOW
+        let accessFlag = readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE
+        let flags = accessFlag | SQLITE_OPEN_FULLMUTEX | SQLITE_OPEN_NOFOLLOW
         let openTarget = try sqliteOpenTarget(for: url, trustedRoots: trustedRoots)
         try beforeSQLiteOpen?()
 
@@ -498,7 +925,7 @@ enum SQLCipherDatabase {
                 )
             }
             // SQLCipher requires keying to be the first operation on a newly opened handle.
-            try applyKey(key, to: connection)
+            try applyKey(keyMaterial, to: connection)
             // Confirm that the linked implementation is SQLCipher before reading any schema page.
             let cipherVersion = try requireCipherVersion(on: connection)
             sqlite3_busy_timeout(connection, DatabaseService.busyTimeoutMillis)
@@ -1424,9 +1851,21 @@ enum SQLCipherDatabase {
         key: Data,
         trustedRoots: TrustedPathScope
     ) throws {
+        try verifyEncryptedDatabase(
+            at: url,
+            keyMaterial: .raw(key),
+            trustedRoots: trustedRoots
+        )
+    }
+
+    nonisolated static func verifyEncryptedDatabase(
+        at url: URL,
+        keyMaterial: KeyMaterial,
+        trustedRoots: TrustedPathScope
+    ) throws {
         let opened = try openEncryptedDatabase(
             at: url,
-            key: key,
+            keyMaterial: keyMaterial,
             createIfMissing: false,
             reconcilePendingInPlaceMigrationArtifacts: false,
             trustedRoots: trustedRoots
@@ -1441,6 +1880,3208 @@ enum SQLCipherDatabase {
         guard try fileFormat(at: url, trustedRoots: trustedRoots) == .encryptedOrUnknown else {
             throw DatabaseError.encryptionFailed("The database still has a plaintext SQLite header.")
         }
+    }
+
+    /// Publishes a fully initialized first-run archive without ever exposing
+    /// the zero-byte SQLite seed at the canonical database name.
+    nonisolated static func publishInitialDatabaseCandidate(
+        at candidateURL: URL,
+        to databaseURL: URL,
+        key: Data,
+        expectedCandidateIdentity: FileIdentity,
+        lifecycleLock: ArchiveLifecycleLock,
+        afterAtomicInstall: () -> Void = {},
+        trustedRoots: TrustedPathScope
+    ) throws {
+        try validateArchiveLifecycleLock(
+            lifecycleLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        guard try pathEntryMetadata(at: databaseURL, trustedRoots: trustedRoots) == nil else {
+            throw DatabaseError.openFailed(
+                "A Chronicle archive appeared before the new initial archive could be published."
+            )
+        }
+        try requireNoCanonicalDatabaseSidecars(for: databaseURL, trustedRoots: trustedRoots)
+        try requireNoCanonicalDatabaseSidecars(for: candidateURL, trustedRoots: trustedRoots)
+        try requirePathIdentity(
+            at: candidateURL,
+            expected: expectedCandidateIdentity,
+            requireSingleLink: true,
+            trustedRoots: trustedRoots
+        )
+
+        let opened = try openEncryptedDatabase(
+            at: candidateURL,
+            key: key,
+            createIfMissing: false,
+            reconcilePendingInPlaceMigrationArtifacts: false,
+            trustedRoots: trustedRoots
+        )
+        do {
+            try requirePortableArchiveSchemaCompatibility(on: opened.handle)
+            _ = try archiveContentIdentity(on: opened.handle)
+            try requireCipherIntegrity(on: opened.handle)
+            let logicalIntegrity = try scalarText(
+                on: opened.handle,
+                sql: "PRAGMA integrity_check;"
+            )
+            guard logicalIntegrity.caseInsensitiveCompare("ok") == .orderedSame else {
+                throw DatabaseError.encryptionFailed(
+                    "Initial archive integrity check failed: \(logicalIntegrity)"
+                )
+            }
+        } catch {
+            sqlite3_close(opened.handle)
+            throw error
+        }
+        guard sqlite3_close(opened.handle) == SQLITE_OK else {
+            throw DatabaseError.openFailed(
+                "The verified initial archive candidate could not be closed before publication."
+            )
+        }
+        try synchronizeFile(at: candidateURL, trustedRoots: trustedRoots)
+        try requirePathIdentity(
+            at: candidateURL,
+            expected: expectedCandidateIdentity,
+            requireSingleLink: true,
+            trustedRoots: trustedRoots
+        )
+        try validateArchiveLifecycleLock(
+            lifecycleLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+
+        do {
+            _ = try conditionallyInstallVerifiedFile(
+                at: databaseURL,
+                with: candidateURL,
+                expectedSourceIdentity: expectedCandidateIdentity,
+                expectedDestinationIdentity: nil,
+                trustedRoots: trustedRoots
+            )
+        } catch {
+            if try pathEntryMetadata(at: databaseURL, trustedRoots: trustedRoots) != nil {
+                throw DatabaseError.openFailed(
+                    "Another archive won initial creation; Chronicle preserved it and did not replace it."
+                )
+            }
+            throw error
+        }
+        // No failure after this callback may cause the caller to remove by the
+        // old candidate name: the complete inode now belongs to the canonical
+        // archive, even if a later durability check asks for a retry.
+        afterAtomicInstall()
+        try requirePathIdentity(
+            at: databaseURL,
+            expected: expectedCandidateIdentity,
+            requireSingleLink: true,
+            trustedRoots: trustedRoots
+        )
+        try requireNoCanonicalDatabaseSidecars(for: databaseURL, trustedRoots: trustedRoots)
+        try synchronizeDirectory(
+            at: databaseURL.deletingLastPathComponent(),
+            trustedRoots: trustedRoots
+        )
+        try validateArchiveLifecycleLock(
+            lifecycleLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        try requirePathIdentity(
+            at: databaseURL,
+            expected: expectedCandidateIdentity,
+            requireSingleLink: true,
+            trustedRoots: trustedRoots
+        )
+    }
+
+    nonisolated static func removeVerifiedInitialDatabaseCandidate(
+        at candidateURL: URL,
+        expectedIdentity: FileIdentity,
+        trustedRoots: TrustedPathScope
+    ) throws {
+        try requireNoCanonicalDatabaseSidecars(for: candidateURL, trustedRoots: trustedRoots)
+        try requirePathIdentity(
+            at: candidateURL,
+            expected: expectedIdentity,
+            requireSingleLink: true,
+            trustedRoots: trustedRoots
+        )
+        try unlinkTrustedRegularFile(
+            at: candidateURL,
+            expectedIdentity: expectedIdentity,
+            requireSingleLink: true,
+            trustedRoots: trustedRoots
+        )
+        try synchronizeDirectory(
+            at: candidateURL.deletingLastPathComponent(),
+            trustedRoots: trustedRoots
+        )
+    }
+
+    /// Creates a complete Chronicle database snapshot protected by a user-held
+    /// passphrase rather than this Mac's non-synchronizing Keychain key.
+    @discardableResult
+    nonisolated static func createPortableArchive(
+        from source: OpaquePointer,
+        to archiveURL: URL,
+        passphrase: String,
+        createdAt: Int64 = Int64(Date().timeIntervalSince1970),
+        afterCandidateReadyBeforeInstall: ((URL) throws -> Void)? = nil,
+        afterInstallBeforeDirectorySync: (() throws -> Void)? = nil,
+        trustedRoots: TrustedPathScope
+    ) throws -> ArchiveContentIdentity {
+        let archiveDirectory = archiveURL.deletingLastPathComponent()
+        guard try pathEntryMetadata(at: archiveURL, trustedRoots: trustedRoots) == nil else {
+            throw PortableArchiveError.destinationAlreadyExists
+        }
+        let temporaryURL = archiveDirectory.appendingPathComponent(
+            ".\(archiveURL.lastPathComponent).chronicle-portable-export-\(UUID().uuidString)"
+        )
+        try exportEncryptedDatabase(
+            from: source,
+            to: temporaryURL,
+            keyMaterial: .passphrase(passphrase),
+            trustedRoots: trustedRoots
+        )
+        let exportedState = try inspectPathState(at: temporaryURL, trustedRoots: trustedRoots)
+        guard let exportedIdentity = exportedState.identity,
+              exportedIdentity.linkCount == 1 else {
+            throw DatabaseError.encryptionFailed("The portable archive disappeared after export.")
+        }
+        var candidateWasInstalled = false
+        defer {
+            if !candidateWasInstalled {
+                try? unlinkTrustedRegularFile(
+                    at: temporaryURL,
+                    expectedIdentity: exportedIdentity,
+                    requireSingleLink: true,
+                    trustedRoots: trustedRoots
+                )
+            }
+        }
+
+        let contentIdentity: ArchiveContentIdentity
+        do {
+            let opened = try openEncryptedDatabase(
+                at: temporaryURL,
+                keyMaterial: .passphrase(passphrase),
+                createIfMissing: false,
+                trustedRoots: trustedRoots
+            )
+            defer { sqlite3_close(opened.handle) }
+            // Never publish an archive that this same build would reject at
+            // preview/restore time. This also catches a damaged migration
+            // ledger or foreign-key graph before adding portable metadata.
+            try requirePortableArchiveSchemaCompatibility(on: opened.handle)
+            try requireCipherIntegrity(on: opened.handle)
+            let preMetadataIntegrity = try scalarText(
+                on: opened.handle,
+                sql: "PRAGMA integrity_check;"
+            )
+            guard preMetadataIntegrity.caseInsensitiveCompare("ok") == .orderedSame else {
+                throw DatabaseError.encryptionFailed(
+                    "Portable archive integrity check failed: \(preMetadataIntegrity)"
+                )
+            }
+            try execute(
+                on: opened.handle,
+                sql: "DROP TABLE IF EXISTS \(portableArchiveMetadataTable);"
+            )
+            try execute(
+                on: opened.handle,
+                sql: """
+                CREATE TABLE \(portableArchiveMetadataTable) (
+                    format_version INTEGER NOT NULL PRIMARY KEY,
+                    created_at INTEGER NOT NULL
+                );
+                INSERT INTO \(portableArchiveMetadataTable) (format_version, created_at)
+                VALUES (\(portableArchiveFormatVersion), \(max(0, createdAt)));
+                """
+            )
+            try requirePortableArchiveMetadata(on: opened.handle)
+            contentIdentity = try archiveContentIdentity(on: opened.handle)
+            try requireCipherIntegrity(on: opened.handle)
+            let logicalIntegrity = try scalarText(on: opened.handle, sql: "PRAGMA integrity_check;")
+            guard logicalIntegrity.caseInsensitiveCompare("ok") == .orderedSame else {
+                throw DatabaseError.encryptionFailed(
+                    "Portable archive integrity check failed: \(logicalIntegrity)"
+                )
+            }
+            try execute(on: opened.handle, sql: "PRAGMA wal_checkpoint(TRUNCATE);")
+            try execute(on: opened.handle, sql: "PRAGMA journal_mode=DELETE;")
+        }
+        try requireNoCanonicalDatabaseSidecars(for: temporaryURL, trustedRoots: trustedRoots)
+        try synchronizeFile(at: temporaryURL, trustedRoots: trustedRoots)
+        try requirePathIdentity(
+            at: temporaryURL,
+            expected: exportedIdentity,
+            requireSingleLink: true,
+            trustedRoots: trustedRoots
+        )
+        try afterCandidateReadyBeforeInstall?(temporaryURL)
+        try requirePathIdentity(
+            at: temporaryURL,
+            expected: exportedIdentity,
+            requireSingleLink: true,
+            trustedRoots: trustedRoots
+        )
+        try requireNoCanonicalDatabaseSidecars(for: archiveURL, trustedRoots: trustedRoots)
+
+        guard let parent = try openTrustedPathParent(of: archiveURL, trustedRoots: trustedRoots),
+              parent.device == dev_t(exportedIdentity.device) else {
+            throw DatabaseError.encryptionFailed(
+                "The portable archive destination directory could not retain the verified candidate."
+            )
+        }
+        defer { Darwin.close(parent.descriptor) }
+        guard let temporaryParent = try openTrustedPathParent(
+            of: temporaryURL,
+            trustedRoots: trustedRoots
+        ) else {
+            throw DatabaseError.encryptionFailed(
+                "The portable archive candidate directory disappeared before publication."
+            )
+        }
+        defer { Darwin.close(temporaryParent.descriptor) }
+        guard parent.device == temporaryParent.device,
+              parent.inode == temporaryParent.inode,
+              try trustedEntryMetadata(
+                parentDescriptor: parent.descriptor,
+                leafName: parent.leafName
+              ) == nil else {
+            throw PortableArchiveError.destinationAlreadyExists
+        }
+
+        let renameResult = temporaryParent.leafName.withCString { temporaryName in
+            parent.leafName.withCString { archiveName in
+                Darwin.renameatx_np(
+                    temporaryParent.descriptor,
+                    temporaryName,
+                    parent.descriptor,
+                    archiveName,
+                    UInt32(RENAME_EXCL)
+                )
+            }
+        }
+        guard renameResult == 0 else {
+            if errno == EEXIST {
+                throw PortableArchiveError.destinationAlreadyExists
+            }
+            throw trustedPathError("publish a verified portable archive")
+        }
+        // The atomic rename is the publication boundary. From this point on the
+        // final name always refers to a complete, synchronized candidate. If a
+        // later durability check fails, preserve that useful file but do not
+        // report success or record a freshness receipt.
+        candidateWasInstalled = true
+        guard let installedMetadata = try trustedEntryMetadata(
+            parentDescriptor: parent.descriptor,
+            leafName: parent.leafName
+        ), installedMetadata.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+           identity(from: installedMetadata) == exportedIdentity,
+           installedMetadata.st_nlink == 1 else {
+            throw DatabaseError.encryptionFailed(
+                "The published portable archive is not the verified candidate inode."
+            )
+        }
+        try afterInstallBeforeDirectorySync?()
+        guard Darwin.fsync(parent.descriptor) == 0 else {
+            throw trustedPathError("synchronize the published portable archive directory")
+        }
+        try validateTrustedDirectoryStillNamed(
+            at: archiveDirectory,
+            retainedDevice: parent.device,
+            retainedInode: parent.inode,
+            trustedRoots: trustedRoots
+        )
+        try requirePathIdentity(
+            at: archiveURL,
+            expected: exportedIdentity,
+            requireSingleLink: true,
+            trustedRoots: trustedRoots
+        )
+        try requireNoCanonicalDatabaseSidecars(for: archiveURL, trustedRoots: trustedRoots)
+        return contentIdentity
+    }
+
+    /// Authenticates a portable archive, validates its logical contents, and
+    /// returns a read-only summary plus a token for the exact encrypted bytes.
+    /// This path never consults or opens the live Chronicle archive.
+    nonisolated static func inspectPortableArchive(
+        at archiveURL: URL,
+        passphrase: String,
+        cancellation: PortableArchiveInspectionCancellation? = nil,
+        trustedRoots: TrustedPathScope
+    ) throws -> PortableArchiveInspection {
+        try cancellation?.checkCancellation()
+        let inspected = try inspectPathState(at: archiveURL, trustedRoots: trustedRoots)
+        guard inspected.format == .encryptedOrUnknown,
+              inspected.identity?.linkCount == 1 else {
+            throw PortableArchiveError.sourceIsNotRegularFile
+        }
+        try requireNoCanonicalDatabaseSidecars(for: archiveURL, trustedRoots: trustedRoots)
+        let portable = try openEncryptedDatabase(
+            at: archiveURL,
+            keyMaterial: .passphrase(passphrase),
+            createIfMissing: false,
+            expectedPathState: inspected,
+            reconcilePendingInPlaceMigrationArtifacts: false,
+            readOnly: true,
+            trustedRoots: trustedRoots
+        )
+        if let cancellation {
+            sqlite3_progress_handler(
+                portable.handle,
+                2_000,
+                { context in
+                    guard let context else { return 0 }
+                    let cancellation = Unmanaged<PortableArchiveInspectionCancellation>
+                        .fromOpaque(context)
+                        .takeUnretainedValue()
+                    return cancellation.isCancelled ? 1 : 0
+                },
+                Unmanaged.passUnretained(cancellation).toOpaque()
+            )
+        }
+        defer {
+            if cancellation != nil {
+                sqlite3_progress_handler(portable.handle, 0, nil, nil)
+            }
+            sqlite3_close(portable.handle)
+        }
+        var readTransactionOpen = false
+        defer {
+            if readTransactionOpen {
+                sqlite3_exec(portable.handle, "ROLLBACK;", nil, nil, nil)
+            }
+        }
+
+        do {
+            try cancellation?.checkCancellation()
+            // Portable archives are finalized in DELETE-journal mode. Holding
+            // one read transaction binds the header, summary, integrity check,
+            // and raw encrypted-byte token to the same SQLite snapshot and
+            // prevents a cooperating writer from committing between them.
+            try execute(on: portable.handle, sql: "BEGIN;")
+            readTransactionOpen = true
+            _ = try requirePortableArchiveMetadata(on: portable.handle)
+            try requirePortableArchiveSchemaCompatibility(on: portable.handle)
+            try requireCipherIntegrity(on: portable.handle)
+            try cancellation?.checkCancellation()
+            let logicalIntegrity = try scalarText(
+                on: portable.handle,
+                sql: "PRAGMA integrity_check;"
+            )
+            guard logicalIntegrity.caseInsensitiveCompare("ok") == .orderedSame else {
+                throw DatabaseError.encryptionFailed(
+                    "Portable archive integrity check failed: \(logicalIntegrity)"
+                )
+            }
+            try cancellation?.checkCancellation()
+            let inspection = try makePortableArchiveInspection(
+                on: portable.handle,
+                at: archiveURL,
+                expectedPathState: inspected,
+                cancellation: cancellation,
+                trustedRoots: trustedRoots
+            )
+            try cancellation?.checkCancellation()
+            try requireDatabaseHandleHasNotMoved(portable.handle)
+            try requirePathState(inspected, at: archiveURL, trustedRoots: trustedRoots)
+            try requireNoCanonicalDatabaseSidecars(for: archiveURL, trustedRoots: trustedRoots)
+            try execute(on: portable.handle, sql: "COMMIT;")
+            readTransactionOpen = false
+            return inspection
+        } catch {
+            if cancellation?.isCancelled == true {
+                throw CancellationError()
+            }
+            throw error
+        }
+    }
+
+    /// Verifies a portable archive and returns the identity of the exact source
+    /// that passed the same read-only checks used by the restore preview.
+    @discardableResult
+    nonisolated static func verifyPortableArchive(
+        at archiveURL: URL,
+        passphrase: String,
+        trustedRoots: TrustedPathScope
+    ) throws -> FileIdentity {
+        try inspectPortableArchive(
+            at: archiveURL,
+            passphrase: passphrase,
+            trustedRoots: trustedRoots
+        ).sourceToken.identity
+    }
+
+    @discardableResult
+    nonisolated static func materializePortableArchive(
+        at archiveURL: URL,
+        passphrase: String,
+        to candidateURL: URL,
+        deviceKey: Data,
+        restoreTransactionID: UUID? = nil,
+        expectedCandidateIdentity: FileIdentity? = nil,
+        expectedCandidateSeedSHA256: String? = nil,
+        expectedSourceIdentity: FileIdentity? = nil,
+        expectedInspection: PortableArchiveInspection? = nil,
+        beforeSourceBackup: (() throws -> Void)? = nil,
+        trustedRoots: TrustedPathScope
+    ) throws -> PortableRestoreCandidateContent {
+        let sourceState = try inspectPathState(at: archiveURL, trustedRoots: trustedRoots)
+        guard sourceState.format == .encryptedOrUnknown,
+              let sourceIdentity = sourceState.identity,
+              sourceIdentity.linkCount == 1 else {
+            throw DatabaseError.encryptionFailed(
+                "The portable archive changed after it was verified."
+            )
+        }
+        if let expectedSourceIdentity, sourceIdentity != expectedSourceIdentity {
+            throw PortableArchiveError.sourceChangedAfterInspection
+        }
+        let portable = try openEncryptedDatabase(
+            at: archiveURL,
+            keyMaterial: .passphrase(passphrase),
+            createIfMissing: false,
+            expectedPathState: sourceState,
+            reconcilePendingInPlaceMigrationArtifacts: false,
+            readOnly: true,
+            trustedRoots: trustedRoots
+        )
+        defer { sqlite3_close(portable.handle) }
+        var readTransactionOpen = false
+        defer {
+            if readTransactionOpen {
+                sqlite3_exec(portable.handle, "ROLLBACK;", nil, nil, nil)
+            }
+        }
+        try execute(on: portable.handle, sql: "BEGIN;")
+        readTransactionOpen = true
+        try requirePortableArchiveMetadata(on: portable.handle)
+        try requirePortableArchiveSchemaCompatibility(on: portable.handle)
+        try requireCipherIntegrity(on: portable.handle)
+        let logicalIntegrity = try scalarText(on: portable.handle, sql: "PRAGMA integrity_check;")
+        guard logicalIntegrity.caseInsensitiveCompare("ok") == .orderedSame else {
+            throw DatabaseError.encryptionFailed(
+                "Portable archive integrity check failed: \(logicalIntegrity)"
+            )
+        }
+        try requireDatabaseHandleHasNotMoved(portable.handle)
+        try requirePathState(sourceState, at: archiveURL, trustedRoots: trustedRoots)
+        if let expectedInspection {
+            let currentInspection = try makePortableArchiveInspection(
+                on: portable.handle,
+                at: archiveURL,
+                expectedPathState: sourceState,
+                trustedRoots: trustedRoots
+            )
+            guard currentInspection == expectedInspection else {
+                throw PortableArchiveError.sourceChangedAfterInspection
+            }
+        }
+        try beforeSourceBackup?()
+
+        // `sqlcipher_export()` inherits the source connection's read-only open
+        // flags, so it cannot create an attached destination without reopening
+        // the user-selected archive read/write. Keep the source handle strictly
+        // read-only and copy its decoded pages into a separately keyed writable
+        // connection instead.
+        try backupEncryptedDatabase(
+            from: portable.handle,
+            to: candidateURL,
+            keyMaterial: .raw(deviceKey),
+            expectedDestinationIdentity: expectedCandidateIdentity,
+            expectedDestinationSeedSHA256: expectedCandidateSeedSHA256,
+            trustedRoots: trustedRoots
+        )
+        let candidateState = try inspectPathState(at: candidateURL, trustedRoots: trustedRoots)
+        guard let candidateIdentity = candidateState.identity,
+              expectedCandidateIdentity == nil
+                || candidateIdentity == expectedCandidateIdentity else {
+            throw DatabaseError.encryptionFailed("The restored archive candidate disappeared.")
+        }
+        var candidateSucceeded = false
+        defer {
+            if !candidateSucceeded {
+                // Never remove the primary while SQLite sidecars remain. A
+                // crash/close failure may leave pages that belong with this
+                // exact candidate inode; preserve the complete set for wipe or
+                // support-led recovery instead of orphaning the sidecars.
+                do {
+                    try requireNoCanonicalDatabaseSidecars(
+                        for: candidateURL,
+                        trustedRoots: trustedRoots
+                    )
+                    try unlinkTrustedRegularFile(
+                        at: candidateURL,
+                        expectedIdentity: candidateIdentity,
+                        trustedRoots: trustedRoots
+                    )
+                } catch {}
+            }
+        }
+
+        do {
+            let candidate = try openEncryptedDatabase(
+                at: candidateURL,
+                key: deviceKey,
+                createIfMissing: false,
+                trustedRoots: trustedRoots
+            )
+            defer { sqlite3_close(candidate.handle) }
+            // The candidate is not yet receipt-owned or live. Journal-free
+            // schema customization keeps an interrupted attempt self-contained
+            // in its disposable primary; success is accepted only after full
+            // cipher/logical verification and fsync below.
+            try execute(on: candidate.handle, sql: "PRAGMA journal_mode=OFF;")
+            let candidateHeader = try requirePortableArchiveMetadata(on: candidate.handle)
+            try requirePortableArchiveSchemaCompatibility(on: candidate.handle)
+            if let expectedInspection {
+                let candidateSummary = try portableArchiveContentSummary(on: candidate.handle)
+                guard candidateHeader.formatVersion == expectedInspection.archiveFormatVersion,
+                      candidateHeader.createdAt == expectedInspection.createdAt,
+                      candidateSummary == expectedInspection.content else {
+                    throw PortableArchiveError.sourceChangedAfterInspection
+                }
+            }
+            try execute(
+                on: candidate.handle,
+                sql: "DROP TABLE \(portableArchiveMetadataTable);"
+            )
+            try rotateArchiveContentIdentity(on: candidate.handle)
+            if let restoreTransactionID {
+                try execute(
+                    on: candidate.handle,
+                    sql: """
+                    CREATE TABLE \(portableRestoreMarkerTable) (
+                        transaction_id TEXT NOT NULL PRIMARY KEY
+                    );
+                    INSERT INTO \(portableRestoreMarkerTable) (transaction_id)
+                    VALUES ('\(restoreTransactionID.uuidString)');
+                    """
+                )
+                try requirePortableRestoreMarker(
+                    on: candidate.handle,
+                    transactionID: restoreTransactionID.uuidString
+                )
+            }
+            try requireCipherIntegrity(on: candidate.handle)
+            let candidateIntegrity = try scalarText(
+                on: candidate.handle,
+                sql: "PRAGMA integrity_check;"
+            )
+            guard candidateIntegrity.caseInsensitiveCompare("ok") == .orderedSame else {
+                throw DatabaseError.encryptionFailed(
+                    "Restored archive integrity check failed: \(candidateIntegrity)"
+                )
+            }
+            try execute(on: candidate.handle, sql: "PRAGMA journal_mode=DELETE;")
+        }
+        try requireNoCanonicalDatabaseSidecars(for: candidateURL, trustedRoots: trustedRoots)
+        try synchronizeFile(at: candidateURL, trustedRoots: trustedRoots)
+        let candidateContent = try inspectPortableRestoreCandidateContent(
+            at: candidateURL,
+            deviceKey: deviceKey,
+            expectedIdentity: candidateIdentity,
+            transactionID: restoreTransactionID?.uuidString,
+            trustedRoots: trustedRoots
+        )
+        try requireDatabaseHandleHasNotMoved(portable.handle)
+        try requirePathState(sourceState, at: archiveURL, trustedRoots: trustedRoots)
+        try requireNoCanonicalDatabaseSidecars(for: archiveURL, trustedRoots: trustedRoots)
+        if let expectedInspection {
+            let finalSourceToken = try portableArchiveSourceToken(
+                at: archiveURL,
+                expectedPathState: sourceState,
+                trustedRoots: trustedRoots
+            )
+            guard finalSourceToken == expectedInspection.sourceToken else {
+                throw PortableArchiveError.sourceChangedAfterInspection
+            }
+        }
+        try execute(on: portable.handle, sql: "COMMIT;")
+        readTransactionOpen = false
+        candidateSucceeded = true
+        return candidateContent
+    }
+
+    /// Attests one immutable commit candidate after materialization. The raw
+    /// digest catches same-inode logical rewrites that preserve the known
+    /// transaction marker, while the embedded installation identifier gives a
+    /// non-reusable identity once the completed database legitimately changes.
+    nonisolated private static func inspectPortableRestoreCandidateContent(
+        at candidateURL: URL,
+        deviceKey: Data,
+        expectedIdentity: FileIdentity,
+        transactionID: String?,
+        trustedRoots: TrustedPathScope
+    ) throws -> PortableRestoreCandidateContent {
+        let inspected = try inspectPathState(at: candidateURL, trustedRoots: trustedRoots)
+        guard inspected.format == .encryptedOrUnknown,
+              inspected.identity == expectedIdentity,
+              expectedIdentity.linkCount == 1 else {
+            throw DatabaseError.migrationFailed(
+                "The portable-recovery candidate changed before content attestation."
+            )
+        }
+        try requireNoCanonicalDatabaseSidecars(for: candidateURL, trustedRoots: trustedRoots)
+        let opened = try openEncryptedDatabase(
+            at: candidateURL,
+            keyMaterial: .raw(deviceKey),
+            createIfMissing: false,
+            expectedPathState: inspected,
+            reconcilePendingInPlaceMigrationArtifacts: false,
+            readOnly: true,
+            trustedRoots: trustedRoots
+        )
+        defer { sqlite3_close(opened.handle) }
+        var transactionOpen = false
+        defer {
+            if transactionOpen {
+                sqlite3_exec(opened.handle, "ROLLBACK;", nil, nil, nil)
+            }
+        }
+        try execute(on: opened.handle, sql: "BEGIN;")
+        transactionOpen = true
+        try requirePortableArchiveSchemaCompatibility(on: opened.handle)
+        try requireCipherIntegrity(on: opened.handle)
+        let logicalIntegrity = try scalarText(
+            on: opened.handle,
+            sql: "PRAGMA integrity_check;"
+        )
+        guard logicalIntegrity.caseInsensitiveCompare("ok") == .orderedSame else {
+            throw DatabaseError.encryptionFailed(
+                "Restored archive integrity check failed: \(logicalIntegrity)"
+            )
+        }
+        if let transactionID {
+            try requirePortableRestoreMarker(
+                on: opened.handle,
+                transactionID: transactionID
+            )
+        }
+        let contentIdentity = try archiveContentIdentity(on: opened.handle)
+        try requireDatabaseHandleHasNotMoved(opened.handle)
+        let sourceToken = try portableArchiveSourceToken(
+            at: candidateURL,
+            expectedPathState: inspected,
+            trustedRoots: trustedRoots
+        )
+        try requireDatabaseHandleHasNotMoved(opened.handle)
+        try requirePathState(inspected, at: candidateURL, trustedRoots: trustedRoots)
+        try requireNoCanonicalDatabaseSidecars(for: candidateURL, trustedRoots: trustedRoots)
+        try execute(on: opened.handle, sql: "COMMIT;")
+        transactionOpen = false
+        return PortableRestoreCandidateContent(
+            identity: expectedIdentity,
+            encryptedSHA256: sourceToken.encryptedSHA256,
+            installationID: contentIdentity.installationID
+        )
+    }
+
+    /// Commits a verified, device-keyed restore candidate. The caller must have
+    /// closed every SQLite handle and hold the canonical archive's exclusive
+    /// lifecycle lock. RENAME_SWAP keeps the canonical name present across a
+    /// crash; if post-swap verification fails, the original inode is swapped
+    /// back before the error escapes.
+    nonisolated static func installRestoredArchive(
+        from candidateURL: URL,
+        at databaseURL: URL,
+        deviceKey: Data,
+        lifecycleLock: ArchiveLifecycleLock,
+        trustedRoots: TrustedPathScope
+    ) throws {
+        guard candidateURL.standardizedFileURL.path != databaseURL.standardizedFileURL.path else {
+            throw DatabaseError.migrationFailed(
+                "The restore candidate and live archive paths must be different."
+            )
+        }
+        guard lifecycleLock.mode == .exclusive else {
+            throw DatabaseError.archiveInUse
+        }
+        try validateArchiveLifecycleLock(
+            lifecycleLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        try requireNoCanonicalDatabaseSidecars(for: candidateURL, trustedRoots: trustedRoots)
+        try requireNoCanonicalDatabaseSidecars(for: databaseURL, trustedRoots: trustedRoots)
+        try verifyEncryptedDatabase(at: candidateURL, key: deviceKey, trustedRoots: trustedRoots)
+        try verifyEncryptedDatabase(at: databaseURL, key: deviceKey, trustedRoots: trustedRoots)
+        let candidateState = try inspectPathState(at: candidateURL, trustedRoots: trustedRoots)
+        let destinationState = try inspectPathState(at: databaseURL, trustedRoots: trustedRoots)
+        guard let candidateIdentity = candidateState.identity,
+              candidateIdentity.linkCount == 1,
+              let destinationIdentity = destinationState.identity,
+              destinationIdentity.linkCount == 1 else {
+            throw DatabaseError.migrationFailed(
+                "Portable restore requires two unique regular encrypted archive files."
+            )
+        }
+        try synchronizeFile(at: candidateURL, trustedRoots: trustedRoots)
+
+        let installation = try conditionallyInstallVerifiedFile(
+            at: databaseURL,
+            with: candidateURL,
+            expectedSourceIdentity: candidateIdentity,
+            expectedDestinationIdentity: destinationIdentity,
+            atomicallySwapExistingDestination: true,
+            afterDestinationQuarantineBeforeInstall: {
+                try validateArchiveLifecycleLock(
+                    lifecycleLock,
+                    for: databaseURL,
+                    trustedRoots: trustedRoots
+                )
+            },
+            trustedRoots: trustedRoots
+        )
+        guard installation.displacedURL?.standardizedFileURL.path
+                == candidateURL.standardizedFileURL.path,
+              installation.displacedIdentity == destinationIdentity else {
+            throw DatabaseError.migrationFailed(
+                "The portable restore did not retain the previous archive at its recovery path."
+            )
+        }
+
+        do {
+            try validateArchiveLifecycleLock(
+                lifecycleLock,
+                for: databaseURL,
+                trustedRoots: trustedRoots
+            )
+            try verifyEncryptedDatabase(at: databaseURL, key: deviceKey, trustedRoots: trustedRoots)
+        } catch {
+            let installationError = error
+            do {
+                try requireNoCanonicalDatabaseSidecars(
+                    for: databaseURL,
+                    trustedRoots: trustedRoots
+                )
+                let rollback = try conditionallyInstallVerifiedFile(
+                    at: databaseURL,
+                    with: candidateURL,
+                    expectedSourceIdentity: destinationIdentity,
+                    expectedDestinationIdentity: candidateIdentity,
+                    atomicallySwapExistingDestination: true,
+                    afterDestinationQuarantineBeforeInstall: {
+                        try validateArchiveLifecycleLock(
+                            lifecycleLock,
+                            for: databaseURL,
+                            trustedRoots: trustedRoots
+                        )
+                    },
+                    trustedRoots: trustedRoots
+                )
+                guard rollback.displacedURL?.standardizedFileURL.path
+                        == candidateURL.standardizedFileURL.path,
+                      rollback.displacedIdentity == candidateIdentity else {
+                    throw DatabaseError.migrationFailed(
+                        "Portable restore rollback did not preserve the rejected candidate."
+                    )
+                }
+                try requirePathIdentity(
+                    at: databaseURL,
+                    expected: destinationIdentity,
+                    requireSingleLink: true,
+                    trustedRoots: trustedRoots
+                )
+                try requirePathIdentity(
+                    at: candidateURL,
+                    expected: candidateIdentity,
+                    requireSingleLink: true,
+                    trustedRoots: trustedRoots
+                )
+                try verifyEncryptedDatabase(
+                    at: databaseURL,
+                    key: deviceKey,
+                    trustedRoots: trustedRoots
+                )
+                try synchronizeDirectory(
+                    at: databaseURL.deletingLastPathComponent(),
+                    trustedRoots: trustedRoots
+                )
+            } catch {
+                throw DatabaseError.migrationFailed(
+                    "Portable restore failed after the atomic swap and rollback could not be verified; both archive states were preserved for restart recovery. Install error: \(installationError.localizedDescription). Rollback error: \(error.localizedDescription)"
+                )
+            }
+            throw DatabaseError.encryptionFailed(
+                "The restored archive failed post-install verification; the previous archive was restored and verified. Error: \(installationError.localizedDescription)"
+            )
+        }
+
+        try unlinkTrustedRegularFile(
+            at: candidateURL,
+            expectedIdentity: destinationIdentity,
+            trustedRoots: trustedRoots
+        )
+        try validateArchiveLifecycleLock(
+            lifecycleLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        try synchronizeDirectory(
+            at: databaseURL.deletingLastPathComponent(),
+            trustedRoots: trustedRoots
+        )
+    }
+
+    /// Installs the singleton pre-commit rollback authority before any
+    /// candidate bytes or Keychain item are persisted. This fixed leaf is the
+    /// preparation mutex across Chronicle processes that may all hold the
+    /// archive's shared lifecycle lock.
+    nonisolated static func beginUnavailablePortableRestoreStaging(
+        at databaseURL: URL,
+        keyTransaction: PortableRestoreKeyTransaction,
+        lifecycleLock: ArchiveLifecycleLock,
+        trustedRoots: TrustedPathScope
+    ) throws -> PortableRestoreStagingPlan {
+        try requirePortableRestorePreparationLock(
+            lifecycleLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        try DatabaseKeyStore.validatePortableRestoreKeyDescriptor(
+            keyTransaction.descriptor
+        )
+        guard keyTransaction.targetKey.count == 32,
+              sha256Hex(keyTransaction.targetKey)
+                == keyTransaction.descriptor.targetKeySHA256,
+              try portableRestoreReceiptURLs(
+                for: databaseURL,
+                trustedRoots: trustedRoots
+              ).isEmpty,
+              try portableRestoreStagingArtifactURLs(
+                for: databaseURL,
+                trustedRoots: trustedRoots
+              ).isEmpty,
+              try !hasPendingHealthyPortableRestoreValidation(
+                for: databaseURL,
+                lifecycleLock: lifecycleLock,
+                trustedRoots: trustedRoots
+              ) else {
+            throw DatabaseError.migrationFailed(
+                "Another portable-recovery transaction is already staged or pending. Existing recovery state was preserved."
+            )
+        }
+
+        let identifier = keyTransaction.descriptor.transactionID
+        guard let transactionID = UUID(uuidString: identifier),
+              transactionID.uuidString == identifier else {
+            throw DatabaseKeyStoreError.invalidPortableRestoreTransaction
+        }
+        let candidateURL = portableRestoreCandidateURL(
+            for: databaseURL,
+            transactionID: identifier
+        )
+        guard try pathEntryMetadata(
+            at: candidateURL,
+            trustedRoots: trustedRoots
+        ) == nil else {
+            throw DatabaseError.migrationFailed(
+                "The planned portable-recovery candidate path is already occupied."
+            )
+        }
+        try requireNoCanonicalDatabaseSidecars(
+            for: candidateURL,
+            trustedRoots: trustedRoots
+        )
+
+        guard let parent = try openTrustedDirectoryUncached(
+            at: databaseURL.deletingLastPathComponent(),
+            trustedRoots: trustedRoots.trustedRoots,
+            createIfMissing: false
+        ) else {
+            throw DatabaseError.migrationFailed(
+                "The portable-recovery staging directory does not exist."
+            )
+        }
+        defer { Darwin.close(parent.descriptor) }
+
+        var seedBytes = [UInt8](repeating: 0, count: portableRestoreCandidateSeedLength)
+        let randomStatus = seedBytes.withUnsafeMutableBytes { bytes in
+            SecRandomCopyBytes(
+                kSecRandomDefault,
+                bytes.count,
+                bytes.baseAddress!
+            )
+        }
+        guard randomStatus == errSecSuccess else {
+            throw DatabaseError.encryptionFailed(
+                "Could not generate the portable-recovery candidate ownership seed."
+            )
+        }
+        let seed = Data(seedBytes)
+        let receipt = PortableRestoreStagingReceipt(
+            version: portableRestoreStagingVersion,
+            transactionID: identifier,
+            databasePath: databaseURL.standardizedFileURL.path,
+            databaseParentDevice: UInt64(parent.device),
+            databaseParentInode: UInt64(parent.inode),
+            candidatePath: candidateURL.standardizedFileURL.path,
+            candidateSeedSHA256: sha256Hex(seed),
+            keyPlan: keyTransaction.descriptor
+        )
+        let encoded = try encodePortableRestoreControlFile(receipt)
+        let receiptURL = portableRestoreStagingReceiptURL(for: databaseURL)
+        let receiptIdentity = try writeIdentityBoundPortableRestoreControlFile(
+            encoded,
+            to: receiptURL,
+            trustedRoots: trustedRoots
+        )
+        try requirePortableRestorePreparationLock(
+            lifecycleLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        try validateTrustedDirectoryStillNamed(
+            at: databaseURL.deletingLastPathComponent(),
+            retainedDevice: parent.device,
+            retainedInode: parent.inode,
+            trustedRoots: trustedRoots
+        )
+        return PortableRestoreStagingPlan(
+            transactionID: identifier,
+            candidateURL: candidateURL,
+            candidateSeed: seed,
+            stagingReceiptIdentity: receiptIdentity,
+            stagingReceiptSHA256: sha256Hex(encoded),
+            keyPlan: keyTransaction.descriptor
+        )
+    }
+
+    /// Creates a seed-only candidate and durably binds its inode to the
+    /// singleton staging receipt. The caller must not persist the planned key
+    /// until this claim has completed.
+    nonisolated static func bindUnavailablePortableRestoreStagingCandidate(
+        _ plan: PortableRestoreStagingPlan,
+        for databaseURL: URL,
+        lifecycleLock: ArchiveLifecycleLock,
+        trustedRoots: TrustedPathScope
+    ) throws -> PortableRestoreStagingCandidate {
+        try requirePortableRestorePreparationLock(
+            lifecycleLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        let loaded = try loadPortableRestoreStagingReceipt(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        guard loaded.receipt.transactionID == plan.transactionID,
+              loaded.receipt.keyPlan == plan.keyPlan,
+              loaded.receipt.candidatePath == plan.candidateURL.standardizedFileURL.path,
+              loaded.receipt.candidateSeedSHA256 == sha256Hex(plan.candidateSeed),
+              loaded.receiptIdentity == plan.stagingReceiptIdentity,
+              loaded.receiptSHA256 == plan.stagingReceiptSHA256,
+              try pathEntryMetadata(
+                at: portableRestoreStagingClaimURL(for: databaseURL),
+                trustedRoots: trustedRoots
+              ) == nil else {
+            throw DatabaseError.migrationFailed(
+                "The portable-recovery staging receipt changed before its candidate could be claimed."
+            )
+        }
+        try requireNoCanonicalDatabaseSidecars(
+            for: plan.candidateURL,
+            trustedRoots: trustedRoots
+        )
+        let candidateIdentity = try createPortableRestoreSeedCandidate(
+            plan.candidateSeed,
+            at: plan.candidateURL,
+            trustedRoots: trustedRoots
+        )
+        var claimInstalled = false
+        defer {
+            if !claimInstalled {
+                try? removeSeedOnlyPortableRestoreCandidate(
+                    at: plan.candidateURL,
+                    expectedIdentity: candidateIdentity,
+                    expectedSeedSHA256: loaded.receipt.candidateSeedSHA256,
+                    trustedRoots: trustedRoots
+                )
+            }
+        }
+        let claim = PortableRestoreCandidateClaim(
+            version: portableRestoreStagingVersion,
+            transactionID: plan.transactionID,
+            databasePath: databaseURL.standardizedFileURL.path,
+            candidatePath: plan.candidateURL.standardizedFileURL.path,
+            stagingReceiptIdentity: loaded.receiptIdentity,
+            stagingReceiptSHA256: loaded.receiptSHA256,
+            candidateIdentity: candidateIdentity,
+            candidateSeedSHA256: loaded.receipt.candidateSeedSHA256
+        )
+        let claimData = try encodePortableRestoreControlFile(claim)
+        _ = try writeIdentityBoundPortableRestoreControlFile(
+            claimData,
+            to: portableRestoreStagingClaimURL(for: databaseURL),
+            trustedRoots: trustedRoots
+        )
+        try requirePortableRestorePreparationLock(
+            lifecycleLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        try requirePathIdentity(
+            at: plan.candidateURL,
+            expected: candidateIdentity,
+            requireSingleLink: true,
+            trustedRoots: trustedRoots
+        )
+        claimInstalled = true
+        return PortableRestoreStagingCandidate(
+            transactionID: plan.transactionID,
+            candidateURL: plan.candidateURL,
+            candidateIdentity: candidateIdentity,
+            candidateSeedSHA256: loaded.receipt.candidateSeedSHA256
+        )
+    }
+
+    nonisolated static func hasPortableRestoreStagingArtifacts(
+        for databaseURL: URL,
+        trustedRoots: TrustedPathScope
+    ) throws -> Bool {
+        try !portableRestoreStagingArtifactURLs(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ).isEmpty
+    }
+
+    /// Removes only a uniquely validated pre-commit candidate. The durable
+    /// stage and claim deliberately remain until the caller has cancelled the
+    /// exact pending Keychain item.
+    nonisolated static func rollbackUnavailablePortableRestoreStagingFiles(
+        for databaseURL: URL,
+        expectedKeyPlan: PortableRestoreKeyDescriptor? = nil,
+        lifecycleLock: ArchiveLifecycleLock,
+        trustedRoots: TrustedPathScope
+    ) throws -> PortableRestoreKeyDescriptor? {
+        let reusableSharedRollback = lifecycleLock.mode == .shared
+            && expectedKeyPlan?.mode == .reusePrimary
+            && expectedKeyPlan?.pendingAccount == nil
+            && expectedKeyPlan?.previousAccount == nil
+        guard lifecycleLock.mode == .exclusive || reusableSharedRollback else {
+            throw DatabaseError.archiveInUse
+        }
+        try validateArchiveLifecycleLock(
+            lifecycleLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        guard try portableRestoreReceiptURLs(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ).isEmpty else {
+            throw DatabaseError.migrationFailed(
+                "A formal portable-recovery receipt exists; staging rollback was not allowed to cross the commit boundary."
+            )
+        }
+        if lifecycleLock.mode == .exclusive {
+            try removeAbandonedPortableRestoreControlFiles(
+                for: databaseURL,
+                lifecycleLock: lifecycleLock,
+                trustedRoots: trustedRoots
+            )
+        }
+        guard try hasPortableRestoreStagingArtifacts(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ) else { return nil }
+        let loaded = try loadPortableRestoreStagingReceipt(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        if let expectedKeyPlan,
+           loaded.receipt.keyPlan != expectedKeyPlan {
+            throw DatabaseError.migrationFailed(
+                "The staged portable-recovery transaction belongs to another preparer; all of its state was preserved."
+            )
+        }
+        if lifecycleLock.mode == .exclusive {
+            try removeAbandonedPortableRestoreControlFiles(
+                for: databaseURL,
+                lifecycleLock: lifecycleLock,
+                trustedRoots: trustedRoots
+            )
+        }
+        let claim = try loadPortableRestoreCandidateClaimIfPresent(
+            staging: loaded,
+            databaseURL: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        let allowedStagingPaths = Set(
+            [loaded.receiptURL.standardizedFileURL.path]
+                + [claim?.claimURL.standardizedFileURL.path].compactMap { $0 }
+                + [portableRestoreStagingDiscardURL(
+                    for: databaseURL,
+                    transactionID: loaded.receipt.transactionID
+                ).standardizedFileURL.path]
+        )
+        let observedStagingPaths = try portableRestoreStagingArtifactURLs(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ).map { $0.standardizedFileURL.path }
+        guard observedStagingPaths.allSatisfy(allowedStagingPaths.contains) else {
+            throw DatabaseError.migrationFailed(
+                "Portable-recovery staging contains an ambiguous control or quarantine entry; all state was preserved."
+            )
+        }
+        try removeStagedPortableRestoreCandidate(
+            staging: loaded,
+            claim: claim,
+            databaseURL: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        try requirePortableRestoreCandidateNamespaceAbsent(
+            staging: loaded.receipt,
+            databaseURL: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        try validateArchiveLifecycleLock(
+            lifecycleLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        return loaded.receipt.keyPlan
+    }
+
+    /// Called only after the exact pending key has been cancelled (or proven
+    /// absent). Claim goes first; the singleton stage is always the last retry
+    /// anchor removed from disk.
+    nonisolated static func finalizeUnavailablePortableRestoreStagingRollback(
+        for databaseURL: URL,
+        transactionID: String,
+        lifecycleLock: ArchiveLifecycleLock,
+        trustedRoots: TrustedPathScope
+    ) throws {
+        try validateArchiveLifecycleLock(
+            lifecycleLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        let loaded = try loadPortableRestoreStagingReceipt(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        let reusableSharedRollback = lifecycleLock.mode == .shared
+            && loaded.receipt.keyPlan.mode == .reusePrimary
+            && loaded.receipt.keyPlan.pendingAccount == nil
+            && loaded.receipt.keyPlan.previousAccount == nil
+        guard lifecycleLock.mode == .exclusive || reusableSharedRollback else {
+            throw DatabaseError.archiveInUse
+        }
+        guard loaded.receipt.transactionID == transactionID,
+              try portableRestoreReceiptURLs(
+                for: databaseURL,
+                trustedRoots: trustedRoots
+              ).isEmpty else {
+            throw DatabaseError.migrationFailed(
+                "Portable-recovery staging no longer matches the cancelled key transaction."
+            )
+        }
+        let claim = try loadPortableRestoreCandidateClaimIfPresent(
+            staging: loaded,
+            databaseURL: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        let allowedControlPaths = Set(
+            [loaded.receiptURL.standardizedFileURL.path]
+                + [claim?.claimURL.standardizedFileURL.path].compactMap { $0 }
+        )
+        guard try portableRestoreStagingArtifactURLs(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ).map({ $0.standardizedFileURL.path })
+            .allSatisfy(allowedControlPaths.contains) else {
+            throw DatabaseError.migrationFailed(
+                "Portable-recovery staging metadata is ambiguous after key cancellation."
+            )
+        }
+        try requirePortableRestoreCandidateNamespaceAbsent(
+            staging: loaded.receipt,
+            databaseURL: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        if let claim {
+            try unlinkTrustedRegularFile(
+                at: claim.claimURL,
+                expectedIdentity: claim.claimIdentity,
+                requireSingleLink: true,
+                trustedRoots: trustedRoots
+            )
+            try synchronizeDirectory(
+                at: databaseURL.deletingLastPathComponent(),
+                trustedRoots: trustedRoots
+            )
+        }
+        try unlinkTrustedRegularFile(
+            at: loaded.receiptURL,
+            expectedIdentity: loaded.receiptIdentity,
+            requireSingleLink: true,
+            trustedRoots: trustedRoots
+        )
+        try synchronizeDirectory(
+            at: databaseURL.deletingLastPathComponent(),
+            trustedRoots: trustedRoots
+        )
+    }
+
+    /// Removes staging control metadata after the formal receipt has taken
+    /// ownership of the installed candidate. The formal receipt deliberately
+    /// remains at its pending name until this succeeds, so a crash at any point
+    /// is resumed by the commit path rather than misclassified as a staging-only
+    /// rollback.
+    nonisolated private static func finalizeUnavailablePortableRestoreStagingCommit(
+        for databaseURL: URL,
+        formalReceipt: LoadedPortableRestoreReceipt,
+        lifecycleLock: ArchiveLifecycleLock,
+        trustedRoots: TrustedPathScope
+    ) throws {
+        guard lifecycleLock.mode == .exclusive else {
+            throw DatabaseError.archiveInUse
+        }
+        try validateArchiveLifecycleLock(
+            lifecycleLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        let currentFormalReceipt = try loadSolePortableRestoreReceipt(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        guard currentFormalReceipt.receipt == formalReceipt.receipt,
+              currentFormalReceipt.receiptURL.standardizedFileURL
+                == formalReceipt.receiptURL.standardizedFileURL,
+              currentFormalReceipt.receiptIdentity
+                == formalReceipt.receiptIdentity else {
+            throw DatabaseError.migrationFailed(
+                "The formal portable-recovery authority changed before staging metadata could be finalized."
+            )
+        }
+        try removeAbandonedPortableRestoreControlFiles(
+            for: databaseURL,
+            lifecycleLock: lifecycleLock,
+            trustedRoots: trustedRoots
+        )
+        let staging = try loadPortableRestoreStagingReceipt(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        guard staging.receipt.transactionID
+                == formalReceipt.receipt.transactionID,
+              staging.receipt.databasePath
+                == formalReceipt.receipt.databasePath,
+              staging.receipt.candidatePath
+                == formalReceipt.receipt.candidatePath,
+              staging.receipt.keyPlan == formalReceipt.receipt.keyPlan else {
+            throw DatabaseError.migrationFailed(
+                "The staging metadata does not belong to the formal portable-recovery authority."
+            )
+        }
+        let claim = try loadPortableRestoreCandidateClaimIfPresent(
+            staging: staging,
+            databaseURL: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        if let claim,
+           claim.claim.candidateIdentity
+                != formalReceipt.receipt.candidateIdentity {
+            throw DatabaseError.migrationFailed(
+                "The staging candidate claim does not match the formally installed archive."
+            )
+        }
+        let allowedControlPaths = Set(
+            [staging.receiptURL.standardizedFileURL.path]
+                + [claim?.claimURL.standardizedFileURL.path].compactMap { $0 }
+        )
+        guard try portableRestoreStagingArtifactURLs(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ).map({ $0.standardizedFileURL.path })
+            .allSatisfy(allowedControlPaths.contains) else {
+            throw DatabaseError.migrationFailed(
+                "Portable-recovery staging metadata is ambiguous at the formal commit boundary."
+            )
+        }
+        try requirePortableRestoreCandidateNamespaceAbsent(
+            staging: staging.receipt,
+            databaseURL: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        if let claim {
+            try unlinkTrustedRegularFile(
+                at: claim.claimURL,
+                expectedIdentity: claim.claimIdentity,
+                requireSingleLink: true,
+                trustedRoots: trustedRoots
+            )
+            try synchronizeDirectory(
+                at: databaseURL.deletingLastPathComponent(),
+                trustedRoots: trustedRoots
+            )
+        }
+        try unlinkTrustedRegularFile(
+            at: staging.receiptURL,
+            expectedIdentity: staging.receiptIdentity,
+            requireSingleLink: true,
+            trustedRoots: trustedRoots
+        )
+        try synchronizeDirectory(
+            at: databaseURL.deletingLastPathComponent(),
+            trustedRoots: trustedRoots
+        )
+        try requirePathIdentity(
+            at: formalReceipt.receiptURL,
+            expected: formalReceipt.receiptIdentity,
+            requireSingleLink: true,
+            trustedRoots: trustedRoots
+        )
+    }
+
+    /// Returns the non-secret key plan for the sole durable portable-recovery
+    /// transaction. A malformed or ambiguous namespace fails closed.
+    nonisolated static func pendingPortableRestoreKeyDescriptor(
+        for databaseURL: URL,
+        trustedRoots: TrustedPathScope
+    ) throws -> PortableRestoreKeyDescriptor? {
+        let receiptURLs = try portableRestoreReceiptURLs(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        guard !receiptURLs.isEmpty else { return nil }
+        return try loadSolePortableRestoreReceipt(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ).receipt.keyPlan
+    }
+
+    nonisolated static func hasPendingPortableRestoreReceipt(
+        for databaseURL: URL,
+        trustedRoots: TrustedPathScope
+    ) throws -> Bool {
+        try !portableRestoreReceiptURLs(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ).isEmpty
+    }
+
+    /// A strict, owner-only completed-manifest leaf is a permanent sentinel
+    /// that the user superseded legacy state with a portable archive. Historical
+    /// diagnostic JSON may later be damaged, but that must neither re-import an
+    /// older legacy database nor block an otherwise healthy current archive.
+    /// Cleanup separately loads only a valid manifest matching the encrypted
+    /// current installation ID and otherwise preserves every recovery file.
+    nonisolated static func hasCompletedPortableRestoreManifest(
+        for databaseURL: URL,
+        trustedRoots: TrustedPathScope
+    ) throws -> Bool {
+        let manifestURLs = try portableRestoreManifestURLs(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        guard !manifestURLs.isEmpty else { return false }
+        for manifestURL in manifestURLs {
+            _ = try regularFileIdentity(
+                at: manifestURL,
+                requireSingleLink: true,
+                trustedRoots: trustedRoots
+            )
+        }
+        return true
+    }
+
+    /// Cheap, read-only admission check used while the caller retains its
+    /// shared archive lifetime lock. The exclusive begin call always reloads
+    /// and authenticates every control file after lock promotion.
+    nonisolated static func hasPendingHealthyPortableRestoreValidation(
+        for databaseURL: URL,
+        lifecycleLock: ArchiveLifecycleLock,
+        trustedRoots: TrustedPathScope
+    ) throws -> Bool {
+        try validateArchiveLifecycleLock(
+            lifecycleLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        let entries = try portableRestoreValidationEntries(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        let phasesByTransaction = Dictionary(grouping: entries, by: \.transactionID)
+        for transactionEntries in phasesByTransaction.values {
+            if transactionEntries.contains(where: {
+                $0.kind == .phase(.pending) || $0.kind == .phase(.active)
+            }) {
+                return true
+            }
+            let hasRollback = transactionEntries.contains { $0.kind == .rollback }
+            let hasRolledBackTerminal = transactionEntries.contains {
+                $0.kind == .phase(.rolledBack)
+            }
+            if hasRollback && !hasRolledBackTerminal {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Claims a pending first-open validation under the exclusive lifecycle
+    /// lock, or converges a previous process's active/rollback state back to the
+    /// exact content-bound healthy primary before returning.
+    nonisolated static func beginHealthyPortableRestoreValidation(
+        for databaseURL: URL,
+        deviceKey: Data,
+        lifecycleLock: ArchiveLifecycleLock,
+        trustedRoots: TrustedPathScope
+    ) throws -> PortableRestoreValidationStartResult {
+        guard lifecycleLock.mode == .exclusive else {
+            throw DatabaseError.archiveInUse
+        }
+        try validateArchiveLifecycleLock(
+            lifecycleLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        try removeAbandonedPortableRestoreControlFiles(
+            for: databaseURL,
+            lifecycleLock: lifecycleLock,
+            trustedRoots: trustedRoots
+        )
+        let entries = try portableRestoreValidationEntries(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        let unfinished = entries.filter {
+            $0.kind == .phase(.pending) || $0.kind == .phase(.active)
+        }
+        guard unfinished.count <= 1 else {
+            throw DatabaseError.migrationFailed(
+                "Multiple healthy portable-recovery validations are unfinished; every archive state was preserved."
+            )
+        }
+
+        if let entry = unfinished.first {
+            let matchingEntries = entries.filter {
+                $0.transactionID == entry.transactionID
+            }
+            let manifestURL = portableRestoreManifestURL(
+                for: databaseURL,
+                transactionID: entry.transactionID
+            )
+            let manifest = try loadCompletedPortableRestoreManifest(
+                at: manifestURL,
+                for: databaseURL,
+                trustedRoots: trustedRoots
+            )
+            switch entry.kind {
+            case .phase(.pending):
+                guard matchingEntries.count == 1 else {
+                    throw DatabaseError.migrationFailed(
+                        "Pending portable-recovery validation has ambiguous sibling control state."
+                    )
+                }
+                let pending = try loadPortableRestoreValidationControl(
+                    at: entry.url,
+                    phase: .pending,
+                    for: databaseURL,
+                    trustedRoots: trustedRoots
+                )
+                try requireValidationControlMatchesManifest(
+                    pending,
+                    manifest: manifest,
+                    databaseURL: databaseURL
+                )
+                let active = try transitionPortableRestoreValidationControl(
+                    pending,
+                    to: .active,
+                    for: databaseURL,
+                    trustedRoots: trustedRoots
+                )
+                let lease = try makePortableRestoreValidationLease(
+                    active: active,
+                    manifest: manifest,
+                    databaseURL: databaseURL
+                )
+                do {
+                    try requireCompletedPortableRestoreArtifactState(
+                        manifest.receipt,
+                        databaseURL: databaseURL,
+                        trustedRoots: trustedRoots
+                    )
+                    try requirePortableRestoreInstallationIdentity(
+                        manifest.receipt,
+                        at: databaseURL,
+                        deviceKey: deviceKey,
+                        trustedRoots: trustedRoots
+                    )
+                } catch {
+                    let validationError = error
+                    do {
+                        try rollbackHealthyPortableRestoreValidation(
+                            lease,
+                            for: databaseURL,
+                            deviceKey: deviceKey,
+                            lifecycleLock: lifecycleLock,
+                            trustedRoots: trustedRoots
+                        )
+                    } catch {
+                        throw DatabaseError.migrationFailed(
+                            "Portable-recovery admission validation failed and automatic rollback paused safely. Validation error: \(validationError.localizedDescription). Rollback error: \(error.localizedDescription)"
+                        )
+                    }
+                    return .rolledBack(transactionID: lease.transactionID)
+                }
+                return .validate(lease)
+            case .phase(.active):
+                guard matchingEntries.allSatisfy({
+                    $0.kind == .phase(.active) || $0.kind == .rollback
+                }), matchingEntries.filter({ $0.kind == .rollback }).count <= 1 else {
+                    throw DatabaseError.migrationFailed(
+                        "Active portable-recovery validation has ambiguous sibling control state."
+                    )
+                }
+                let active = try loadPortableRestoreValidationControl(
+                    at: entry.url,
+                    phase: .active,
+                    for: databaseURL,
+                    trustedRoots: trustedRoots
+                )
+                let lease = try makePortableRestoreValidationLease(
+                    active: active,
+                    manifest: manifest,
+                    databaseURL: databaseURL
+                )
+                try rollbackHealthyPortableRestoreValidation(
+                    lease,
+                    for: databaseURL,
+                    deviceKey: deviceKey,
+                    lifecycleLock: lifecycleLock,
+                    trustedRoots: trustedRoots
+                )
+                return .rolledBack(transactionID: lease.transactionID)
+            default:
+                throw DatabaseError.migrationFailed(
+                    "Portable-recovery validation entered an impossible unfinished phase."
+                )
+            }
+        }
+
+        let rollbackTransactionIDs = Set(
+            entries.compactMap { entry in
+                entry.kind == .rollback ? entry.transactionID : nil
+            }
+        )
+        for transactionID in rollbackTransactionIDs {
+            _ = try validatedPortableRestoreRollbackTerminal(
+                transactionID: transactionID,
+                entries: entries,
+                databaseURL: databaseURL,
+                trustedRoots: trustedRoots
+            )
+        }
+        try requireNoUnvalidatedCurrentHealthyPortableRestore(
+            for: databaseURL,
+            entries: entries,
+            trustedRoots: trustedRoots
+        )
+        return .none
+    }
+
+    /// Returns only fully authenticated rollback terminals that still describe
+    /// the archive currently open at the canonical path. The caller uses these
+    /// opaque IDs solely to deduplicate a user-facing recovery notice; a stale
+    /// terminal from an older archive generation is never presented as a new
+    /// event.
+    nonisolated static func healthyPortableRestoreRollbackNoticeTransactionIDs(
+        for databaseURL: URL,
+        currentInstallationID: String,
+        lifecycleLock: ArchiveLifecycleLock,
+        trustedRoots: TrustedPathScope
+    ) throws -> [String] {
+        guard isCanonicalArchiveContentIdentifier(currentInstallationID) else {
+            throw DatabaseError.migrationFailed(
+                "The archive installation identity is invalid while recovery notices are inspected."
+            )
+        }
+        try validateArchiveLifecycleLock(
+            lifecycleLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        let canonical = try inspectPathState(
+            at: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        guard canonical.format == .encryptedOrUnknown,
+              let canonicalIdentity = canonical.identity else {
+            return []
+        }
+        let entries = try portableRestoreValidationEntries(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        let rollbackTransactionIDs = Set(
+            entries.compactMap { entry in
+                entry.kind == .rollback ? entry.transactionID : nil
+            }
+        )
+        var matching: [String] = []
+        for transactionID in rollbackTransactionIDs.sorted() {
+            let terminal = try validatedPortableRestoreRollbackTerminal(
+                transactionID: transactionID,
+                entries: entries,
+                databaseURL: databaseURL,
+                trustedRoots: trustedRoots
+            )
+            if terminal.originalPrimaryIdentity == canonicalIdentity,
+               terminal.originalPrimaryInstallationID == currentInstallationID {
+                matching.append(terminal.transactionID)
+            }
+        }
+        try validateArchiveLifecycleLock(
+            lifecycleLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        return matching
+    }
+
+    /// Commits the full-open result before the caller releases exclusivity or
+    /// permits any runtime writer to observe the restored archive.
+    nonisolated static func completeHealthyPortableRestoreValidation(
+        _ lease: PortableRestoreValidationLease,
+        for databaseURL: URL,
+        currentInstallationID: String,
+        lifecycleLock: ArchiveLifecycleLock,
+        trustedRoots: TrustedPathScope
+    ) throws {
+        guard lifecycleLock.mode == .exclusive else {
+            throw DatabaseError.archiveInUse
+        }
+        try validateArchiveLifecycleLock(
+            lifecycleLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        let loaded = try loadPortableRestoreValidationLease(
+            lease,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        guard loaded.manifest.receipt.candidateInstallationID == currentInstallationID else {
+            throw DatabaseError.migrationFailed(
+                "The fully opened portable recovery does not match its validation installation identity."
+            )
+        }
+        try requireCompletedPortableRestoreCleanupState(
+            loaded.manifest.receipt,
+            databaseURL: databaseURL,
+            currentInstallationID: currentInstallationID,
+            requireCanonicalSidecarsAbsent: false,
+            trustedRoots: trustedRoots
+        )
+        _ = try transitionPortableRestoreValidationControl(
+            loaded.active,
+            to: .passed,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        try validateArchiveLifecycleLock(
+            lifecycleLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+    }
+
+    /// Restores the exact pre-swap healthy primary while preserving the failed
+    /// candidate and every side file it produced under the candidate namespace.
+    /// The rollback journal is installed before the first side-file rename.
+    nonisolated static func rollbackHealthyPortableRestoreValidation(
+        _ lease: PortableRestoreValidationLease,
+        for databaseURL: URL,
+        deviceKey: Data,
+        lifecycleLock: ArchiveLifecycleLock,
+        trustedRoots: TrustedPathScope
+    ) throws {
+        guard lifecycleLock.mode == .exclusive else {
+            throw DatabaseError.archiveInUse
+        }
+        try validateArchiveLifecycleLock(
+            lifecycleLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        let loaded = try loadPortableRestoreValidationLease(
+            lease,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        let receipt = loaded.manifest.receipt
+        guard receipt.version >= 3,
+              receipt.origin == .knownHealthyReplacement,
+              receipt.keyPlan.mode == .reusePrimary,
+              sha256Hex(deviceKey) == receipt.keyPlan.targetKeySHA256,
+              let original = receipt.originalPrimary,
+              let expectedOriginalSHA256 = receipt.originalPrimarySHA256,
+              let expectedOriginalInstallationID
+                = receipt.originalPrimaryInstallationID else {
+            throw DatabaseError.migrationFailed(
+                "Only a content-bound healthy portable replacement may roll back automatically."
+            )
+        }
+        let rollback = try ensurePortableRestoreValidationRollbackReceipt(
+            active: loaded.active,
+            manifest: loaded.manifest,
+            databaseURL: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        for sidecar in rollback.receipt.candidateSidecars {
+            try quarantinePortableRestoreArtifact(
+                sidecar,
+                trustedRoots: trustedRoots
+            )
+        }
+        try requireNoCanonicalDatabaseSidecars(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        let candidateURL = URL(fileURLWithPath: receipt.candidatePath)
+        try rollbackPortableRestore(
+            receipt,
+            databaseURL: databaseURL,
+            candidateURL: candidateURL,
+            lifecycleLock: lifecycleLock,
+            trustedRoots: trustedRoots
+        )
+        try requirePathIdentity(
+            at: databaseURL,
+            expected: original.identity,
+            requireSingleLink: true,
+            trustedRoots: trustedRoots
+        )
+        try requirePathIdentity(
+            at: candidateURL,
+            expected: receipt.candidateIdentity,
+            requireSingleLink: true,
+            trustedRoots: trustedRoots
+        )
+        for sidecar in rollback.receipt.candidateSidecars {
+            guard try portableRestoreIdentity(
+                at: URL(fileURLWithPath: sidecar.originalPath),
+                trustedRoots: trustedRoots
+            ) == nil else {
+                throw DatabaseError.migrationFailed(
+                    "A failed candidate sidecar remained beside the restored healthy primary."
+                )
+            }
+            try requirePathIdentity(
+                at: URL(fileURLWithPath: sidecar.recoveryPath),
+                expected: sidecar.identity,
+                requireSingleLink: true,
+                trustedRoots: trustedRoots
+            )
+        }
+        let restoredContent = try inspectPortableRestoreCandidateContent(
+            at: databaseURL,
+            deviceKey: deviceKey,
+            expectedIdentity: original.identity,
+            transactionID: nil,
+            trustedRoots: trustedRoots
+        )
+        guard restoredContent.encryptedSHA256 == expectedOriginalSHA256,
+              restoredContent.installationID == expectedOriginalInstallationID else {
+            throw DatabaseError.migrationFailed(
+                "The restored healthy primary no longer matches its receipt-bound content."
+            )
+        }
+        try requirePathIdentity(
+            at: rollback.url,
+            expected: rollback.identity,
+            requireSingleLink: true,
+            trustedRoots: trustedRoots
+        )
+        _ = try transitionPortableRestoreValidationControl(
+            loaded.active,
+            to: .rolledBack,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        try validateArchiveLifecycleLock(
+            lifecycleLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+    }
+
+    /// A known-healthy replacement retains the previous archive only until its
+    /// completed manifest has durably taken over. If the process stops between
+    /// manifest publication and exact-identity cleanup, startup finishes that
+    /// cleanup before opening the restored archive. Unavailable recovery never
+    /// enters this path and keeps its old archive set for support-led rollback.
+    nonisolated static func hasPendingCompletedPortableRestoreCleanup(
+        for databaseURL: URL,
+        currentInstallationID: String,
+        trustedRoots: TrustedPathScope
+    ) throws -> Bool {
+        guard isCanonicalArchiveContentIdentifier(currentInstallationID) else {
+            throw DatabaseError.migrationFailed(
+                "The current archive installation identity is invalid."
+            )
+        }
+        var matchingManifestCount = 0
+        var cleanupPending = false
+        for manifestURL in try portableRestoreManifestURLs(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ) {
+            guard let loaded = try? loadCompletedPortableRestoreManifest(
+                at: manifestURL,
+                for: databaseURL,
+                trustedRoots: trustedRoots
+            ) else { continue }
+            let receipt = loaded.receipt
+            guard receipt.version >= portableRestoreContentBindingVersion,
+                  receipt.origin == .knownHealthyReplacement,
+                  receipt.candidateInstallationID == currentInstallationID else {
+                continue
+            }
+            matchingManifestCount += 1
+            try requirePassedPortableRestoreValidation(
+                for: loaded,
+                databaseURL: databaseURL,
+                trustedRoots: trustedRoots
+            )
+            try requireCompletedPortableRestoreCleanupState(
+                receipt,
+                databaseURL: databaseURL,
+                currentInstallationID: currentInstallationID,
+                requireCanonicalSidecarsAbsent: false,
+                trustedRoots: trustedRoots
+            )
+            cleanupPending = try completedPortableRestoreRecoveryArtifactsRemain(
+                receipt,
+                trustedRoots: trustedRoots
+            )
+        }
+        guard matchingManifestCount <= 1 else {
+            throw DatabaseError.migrationFailed(
+                "Multiple completed portable-recovery manifests claim cleanup authority over the canonical archive."
+            )
+        }
+        return cleanupPending
+    }
+
+    nonisolated static func finalizeCompletedPortableRestoreCleanup(
+        for databaseURL: URL,
+        deviceKey: Data,
+        currentInstallationID: String,
+        lifecycleLock: ArchiveLifecycleLock,
+        trustedRoots: TrustedPathScope
+    ) throws {
+        guard lifecycleLock.mode == .exclusive else {
+            throw DatabaseError.archiveInUse
+        }
+        try validateArchiveLifecycleLock(
+            lifecycleLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        guard isCanonicalArchiveContentIdentifier(currentInstallationID) else {
+            throw DatabaseError.migrationFailed(
+                "The current archive installation identity is invalid."
+            )
+        }
+        var matching: LoadedPortableRestoreReceipt?
+        for manifestURL in try portableRestoreManifestURLs(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ) {
+            guard let loaded = try? loadCompletedPortableRestoreManifest(
+                at: manifestURL,
+                for: databaseURL,
+                trustedRoots: trustedRoots
+            ) else { continue }
+            guard loaded.receipt.version >= portableRestoreContentBindingVersion,
+                  loaded.receipt.origin == .knownHealthyReplacement,
+                  loaded.receipt.candidateInstallationID == currentInstallationID else {
+                continue
+            }
+            guard matching == nil else {
+                throw DatabaseError.migrationFailed(
+                    "Multiple completed portable-recovery manifests claim cleanup authority over the canonical archive."
+                )
+            }
+            matching = loaded
+        }
+        guard let matching else { return }
+        try requirePassedPortableRestoreValidation(
+            for: matching,
+            databaseURL: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        try requirePortableRestoreInstallationIdentity(
+            matching.receipt,
+            at: databaseURL,
+            deviceKey: deviceKey,
+            trustedRoots: trustedRoots
+        )
+        try removeCompletedPortableRestoreRecoveryArtifacts(
+            matching.receipt,
+            manifestURL: matching.receiptURL,
+            manifestIdentity: matching.receiptIdentity,
+            databaseURL: databaseURL,
+            deviceKey: deviceKey,
+            currentInstallationID: currentInstallationID,
+            trustedRoots: trustedRoots
+        )
+        try validateArchiveLifecycleLock(
+            lifecycleLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+    }
+
+    /// Deletes only a verified transaction-marked candidate when no durable
+    /// receipt owns it. Used to unwind failures before the commit boundary.
+    nonisolated static func hasPortableRestoreCandidateArtifacts(
+        at candidateURL: URL,
+        for databaseURL: URL,
+        transactionID: String,
+        trustedRoots: TrustedPathScope
+    ) throws -> Bool {
+        guard let parsedID = UUID(uuidString: transactionID),
+              parsedID.uuidString == transactionID,
+              candidateURL.standardizedFileURL == portableRestoreCandidateURL(
+                for: databaseURL,
+                transactionID: transactionID
+              ).standardizedFileURL else {
+            throw DatabaseError.migrationFailed(
+                "The portable-recovery candidate namespace is malformed."
+            )
+        }
+        let urls = [candidateURL] + ["-wal", "-shm", "-journal"].map {
+            URL(fileURLWithPath: candidateURL.path + $0)
+        }
+        return try urls.contains {
+            try pathEntryMetadata(at: $0, trustedRoots: trustedRoots) != nil
+        }
+    }
+
+    nonisolated static func discardUncommittedPortableRestoreCandidate(
+        at candidateURL: URL,
+        for databaseURL: URL,
+        transactionID: String,
+        deviceKey: Data,
+        trustedRoots: TrustedPathScope
+    ) throws {
+        guard let parsedID = UUID(uuidString: transactionID),
+              parsedID.uuidString == transactionID,
+              candidateURL.standardizedFileURL == portableRestoreCandidateURL(
+                for: databaseURL,
+                transactionID: transactionID
+              ).standardizedFileURL,
+              try portableRestoreReceiptURLs(
+                for: databaseURL,
+                trustedRoots: trustedRoots
+              ).isEmpty else {
+            throw DatabaseError.migrationFailed(
+                "A durable portable-recovery receipt owns this candidate; it was preserved."
+            )
+        }
+        try requireNoCanonicalDatabaseSidecars(
+            for: candidateURL,
+            trustedRoots: trustedRoots
+        )
+        try verifyPortableRestoreMarker(
+            at: candidateURL,
+            deviceKey: deviceKey,
+            transactionID: transactionID,
+            trustedRoots: trustedRoots
+        )
+        let identity = try regularFileIdentity(
+            at: candidateURL,
+            requireSingleLink: true,
+            trustedRoots: trustedRoots
+        )
+        try unlinkTrustedRegularFile(
+            at: candidateURL,
+            expectedIdentity: identity,
+            requireSingleLink: true,
+            trustedRoots: trustedRoots
+        )
+        try synchronizeDirectory(
+            at: candidateURL.deletingLastPathComponent(),
+            trustedRoots: trustedRoots
+        )
+    }
+
+    /// Captures the unavailable archive and every canonical SQLite sidecar in
+    /// an identity-bound durable receipt. The caller must hold the exclusive
+    /// lifecycle lock. No existing archive path is renamed by this phase.
+    nonisolated static func prepareUnavailablePortableRestore(
+        from candidateURL: URL,
+        at databaseURL: URL,
+        transactionID: UUID,
+        keyPlan: PortableRestoreKeyDescriptor,
+        origin: PortableRestoreOrigin = .unavailableRecovery,
+        deviceKey: Data,
+        expectedCandidateContent: PortableRestoreCandidateContent,
+        lifecycleLock: ArchiveLifecycleLock,
+        trustedRoots: TrustedPathScope
+    ) throws {
+        guard lifecycleLock.mode == .exclusive else {
+            throw DatabaseError.archiveInUse
+        }
+        try validateArchiveLifecycleLock(
+            lifecycleLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        let identifier = transactionID.uuidString
+        try DatabaseKeyStore.validatePortableRestoreKeyDescriptor(keyPlan)
+        guard keyPlan.transactionID == identifier,
+              candidateURL.standardizedFileURL
+                == portableRestoreCandidateURL(
+                    for: databaseURL,
+                    transactionID: identifier
+                ).standardizedFileURL,
+              try portableRestoreReceiptURLs(
+                for: databaseURL,
+                trustedRoots: trustedRoots
+              ).isEmpty else {
+            throw DatabaseError.migrationFailed(
+                "A portable-recovery transaction is malformed or already pending. Existing recovery files were preserved."
+            )
+        }
+
+        let staging = try loadPortableRestoreStagingReceipt(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        guard let claim = try loadPortableRestoreCandidateClaimIfPresent(
+            staging: staging,
+            databaseURL: databaseURL,
+            trustedRoots: trustedRoots
+        ), staging.receipt.transactionID == identifier,
+           staging.receipt.keyPlan == keyPlan,
+           staging.receipt.candidatePath == candidateURL.standardizedFileURL.path else {
+            throw DatabaseError.migrationFailed(
+                "The verified portable-recovery candidate lacks its matching durable staging claim."
+            )
+        }
+        let allowedStagingPaths = Set([
+            staging.receiptURL.standardizedFileURL.path,
+            claim.claimURL.standardizedFileURL.path,
+        ])
+        guard try portableRestoreStagingArtifactURLs(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ).map({ $0.standardizedFileURL.path })
+            .allSatisfy(allowedStagingPaths.contains) else {
+            throw DatabaseError.migrationFailed(
+                "Portable-recovery staging contains ambiguous control files."
+            )
+        }
+
+        let candidateContent = try inspectPortableRestoreCandidateContent(
+            at: candidateURL,
+            deviceKey: deviceKey,
+            expectedIdentity: claim.claim.candidateIdentity,
+            transactionID: identifier,
+            trustedRoots: trustedRoots
+        )
+        guard candidateContent == expectedCandidateContent else {
+            throw DatabaseError.migrationFailed(
+                "The portable-recovery candidate changed after materialization and was not authorized."
+            )
+        }
+        let candidateIdentity = candidateContent.identity
+
+        let originalPrimary = try portableRestoreArtifactIfPresent(
+            role: "primary",
+            originalURL: databaseURL,
+            recoveryURL: portableRestoreRecoveryURL(
+                for: databaseURL,
+                transactionID: identifier,
+                role: "primary"
+            ),
+            trustedRoots: trustedRoots
+        )
+        let originalPrimaryContent: PortableRestoreCandidateContent?
+        if origin == .knownHealthyReplacement {
+            guard let originalPrimary else {
+                throw DatabaseError.migrationFailed(
+                    "A healthy portable replacement lost its original primary before content attestation."
+                )
+            }
+            originalPrimaryContent = try inspectPortableRestoreCandidateContent(
+                at: databaseURL,
+                deviceKey: deviceKey,
+                expectedIdentity: originalPrimary.identity,
+                transactionID: nil,
+                trustedRoots: trustedRoots
+            )
+        } else {
+            originalPrimaryContent = nil
+        }
+        var sidecars: [PortableRestoreArtifact] = []
+        for role in ["wal", "shm", "journal"] {
+            let suffix = "-\(role)"
+            if let artifact = try portableRestoreArtifactIfPresent(
+                role: role,
+                originalURL: URL(fileURLWithPath: databaseURL.path + suffix),
+                recoveryURL: portableRestoreRecoveryURL(
+                    for: databaseURL,
+                    transactionID: identifier,
+                    role: role
+                ),
+                trustedRoots: trustedRoots
+            ) {
+                sidecars.append(artifact)
+            }
+        }
+        let identities = [candidateIdentity]
+            + [originalPrimary?.identity].compactMap { $0 }
+            + sidecars.map(\.identity)
+        guard Set(identities.map { "\($0.device):\($0.inode)" }).count == identities.count else {
+            throw DatabaseError.migrationFailed(
+                "Portable recovery found aliased archive artifacts and changed nothing."
+            )
+        }
+
+        let receipt = PortableRestoreReceipt(
+            version: portableRestoreReceiptVersion,
+            transactionID: identifier,
+            databasePath: databaseURL.standardizedFileURL.path,
+            candidatePath: candidateURL.standardizedFileURL.path,
+            candidateIdentity: candidateIdentity,
+            candidateSHA256: candidateContent.encryptedSHA256,
+            candidateInstallationID: candidateContent.installationID,
+            originalPrimarySHA256: originalPrimaryContent?.encryptedSHA256,
+            originalPrimaryInstallationID: originalPrimaryContent?.installationID,
+            originalPrimary: originalPrimary,
+            retainedArtifacts: sidecars,
+            keyPlan: keyPlan,
+            origin: origin
+        )
+        _ = try writePortableRestoreReceipt(
+            receipt,
+            to: portableRestoreReceiptURL(
+                for: databaseURL,
+                transactionID: identifier
+            ),
+            trustedRoots: trustedRoots
+        )
+        try validateArchiveLifecycleLock(
+            lifecycleLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+    }
+
+    /// Resumes or completes the receipt-owned atomic install. Old primary and
+    /// SQLite sidecars remain at explicit recovery names; nothing is deleted.
+    nonisolated static func installPendingPortableRestore(
+        for databaseURL: URL,
+        deviceKey: Data,
+        lifecycleLock: ArchiveLifecycleLock,
+        trustedRoots: TrustedPathScope
+    ) throws {
+        guard lifecycleLock.mode == .exclusive else {
+            throw DatabaseError.archiveInUse
+        }
+        try validateArchiveLifecycleLock(
+            lifecycleLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        let loaded = try loadSolePortableRestoreReceipt(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        let receipt = loaded.receipt
+        let candidateURL = URL(fileURLWithPath: receipt.candidatePath)
+        var resumedInstalledState = false
+
+        // If a previous launch durably elected rollback after discovering that
+        // this already-installed candidate could not be attested, resume that
+        // rollback before attempting to open the same failed candidate again.
+        if try rollbackInstalledHealthyPortableRestoreFromFormalReceipt(
+            loaded,
+            databaseURL: databaseURL,
+            deviceKey: deviceKey,
+            lifecycleLock: lifecycleLock,
+            trustedRoots: trustedRoots,
+            createAuthorityIfNeeded: false
+        ) {
+            throw DatabaseError.migrationFailed(
+                "A previously installed portable replacement failed validation; Chronicle restored the exact receipt-bound healthy archive. Restart Chronicle to continue."
+            )
+        }
+
+        do {
+            for artifact in receipt.retainedArtifacts {
+                try quarantinePortableRestoreArtifact(
+                    artifact,
+                    trustedRoots: trustedRoots
+                )
+            }
+            let canonicalIdentity = try portableRestoreIdentity(
+                at: databaseURL,
+                trustedRoots: trustedRoots
+            )
+            let candidatePathIdentity = try portableRestoreIdentity(
+                at: candidateURL,
+                trustedRoots: trustedRoots
+            )
+            let wasAlreadyInstalled = canonicalIdentity == receipt.candidateIdentity
+                && candidatePathIdentity == nil
+            resumedInstalledState = wasAlreadyInstalled
+            if wasAlreadyInstalled {
+                try requireCompletedPortableRestoreArtifactState(
+                    receipt,
+                    databaseURL: databaseURL,
+                    requireCanonicalSidecarsAbsent: false,
+                    trustedRoots: trustedRoots
+                )
+                try recoverInstalledPortableRestoreFinalizationIfNeeded(
+                    receipt,
+                    databaseURL: databaseURL,
+                    deviceKey: deviceKey,
+                    trustedRoots: trustedRoots
+                )
+            } else {
+                try installPortableRestorePrimary(
+                    receipt,
+                    databaseURL: databaseURL,
+                    candidateURL: candidateURL,
+                    deviceKey: deviceKey,
+                    lifecycleLock: lifecycleLock,
+                    trustedRoots: trustedRoots
+                )
+            }
+            try requireCompletedPortableRestoreArtifactState(
+                receipt,
+                databaseURL: databaseURL,
+                trustedRoots: trustedRoots
+            )
+            if wasAlreadyInstalled {
+                try requirePortableRestoreInstallationIdentity(
+                    receipt,
+                    at: databaseURL,
+                    deviceKey: deviceKey,
+                    trustedRoots: trustedRoots
+                )
+            } else {
+                // Re-attest after the atomic rename as well as before it. A
+                // same-inode rewrite in the narrow swap window must not become
+                // installed state merely because it retained the marker.
+                try requirePortableRestoreCandidateContentBinding(
+                    receipt,
+                    at: databaseURL,
+                    deviceKey: deviceKey,
+                    trustedRoots: trustedRoots
+                )
+            }
+            try verifyEncryptedDatabase(
+                at: databaseURL,
+                key: deviceKey,
+                trustedRoots: trustedRoots
+            )
+            let markerPresent = try portableRestoreMarkerIsPresent(
+                at: databaseURL,
+                deviceKey: deviceKey,
+                transactionID: receipt.transactionID,
+                trustedRoots: trustedRoots
+            )
+            guard markerPresent || wasAlreadyInstalled else {
+                throw DatabaseError.migrationFailed(
+                    "A newly installed restored archive lost its transaction marker before finalization."
+                )
+            }
+            try synchronizeFile(at: databaseURL, trustedRoots: trustedRoots)
+            try synchronizeDirectory(
+                at: databaseURL.deletingLastPathComponent(),
+                trustedRoots: trustedRoots
+            )
+            try requirePathIdentity(
+                at: loaded.receiptURL,
+                expected: loaded.receiptIdentity,
+                requireSingleLink: true,
+                trustedRoots: trustedRoots
+            )
+            try validateArchiveLifecycleLock(
+                lifecycleLock,
+                for: databaseURL,
+                trustedRoots: trustedRoots
+            )
+        } catch {
+            let installationError = error
+            if receipt.version >= 3,
+               receipt.origin == .knownHealthyReplacement {
+                do {
+                    let rolledBack = try rollbackInstalledHealthyPortableRestoreFromFormalReceipt(
+                        loaded,
+                        databaseURL: databaseURL,
+                        deviceKey: deviceKey,
+                        lifecycleLock: lifecycleLock,
+                        trustedRoots: trustedRoots,
+                        createAuthorityIfNeeded: true
+                    )
+                    guard rolledBack else {
+                        throw DatabaseError.migrationFailed(
+                            "The healthy portable replacement did not create rollback authority."
+                        )
+                    }
+                } catch {
+                    throw DatabaseError.migrationFailed(
+                        "Portable recovery could not validate its replacement and preserved every provable archive state for restart convergence. Original error: \(installationError.localizedDescription). Rollback error: \(error.localizedDescription)"
+                    )
+                }
+                throw DatabaseError.migrationFailed(
+                    "The portable replacement failed durable validation, so Chronicle restored the exact receipt-bound healthy archive and terminalized this attempt. Restart Chronicle to continue. Error: \(installationError.localizedDescription)"
+                )
+            }
+            if resumedInstalledState {
+                throw DatabaseError.migrationFailed(
+                    "Portable recovery reached its installed state and paused before finalization; the restored archive and previous recovery set were preserved. Restart Chronicle to continue. Error: \(installationError.localizedDescription)"
+                )
+            }
+            var rollbackFailure: Error?
+            do {
+                try rollbackPortableRestore(
+                    receipt,
+                    databaseURL: databaseURL,
+                    candidateURL: candidateURL,
+                    lifecycleLock: lifecycleLock,
+                    trustedRoots: trustedRoots
+                )
+            } catch {
+                rollbackFailure = error
+            }
+            if let rollbackFailure {
+                throw DatabaseError.migrationFailed(
+                    "Portable recovery paused with both archive states preserved; restart Chronicle to reconcile it. Original error: \(installationError.localizedDescription). Rollback error: \(rollbackFailure.localizedDescription)"
+                )
+            }
+            throw installationError
+        }
+    }
+
+    /// Converts an installed version-3 healthy formal receipt into the same
+    /// manifest-owned rollback transaction used by failed first-open
+    /// validation. Pending -> active is durable before the formal receipt is
+    /// promoted, so a crash cannot make the failed candidate eligible for a
+    /// fresh install attempt on the next launch.
+    nonisolated private static func rollbackInstalledHealthyPortableRestoreFromFormalReceipt(
+        _ formalReceipt: LoadedPortableRestoreReceipt,
+        databaseURL: URL,
+        deviceKey: Data,
+        lifecycleLock: ArchiveLifecycleLock,
+        trustedRoots: TrustedPathScope,
+        createAuthorityIfNeeded: Bool
+    ) throws -> Bool {
+        let receipt = formalReceipt.receipt
+        guard receipt.version >= 3,
+              receipt.origin == .knownHealthyReplacement else { return false }
+        guard lifecycleLock.mode == .exclusive else {
+            throw DatabaseError.archiveInUse
+        }
+        try validateArchiveLifecycleLock(
+            lifecycleLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        try removeAbandonedPortableRestoreControlFiles(
+            for: databaseURL,
+            lifecycleLock: lifecycleLock,
+            trustedRoots: trustedRoots
+        )
+
+        let entries = try portableRestoreValidationEntries(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ).filter { $0.transactionID == receipt.transactionID }
+        let active: LoadedPortableRestoreValidationControl
+        let pending = entries.filter { $0.kind == .phase(.pending) }
+        let existingActive = entries.filter { $0.kind == .phase(.active) }
+        let rollbackEntries = entries.filter { $0.kind == .rollback }
+        if entries.isEmpty {
+            guard createAuthorityIfNeeded else { return false }
+            let created = try ensurePendingPortableRestoreValidationControl(
+                for: formalReceipt,
+                databaseURL: databaseURL,
+                trustedRoots: trustedRoots
+            )
+            active = try transitionPortableRestoreValidationControl(
+                created,
+                to: .active,
+                for: databaseURL,
+                trustedRoots: trustedRoots
+            )
+        } else if pending.count == 1,
+                  existingActive.isEmpty,
+                  rollbackEntries.isEmpty,
+                  entries.count == 1 {
+            let loadedPending = try loadPortableRestoreValidationControl(
+                at: pending[0].url,
+                phase: .pending,
+                for: databaseURL,
+                trustedRoots: trustedRoots
+            )
+            try requireValidationControlMatchesManifest(
+                loadedPending,
+                manifest: formalReceipt,
+                databaseURL: databaseURL
+            )
+            active = try transitionPortableRestoreValidationControl(
+                loadedPending,
+                to: .active,
+                for: databaseURL,
+                trustedRoots: trustedRoots
+            )
+        } else if existingActive.count == 1,
+                  pending.isEmpty,
+                  rollbackEntries.count <= 1,
+                  entries.count == existingActive.count + rollbackEntries.count {
+            active = try loadPortableRestoreValidationControl(
+                at: existingActive[0].url,
+                phase: .active,
+                for: databaseURL,
+                trustedRoots: trustedRoots
+            )
+            try requireValidationControlMatchesManifest(
+                active,
+                manifest: formalReceipt,
+                databaseURL: databaseURL
+            )
+        } else {
+            throw DatabaseError.migrationFailed(
+                "The installed healthy portable replacement has ambiguous rollback control state."
+            )
+        }
+
+        let manifestURL = portableRestoreManifestURL(
+            for: databaseURL,
+            transactionID: receipt.transactionID
+        )
+        guard try portableRestoreIdentity(
+            at: manifestURL,
+            trustedRoots: trustedRoots
+        ) == nil else {
+            throw DatabaseError.migrationFailed(
+                "The installed healthy portable replacement has both a formal receipt and completed manifest."
+            )
+        }
+        try requirePathIdentity(
+            at: formalReceipt.receiptURL,
+            expected: formalReceipt.receiptIdentity,
+            requireSingleLink: true,
+            trustedRoots: trustedRoots
+        )
+        try renameExclusively(
+            from: formalReceipt.receiptURL,
+            to: manifestURL,
+            trustedRoots: trustedRoots
+        )
+        try synchronizeDirectory(
+            at: databaseURL.deletingLastPathComponent(),
+            trustedRoots: trustedRoots
+        )
+        guard try portableRestoreIdentity(
+            at: formalReceipt.receiptURL,
+            trustedRoots: trustedRoots
+        ) == nil else {
+            throw DatabaseError.migrationFailed(
+                "The failed portable replacement's formal receipt remained after manifest promotion."
+            )
+        }
+        try requirePathIdentity(
+            at: manifestURL,
+            expected: formalReceipt.receiptIdentity,
+            requireSingleLink: true,
+            trustedRoots: trustedRoots
+        )
+        let manifest = try loadCompletedPortableRestoreManifest(
+            at: manifestURL,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        try requireValidationControlMatchesManifest(
+            active,
+            manifest: manifest,
+            databaseURL: databaseURL
+        )
+        let lease = try makePortableRestoreValidationLease(
+            active: active,
+            manifest: manifest,
+            databaseURL: databaseURL
+        )
+        try rollbackHealthyPortableRestoreValidation(
+            lease,
+            for: databaseURL,
+            deviceKey: deviceKey,
+            lifecycleLock: lifecycleLock,
+            trustedRoots: trustedRoots
+        )
+        return true
+    }
+
+    /// Removes the internal transaction marker and atomically promotes the
+    /// receipt to a completed recovery manifest. The retained old archive set
+    /// remains available for support-led rollback.
+    nonisolated static func finalizePendingPortableRestore(
+        for databaseURL: URL,
+        deviceKey: Data,
+        lifecycleLock: ArchiveLifecycleLock,
+        trustedRoots: TrustedPathScope
+    ) throws {
+        guard lifecycleLock.mode == .exclusive else {
+            throw DatabaseError.archiveInUse
+        }
+        try validateArchiveLifecycleLock(
+            lifecycleLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        let loaded = try loadSolePortableRestoreReceipt(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        try requireCompletedPortableRestoreArtifactState(
+            loaded.receipt,
+            databaseURL: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        try requirePortableRestoreInstallationIdentity(
+            loaded.receipt,
+            at: databaseURL,
+            deviceKey: deviceKey,
+            trustedRoots: trustedRoots
+        )
+        try verifyEncryptedDatabase(at: databaseURL, key: deviceKey, trustedRoots: trustedRoots)
+
+        let opened = try openEncryptedDatabase(
+            at: databaseURL,
+            keyMaterial: .raw(deviceKey),
+            createIfMissing: false,
+            reconcilePendingInPlaceMigrationArtifacts: false,
+            trustedRoots: trustedRoots
+        )
+        var openedIsClosed = false
+        defer {
+            if !openedIsClosed {
+                sqlite3_close(opened.handle)
+            }
+        }
+        let markerTableCount = try scalarInt64(
+            on: opened.handle,
+            sql: "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = '\(portableRestoreMarkerTable)';"
+        )
+        guard markerTableCount == 0 || markerTableCount == 1 else {
+            throw DatabaseError.migrationFailed(
+                "The restored archive has an ambiguous portable-recovery marker."
+            )
+        }
+        if markerTableCount == 1 {
+            try requirePortableRestoreMarker(
+                on: opened.handle,
+                transactionID: loaded.receipt.transactionID
+            )
+            try execute(
+                on: opened.handle,
+                sql: "DROP TABLE \(portableRestoreMarkerTable);"
+            )
+            try execute(on: opened.handle, sql: "PRAGMA wal_checkpoint(TRUNCATE);")
+            try execute(on: opened.handle, sql: "PRAGMA journal_mode=DELETE;")
+        }
+        let closeResult = sqlite3_close_v2(opened.handle)
+        openedIsClosed = closeResult == SQLITE_OK
+        guard closeResult == SQLITE_OK else {
+            throw DatabaseError.migrationFailed(
+                "Could not close the restored archive while finalizing recovery."
+            )
+        }
+        try requireNoCanonicalDatabaseSidecars(for: databaseURL, trustedRoots: trustedRoots)
+        try verifyEncryptedDatabase(at: databaseURL, key: deviceKey, trustedRoots: trustedRoots)
+        try synchronizeFile(at: databaseURL, trustedRoots: trustedRoots)
+
+        if try hasPortableRestoreStagingArtifacts(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ) {
+            try finalizeUnavailablePortableRestoreStagingCommit(
+                for: databaseURL,
+                formalReceipt: loaded,
+                lifecycleLock: lifecycleLock,
+                trustedRoots: trustedRoots
+            )
+        }
+
+        let pendingValidation: LoadedPortableRestoreValidationControl?
+        if loaded.receipt.version >= 3,
+           loaded.receipt.origin == .knownHealthyReplacement {
+            try removeAbandonedPortableRestoreControlFiles(
+                for: databaseURL,
+                lifecycleLock: lifecycleLock,
+                trustedRoots: trustedRoots
+            )
+            pendingValidation = try ensurePendingPortableRestoreValidationControl(
+                for: loaded,
+                databaseURL: databaseURL,
+                trustedRoots: trustedRoots
+            )
+        } else {
+            pendingValidation = nil
+        }
+
+        let manifestURL = portableRestoreManifestURL(
+            for: databaseURL,
+            transactionID: loaded.receipt.transactionID
+        )
+        try renameExclusively(
+            from: loaded.receiptURL,
+            to: manifestURL,
+            trustedRoots: trustedRoots
+        )
+        try synchronizeDirectory(
+            at: databaseURL.deletingLastPathComponent(),
+            trustedRoots: trustedRoots
+        )
+        try requirePathIdentity(
+            at: manifestURL,
+            expected: loaded.receiptIdentity,
+            requireSingleLink: true,
+            trustedRoots: trustedRoots
+        )
+        if let pendingValidation {
+            try requirePathIdentity(
+                at: pendingValidation.url,
+                expected: pendingValidation.identity,
+                requireSingleLink: true,
+                trustedRoots: trustedRoots
+            )
+            let completed = try loadCompletedPortableRestoreManifest(
+                at: manifestURL,
+                for: databaseURL,
+                trustedRoots: trustedRoots
+            )
+            try requireValidationControlMatchesManifest(
+                pendingValidation,
+                manifest: completed,
+                databaseURL: databaseURL
+            )
+        }
+    }
+
+    /// Removes only stale restore candidates that prove they are intact
+    /// SQLCipher archives for the current device key. Unknown or partial leaves
+    /// are preserved for explicit diagnostics instead of being guessed away.
+    @discardableResult
+    nonisolated static func removeVerifiedPortableRestoreCandidates(
+        for databaseURL: URL,
+        deviceKey: Data,
+        trustedRoots: TrustedPathScope
+    ) throws -> [URL] {
+        try verifyEncryptedDatabase(at: databaseURL, key: deviceKey, trustedRoots: trustedRoots)
+        var residuals: [URL] = []
+        var removedAny = false
+        for candidateURL in try portableRestoreCandidateURLs(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ) {
+            do {
+                let state = try inspectPathState(at: candidateURL, trustedRoots: trustedRoots)
+                guard let identity = state.identity,
+                      identity.linkCount == 1,
+                      state.format == .encryptedOrUnknown else {
+                    residuals.append(candidateURL)
+                    continue
+                }
+                try requireNoCanonicalDatabaseSidecars(
+                    for: candidateURL,
+                    trustedRoots: trustedRoots
+                )
+                try verifyEncryptedDatabase(
+                    at: candidateURL,
+                    key: deviceKey,
+                    trustedRoots: trustedRoots
+                )
+                try unlinkTrustedRegularFile(
+                    at: candidateURL,
+                    expectedIdentity: identity,
+                    trustedRoots: trustedRoots
+                )
+                removedAny = true
+            } catch {
+                residuals.append(candidateURL)
+            }
+        }
+        if removedAny {
+            try synchronizeDirectory(
+                at: databaseURL.deletingLastPathComponent(),
+                trustedRoots: trustedRoots
+            )
+        }
+        return residuals
+    }
+
+    nonisolated private struct PortableArchiveHeader {
+        let formatVersion: Int64
+        let createdAt: Int64
+    }
+
+    /// Reads the singleton identity used to compare the live database with a
+    /// locally remembered backup receipt. This is advisory state only; restore
+    /// authorization continues to rely on the passphrase, integrity checks,
+    /// and identity-bound filesystem receipts.
+    nonisolated static func archiveContentIdentity(
+        on connection: OpaquePointer
+    ) throws -> ArchiveContentIdentity {
+        let sql = """
+        SELECT singleton, installation_id, revision_token
+        FROM \(archiveContentIdentityTable)
+        LIMIT 2;
+        """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(connection, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw DatabaseError.openFailed(
+                "The archive content identity is missing or unreadable: \(sqliteMessage(connection))"
+            )
+        }
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_step(statement) == SQLITE_ROW,
+              sqlite3_column_type(statement, 0) == SQLITE_INTEGER,
+              sqlite3_column_int64(statement, 0) == 1,
+              sqlite3_column_type(statement, 1) == SQLITE_TEXT,
+              sqlite3_column_type(statement, 2) == SQLITE_TEXT,
+              let installationBytes = sqlite3_column_text(statement, 1),
+              let revisionBytes = sqlite3_column_text(statement, 2) else {
+            throw DatabaseError.openFailed(
+                "The archive content identity has an invalid shape."
+            )
+        }
+        let identity = ArchiveContentIdentity(
+            installationID: String(cString: installationBytes),
+            revisionToken: String(cString: revisionBytes)
+        )
+        guard identity.isValid, sqlite3_step(statement) == SQLITE_DONE else {
+            throw DatabaseError.openFailed(
+                "The archive content identity is ambiguous or invalid."
+            )
+        }
+        return identity
+    }
+
+    /// A restored archive becomes a new local installation. Replacing the
+    /// embedded identity before the candidate is installed guarantees that a
+    /// receipt belonging to either the replaced database or the archive's
+    /// source machine cannot report the restored history as already backed up.
+    nonisolated private static func rotateArchiveContentIdentity(
+        on connection: OpaquePointer
+    ) throws {
+        try execute(
+            on: connection,
+            sql: """
+            DROP TABLE IF EXISTS \(archiveContentIdentityTable);
+            CREATE TABLE \(archiveContentIdentityTable) (
+                singleton INTEGER NOT NULL PRIMARY KEY CHECK (singleton = 1),
+                installation_id TEXT NOT NULL CHECK (
+                    typeof(installation_id) = 'text'
+                    AND length(installation_id) = 32
+                    AND installation_id NOT GLOB '*[^0-9a-f]*'
+                ),
+                revision_token TEXT NOT NULL CHECK (
+                    typeof(revision_token) = 'text'
+                    AND length(revision_token) = 32
+                    AND revision_token NOT GLOB '*[^0-9a-f]*'
+                )
+            );
+            INSERT INTO \(archiveContentIdentityTable) (
+                singleton, installation_id, revision_token
+            ) VALUES (
+                1, lower(hex(randomblob(16))), lower(hex(randomblob(16)))
+            );
+            """
+        )
+        _ = try archiveContentIdentity(on: connection)
+    }
+
+    /// Metadata is a single-row trust boundary. Reject duplicate rows and
+    /// SQLite's permissive type coercions so an ambiguous archive can never be
+    /// summarized or restored.
+    nonisolated private static func readPortableArchiveHeader(
+        on connection: OpaquePointer
+    ) throws -> PortableArchiveHeader {
+        let sql = "SELECT format_version, created_at FROM \(portableArchiveMetadataTable) LIMIT 2;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(connection, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw DatabaseError.encryptionFailed(
+                "The portable archive metadata is missing or unreadable: \(sqliteMessage(connection))"
+            )
+        }
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_step(statement) == SQLITE_ROW,
+              sqlite3_column_type(statement, 0) == SQLITE_INTEGER,
+              sqlite3_column_type(statement, 1) == SQLITE_INTEGER else {
+            throw DatabaseError.encryptionFailed(
+                "The portable archive metadata has an invalid shape."
+            )
+        }
+        let header = PortableArchiveHeader(
+            formatVersion: sqlite3_column_int64(statement, 0),
+            createdAt: sqlite3_column_int64(statement, 1)
+        )
+        guard header.formatVersion > 0, header.createdAt >= 0,
+              sqlite3_step(statement) == SQLITE_DONE else {
+            throw DatabaseError.encryptionFailed(
+                "The portable archive metadata is ambiguous or invalid."
+            )
+        }
+        return header
+    }
+
+    @discardableResult
+    nonisolated private static func requirePortableArchiveMetadata(
+        on connection: OpaquePointer
+    ) throws -> PortableArchiveHeader {
+        let header = try readPortableArchiveHeader(on: connection)
+        guard header.formatVersion == portableArchiveFormatVersion else {
+            throw DatabaseError.encryptionFailed(
+                "This portable archive format is not supported by this version of Chronicle."
+            )
+        }
+        let requiredTables = [
+            "Activities",
+            "Markers",
+            "Tags",
+            "SchemaMigrations",
+            "RawEvents",
+            "WorkBlocks",
+            "ReviewSnapshots",
+        ]
+        for table in requiredTables {
+            let count = try scalarInt64(
+                on: connection,
+                sql: "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = '\(table)';"
+            )
+            guard count == 1 else {
+                throw DatabaseError.encryptionFailed(
+                    "The portable archive is missing required Chronicle data."
+                )
+            }
+        }
+        return header
+    }
+
+    /// Portable format compatibility is stricter than SQLite integrity. A
+    /// future Chronicle build can produce a perfectly valid SQLCipher database
+    /// whose migrations this build does not understand. Reject that archive
+    /// while the live history is still untouched, and also reject broken
+    /// foreign-key relationships that `integrity_check` intentionally ignores.
+    nonisolated private static func requirePortableArchiveSchemaCompatibility(
+        on connection: OpaquePointer
+    ) throws {
+        var tableInfo: OpaquePointer?
+        guard sqlite3_prepare_v2(
+            connection,
+            "PRAGMA table_info(SchemaMigrations);",
+            -1,
+            &tableInfo,
+            nil
+        ) == SQLITE_OK else {
+            throw DatabaseError.encryptionFailed(
+                "The portable archive migration ledger is unreadable."
+            )
+        }
+        defer { sqlite3_finalize(tableInfo) }
+        var hasName = false
+        var hasLegacyID = false
+        while true {
+            let step = sqlite3_step(tableInfo)
+            if step == SQLITE_DONE { break }
+            guard step == SQLITE_ROW,
+                  let bytes = sqlite3_column_text(tableInfo, 1) else {
+                throw DatabaseError.encryptionFailed(
+                    "The portable archive migration ledger has an invalid shape."
+                )
+            }
+            let column = String(cString: bytes)
+            if column == "name" { hasName = true }
+            if column == "id" { hasLegacyID = true }
+        }
+        guard hasName != hasLegacyID else {
+            throw DatabaseError.encryptionFailed(
+                "The portable archive migration ledger has an ambiguous identifier column."
+            )
+        }
+
+        let migrationColumn = hasName ? "name" : "id"
+        var migrations: OpaquePointer?
+        guard sqlite3_prepare_v2(
+            connection,
+            "SELECT \(migrationColumn) FROM SchemaMigrations;",
+            -1,
+            &migrations,
+            nil
+        ) == SQLITE_OK else {
+            throw DatabaseError.encryptionFailed(
+                "The portable archive migration history could not be read."
+            )
+        }
+        defer { sqlite3_finalize(migrations) }
+        var observed = Set<String>()
+        while true {
+            let step = sqlite3_step(migrations)
+            if step == SQLITE_DONE { break }
+            guard step == SQLITE_ROW,
+                  sqlite3_column_type(migrations, 0) == SQLITE_TEXT,
+                  let bytes = sqlite3_column_text(migrations, 0) else {
+                throw DatabaseError.encryptionFailed(
+                    "The portable archive migration history is malformed."
+                )
+            }
+            let identifier = String(cString: bytes)
+            guard supportedSchemaMigrationIDs.contains(identifier),
+                  observed.insert(identifier).inserted else {
+                throw DatabaseError.encryptionFailed(
+                    "This portable archive was created by an incompatible Chronicle schema."
+                )
+            }
+        }
+
+        // Migration 13 is additive so archives produced by an older Chronicle
+        // remain valid without either of these schema elements. Once an archive
+        // claims the migration, however, accepting only half of its shape would
+        // turn "no frozen notes" into an ambiguous mix of legacy and damaged
+        // history. Validate the declaration before a restore can touch the live
+        // archive.
+        if observed.contains("2026_13_review_snapshot_notes") {
+            let snapshotNotesTableCount = try scalarInt64(
+                on: connection,
+                sql: """
+                SELECT COUNT(*)
+                FROM sqlite_master
+                WHERE type = 'table' AND name = 'ReviewSnapshotNotes';
+                """
+            )
+            let captureVersionColumnCount = try scalarInt64(
+                on: connection,
+                sql: """
+                SELECT COUNT(*)
+                FROM pragma_table_info('ReviewSnapshots')
+                WHERE name = 'notes_capture_version';
+                """
+            )
+            guard snapshotNotesTableCount == 1,
+                  captureVersionColumnCount == 1 else {
+                throw DatabaseError.encryptionFailed(
+                    "This portable archive has an incomplete reviewed-notes schema."
+                )
+            }
+        }
+
+        var foreignKeyCheck: OpaquePointer?
+        guard sqlite3_prepare_v2(
+            connection,
+            "PRAGMA foreign_key_check;",
+            -1,
+            &foreignKeyCheck,
+            nil
+        ) == SQLITE_OK else {
+            throw DatabaseError.encryptionFailed(
+                "The portable archive relationship check could not start."
+            )
+        }
+        defer { sqlite3_finalize(foreignKeyCheck) }
+        guard sqlite3_step(foreignKeyCheck) == SQLITE_DONE else {
+            throw DatabaseError.encryptionFailed(
+                "The portable archive contains broken data relationships."
+            )
+        }
+    }
+
+    nonisolated private static func makePortableArchiveInspection(
+        on connection: OpaquePointer,
+        at archiveURL: URL,
+        expectedPathState: InspectedPathState,
+        cancellation: PortableArchiveInspectionCancellation? = nil,
+        trustedRoots: TrustedPathScope
+    ) throws -> PortableArchiveInspection {
+        guard let expectedIdentity = expectedPathState.identity else {
+            throw PortableArchiveError.sourceIsNotRegularFile
+        }
+        let header = try requirePortableArchiveMetadata(on: connection)
+        let summary = try portableArchiveContentSummary(on: connection)
+        try requireDatabaseHandleHasNotMoved(connection)
+        let sourceToken = try portableArchiveSourceToken(
+            at: archiveURL,
+            expectedPathState: expectedPathState,
+            cancellation: cancellation,
+            trustedRoots: trustedRoots
+        )
+        guard sourceToken.identity == expectedIdentity else {
+            throw PortableArchiveError.sourceChangedAfterInspection
+        }
+        try requireDatabaseHandleHasNotMoved(connection)
+        return PortableArchiveInspection(
+            sourceToken: sourceToken,
+            createdAt: header.createdAt,
+            archiveFormatVersion: header.formatVersion,
+            content: summary
+        )
+    }
+
+    nonisolated private static func portableArchiveContentSummary(
+        on connection: OpaquePointer
+    ) throws -> PortableArchiveContentSummary {
+        // `noteCount` is the Notes-library count, not a count of physical text
+        // copies. ReviewSnapshotNotes deliberately duplicates confirmed note
+        // meaning for immutable history; including those rows here would make
+        // the same user note appear twice after review and change again after a
+        // revision.
+        let sql = """
+        WITH current_reviews AS (
+            SELECT snapshot.id, snapshot.range_start, snapshot.range_end
+            FROM ReviewSnapshots snapshot
+            WHERE NOT EXISTS (
+                SELECT 1
+                FROM ReviewSnapshots revision
+                WHERE revision.revision_of_id = snapshot.id
+            )
+        ),
+        content_bounds(value) AS (
+            SELECT MIN(start_time) FROM Activities
+            UNION ALL SELECT MAX(end_time) FROM Activities
+            UNION ALL SELECT MIN(ts) FROM RawEvents
+            UNION ALL SELECT MAX(ts) FROM RawEvents
+            UNION ALL SELECT MIN(timestamp) FROM Markers
+            UNION ALL SELECT MAX(timestamp) FROM Markers
+            UNION ALL SELECT MIN(start_time) FROM MarkerSpans
+            UNION ALL SELECT MAX(COALESCE(end_time, start_time)) FROM MarkerSpans
+            UNION ALL SELECT MIN(start_time) FROM WorkBlocks
+            UNION ALL SELECT MAX(end_time) FROM WorkBlocks
+            UNION ALL SELECT MIN(range_start) FROM current_reviews
+            UNION ALL SELECT MAX(range_end) FROM current_reviews
+        )
+        SELECT
+            (SELECT COUNT(*) FROM Activities),
+            (SELECT COUNT(*) FROM WorkBlocks),
+            (SELECT COUNT(*) FROM current_reviews),
+            (SELECT COUNT(*) FROM Markers) + (SELECT COUNT(*) FROM MarkerSpans),
+            (SELECT MIN(value) FROM content_bounds WHERE value IS NOT NULL AND value >= 0),
+            (SELECT MAX(value) FROM content_bounds WHERE value IS NOT NULL AND value >= 0);
+        """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(connection, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw DatabaseError.encryptionFailed(
+                "Could not summarize the portable archive: \(sqliteMessage(connection))"
+            )
+        }
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_step(statement) == SQLITE_ROW,
+              sqlite3_column_type(statement, 0) == SQLITE_INTEGER,
+              sqlite3_column_type(statement, 1) == SQLITE_INTEGER,
+              sqlite3_column_type(statement, 2) == SQLITE_INTEGER,
+              sqlite3_column_type(statement, 3) == SQLITE_INTEGER else {
+            throw DatabaseError.encryptionFailed(
+                "The portable archive summary is unreadable."
+            )
+        }
+
+        func optionalTimestamp(at index: Int32) throws -> Int64? {
+            switch sqlite3_column_type(statement, index) {
+            case SQLITE_NULL:
+                return nil
+            case SQLITE_INTEGER:
+                return sqlite3_column_int64(statement, index)
+            default:
+                throw DatabaseError.encryptionFailed(
+                    "The portable archive contains an invalid history timestamp."
+                )
+            }
+        }
+
+        return PortableArchiveContentSummary(
+            activityRecordCount: sqlite3_column_int64(statement, 0),
+            workBlockCount: sqlite3_column_int64(statement, 1),
+            completedReviewCount: sqlite3_column_int64(statement, 2),
+            noteCount: sqlite3_column_int64(statement, 3),
+            earliestContentAt: try optionalTimestamp(at: 4),
+            latestContentAt: try optionalTimestamp(at: 5)
+        )
+    }
+
+    nonisolated private static func portableArchiveSourceToken(
+        at archiveURL: URL,
+        expectedPathState: InspectedPathState,
+        cancellation: PortableArchiveInspectionCancellation? = nil,
+        trustedRoots: TrustedPathScope
+    ) throws -> PortableArchiveSourceToken {
+        try cancellation?.checkCancellation()
+        guard let expectedIdentity = expectedPathState.identity else {
+            throw PortableArchiveError.sourceIsNotRegularFile
+        }
+        let retained = try openRetainedRegularFile(
+            at: archiveURL,
+            requireSingleLink: true,
+            trustedRoots: trustedRoots
+        )
+        defer { Darwin.close(retained.descriptor) }
+        guard retained.identity == expectedIdentity else {
+            throw PortableArchiveError.sourceChangedAfterInspection
+        }
+
+        var before = stat()
+        guard Darwin.fstat(retained.descriptor, &before) == 0,
+              before.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+              before.st_nlink == 1,
+              before.st_size >= 0 else {
+            throw DatabaseError.encryptionFailed(
+                "The portable archive could not be retained for verification."
+            )
+        }
+
+        var hasher = SHA256()
+        var buffer = [UInt8](repeating: 0, count: 1_048_576)
+        while true {
+            try cancellation?.checkCancellation()
+            let count = buffer.withUnsafeMutableBytes { bytes in
+                Darwin.read(retained.descriptor, bytes.baseAddress, bytes.count)
+            }
+            if count < 0 {
+                if errno == EINTR { continue }
+                throw trustedPathError("read a portable archive for verification")
+            }
+            if count == 0 { break }
+            hasher.update(data: Data(buffer.prefix(count)))
+        }
+
+        try cancellation?.checkCancellation()
+
+        var after = stat()
+        guard Darwin.fstat(retained.descriptor, &after) == 0,
+              identity(from: after) == expectedIdentity,
+              before.st_size == after.st_size,
+              before.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec,
+              before.st_mtimespec.tv_nsec == after.st_mtimespec.tv_nsec,
+              before.st_ctimespec.tv_sec == after.st_ctimespec.tv_sec,
+              before.st_ctimespec.tv_nsec == after.st_ctimespec.tv_nsec else {
+            throw PortableArchiveError.sourceChangedAfterInspection
+        }
+        try requirePathState(expectedPathState, at: archiveURL, trustedRoots: trustedRoots)
+
+        return PortableArchiveSourceToken(
+            identity: expectedIdentity,
+            encryptedSHA256: hasher.finalize().map { String(format: "%02x", $0) }.joined(),
+            byteCount: Int64(before.st_size)
+        )
     }
 
     nonisolated private static func crossDirectoryMigrationReceiptURL(for sourceURL: URL) -> URL {
@@ -1489,6 +5130,3033 @@ enum SQLCipherDatabase {
         databaseURL.deletingLastPathComponent().appendingPathComponent(
             ".\(databaseURL.lastPathComponent).plaintext-backup-\(migrationID)"
         )
+    }
+
+    nonisolated private static func portableRestoreCandidateURL(
+        for databaseURL: URL,
+        transactionID: String
+    ) -> URL {
+        databaseURL.deletingLastPathComponent().appendingPathComponent(
+            ".\(databaseURL.lastPathComponent).portable-restore-candidate-\(transactionID)"
+        )
+    }
+
+    nonisolated private static func portableRestoreStagingReceiptURL(
+        for databaseURL: URL
+    ) -> URL {
+        databaseURL.deletingLastPathComponent().appendingPathComponent(
+            ".\(databaseURL.lastPathComponent).portable-restore-staging-v1.json"
+        )
+    }
+
+    nonisolated private static func portableRestoreStagingClaimURL(
+        for databaseURL: URL
+    ) -> URL {
+        databaseURL.deletingLastPathComponent().appendingPathComponent(
+            ".\(databaseURL.lastPathComponent).portable-restore-staging-v1.candidate.json"
+        )
+    }
+
+    nonisolated private static func portableRestoreStagingDiscardURL(
+        for databaseURL: URL,
+        transactionID: String
+    ) -> URL {
+        databaseURL.deletingLastPathComponent().appendingPathComponent(
+            ".\(databaseURL.lastPathComponent).portable-restore-staging-v1.discard-\(transactionID)"
+        )
+    }
+
+    nonisolated private static func portableRestoreAbandonedControlQuarantinePrefix(
+        for databaseURL: URL
+    ) -> String {
+        ".\(databaseURL.lastPathComponent).portable-restore-staging-v1.abandoned-control-delete-"
+    }
+
+    nonisolated private static func portableRestoreAbandonedControlQuarantineURL(
+        for databaseURL: URL,
+        nonce: String
+    ) -> URL {
+        databaseURL.deletingLastPathComponent().appendingPathComponent(
+            "\(portableRestoreAbandonedControlQuarantinePrefix(for: databaseURL))\(nonce)"
+        )
+    }
+
+    nonisolated private static func portableRestoreReceiptURL(
+        for databaseURL: URL,
+        transactionID: String
+    ) -> URL {
+        databaseURL.deletingLastPathComponent().appendingPathComponent(
+            ".\(databaseURL.lastPathComponent).portable-restore-receipt-\(transactionID).json"
+        )
+    }
+
+    nonisolated private static func portableRestoreManifestURL(
+        for databaseURL: URL,
+        transactionID: String
+    ) -> URL {
+        databaseURL.deletingLastPathComponent().appendingPathComponent(
+            ".\(databaseURL.lastPathComponent).pre-portable-restore-\(transactionID).json"
+        )
+    }
+
+    nonisolated private static func portableRestoreValidationControlURL(
+        for databaseURL: URL,
+        transactionID: String,
+        phase: PortableRestoreValidationPhase
+    ) -> URL {
+        databaseURL.deletingLastPathComponent().appendingPathComponent(
+            ".\(databaseURL.lastPathComponent).portable-restore-receipt-\(transactionID).validation-\(phase.rawValue).json"
+        )
+    }
+
+    nonisolated private static func portableRestoreValidationRollbackURL(
+        for databaseURL: URL,
+        transactionID: String
+    ) -> URL {
+        databaseURL.deletingLastPathComponent().appendingPathComponent(
+            ".\(databaseURL.lastPathComponent).portable-restore-receipt-\(transactionID).validation-rollback.json"
+        )
+    }
+
+    nonisolated private static func portableRestoreRecoveryURL(
+        for databaseURL: URL,
+        transactionID: String,
+        role: String
+    ) -> URL {
+        databaseURL.deletingLastPathComponent().appendingPathComponent(
+            ".\(databaseURL.lastPathComponent).pre-portable-restore-\(transactionID)-\(role)"
+        )
+    }
+
+    nonisolated private static func portableRestoreReceiptURLs(
+        for databaseURL: URL,
+        trustedRoots: TrustedPathScope
+    ) throws -> [URL] {
+        let directory = databaseURL.deletingLastPathComponent()
+        guard let handle = try openTrustedDirectory(
+            at: directory,
+            trustedRoots: trustedRoots,
+            createIfMissing: false
+        ) else { return [] }
+        defer { Darwin.close(handle.descriptor) }
+        let prefix = ".\(databaseURL.lastPathComponent).portable-restore-receipt-"
+        let suffix = ".json"
+        return try trustedDirectoryEntryNames(descriptor: handle.descriptor)
+            .filter { name in
+                guard name.hasPrefix(prefix), name.hasSuffix(suffix) else { return false }
+                let start = name.index(name.startIndex, offsetBy: prefix.count)
+                let end = name.index(name.endIndex, offsetBy: -suffix.count)
+                return start < end && isStrictUUID(String(name[start..<end]))
+            }
+            .sorted()
+            .map { directory.appendingPathComponent($0) }
+    }
+
+    nonisolated private static func portableRestoreValidationEntries(
+        for databaseURL: URL,
+        trustedRoots: TrustedPathScope
+    ) throws -> [PortableRestoreValidationEntry] {
+        let directory = databaseURL.deletingLastPathComponent()
+        guard let handle = try openTrustedDirectory(
+            at: directory,
+            trustedRoots: trustedRoots,
+            createIfMissing: false
+        ) else { return [] }
+        defer { Darwin.close(handle.descriptor) }
+        let databaseName = databaseURL.lastPathComponent
+        return try trustedDirectoryEntryNames(descriptor: handle.descriptor)
+            .compactMap { name in
+                guard let parsed = portableRestoreValidationEntry(
+                    name,
+                    databaseName: databaseName
+                ) else { return nil }
+                return PortableRestoreValidationEntry(
+                    transactionID: parsed.transactionID,
+                    kind: parsed.kind,
+                    url: directory.appendingPathComponent(name)
+                )
+            }
+            .sorted { $0.url.lastPathComponent < $1.url.lastPathComponent }
+    }
+
+    nonisolated private static func portableRestoreValidationEntry(
+        _ name: String,
+        databaseName: String
+    ) -> (transactionID: String, kind: PortableRestoreValidationEntryKind)? {
+        let prefix = ".\(databaseName).portable-restore-receipt-"
+        guard name.hasPrefix(prefix), name.hasSuffix(".json") else { return nil }
+        let remainder = String(name.dropFirst(prefix.count).dropLast(".json".count))
+        let rollbackSuffix = ".validation-rollback"
+        if remainder.hasSuffix(rollbackSuffix) {
+            let transactionID = String(remainder.dropLast(rollbackSuffix.count))
+            guard isCanonicalUUID(transactionID) else { return nil }
+            return (transactionID, .rollback)
+        }
+        for phase in PortableRestoreValidationPhase.allCases {
+            let suffix = ".validation-\(phase.rawValue)"
+            if remainder.hasSuffix(suffix) {
+                let transactionID = String(remainder.dropLast(suffix.count))
+                guard isCanonicalUUID(transactionID) else { return nil }
+                return (transactionID, .phase(phase))
+            }
+        }
+        return nil
+    }
+
+    nonisolated private static func isPortableRestoreValidationControlWriteTemporary(
+        _ name: String,
+        databaseName: String
+    ) -> Bool {
+        guard let writeRange = name.range(of: ".json.write-", options: .backwards),
+              writeRange.upperBound < name.endIndex else { return false }
+        let canonicalName = String(name[..<writeRange.lowerBound]) + ".json"
+        let writeID = String(name[writeRange.upperBound...])
+        return isCanonicalUUID(writeID)
+            && portableRestoreValidationEntry(
+                canonicalName,
+                databaseName: databaseName
+            ) != nil
+    }
+
+    nonisolated private static func portableRestoreStagingArtifactURLs(
+        for databaseURL: URL,
+        trustedRoots: TrustedPathScope
+    ) throws -> [URL] {
+        let directory = databaseURL.deletingLastPathComponent()
+        guard let handle = try openTrustedDirectory(
+            at: directory,
+            trustedRoots: trustedRoots,
+            createIfMissing: false
+        ) else { return [] }
+        defer { Darwin.close(handle.descriptor) }
+        let databaseName = databaseURL.lastPathComponent
+        let receipt = ".\(databaseName).portable-restore-staging-v1.json"
+        let claim = ".\(databaseName).portable-restore-staging-v1.candidate.json"
+        let discardPrefix = ".\(databaseName).portable-restore-staging-v1.discard-"
+        let abandonedPrefix = portableRestoreAbandonedControlQuarantinePrefix(
+            for: databaseURL
+        )
+
+        return try trustedDirectoryEntryNames(descriptor: handle.descriptor)
+            .filter { name in
+                if name == receipt || name == claim { return true }
+                if isPortableRestoreStagingControlWriteTemporary(
+                    name,
+                    databaseName: databaseName
+                ) {
+                    return true
+                }
+                if isPortableRestoreValidationControlWriteTemporary(
+                    name,
+                    databaseName: databaseName
+                ) {
+                    return true
+                }
+                if portableRestoreFormalWriteTemporaryTransactionID(
+                    name,
+                    databaseName: databaseName
+                ) != nil {
+                    return true
+                }
+                if name.hasPrefix(abandonedPrefix) {
+                    return isCanonicalUUID(
+                        String(name.dropFirst(abandonedPrefix.count))
+                    )
+                }
+                guard name.hasPrefix(discardPrefix) else { return false }
+                return isCanonicalUUID(String(name.dropFirst(discardPrefix.count)))
+            }
+            .sorted()
+            .map { directory.appendingPathComponent($0) }
+    }
+
+    nonisolated private static func portableRestoreAbandonedControlURLs(
+        for databaseURL: URL,
+        trustedRoots: TrustedPathScope
+    ) throws -> [URL] {
+        let directory = databaseURL.deletingLastPathComponent()
+        guard let handle = try openTrustedDirectory(
+            at: directory,
+            trustedRoots: trustedRoots,
+            createIfMissing: false
+        ) else { return [] }
+        defer { Darwin.close(handle.descriptor) }
+        let databaseName = databaseURL.lastPathComponent
+        let abandonedPrefix = portableRestoreAbandonedControlQuarantinePrefix(
+            for: databaseURL
+        )
+        return try trustedDirectoryEntryNames(descriptor: handle.descriptor)
+            .filter { name in
+                if isPortableRestoreStagingControlWriteTemporary(
+                    name,
+                    databaseName: databaseName
+                ) {
+                    return true
+                }
+                if isPortableRestoreValidationControlWriteTemporary(
+                    name,
+                    databaseName: databaseName
+                ) {
+                    return true
+                }
+                guard name.hasPrefix(abandonedPrefix) else { return false }
+                return isCanonicalUUID(
+                    String(name.dropFirst(abandonedPrefix.count))
+                )
+            }
+            .sorted()
+            .map { directory.appendingPathComponent($0) }
+    }
+
+    nonisolated private static func portableRestoreFormalReceiptWriteTemporaries(
+        for databaseURL: URL,
+        trustedRoots: TrustedPathScope
+    ) throws -> [(url: URL, transactionID: String)] {
+        let directory = databaseURL.deletingLastPathComponent()
+        guard let handle = try openTrustedDirectory(
+            at: directory,
+            trustedRoots: trustedRoots,
+            createIfMissing: false
+        ) else { return [] }
+        defer { Darwin.close(handle.descriptor) }
+        let databaseName = databaseURL.lastPathComponent
+        return try trustedDirectoryEntryNames(descriptor: handle.descriptor)
+            .compactMap { name -> (url: URL, transactionID: String)? in
+                guard let transactionID = portableRestoreFormalWriteTemporaryTransactionID(
+                    name,
+                    databaseName: databaseName
+                ) else { return nil }
+                return (
+                    directory.appendingPathComponent(name),
+                    transactionID
+                )
+            }
+            .sorted { $0.url.lastPathComponent < $1.url.lastPathComponent }
+    }
+
+    nonisolated private static func isPortableRestoreStagingControlWriteTemporary(
+        _ name: String,
+        databaseName: String
+    ) -> Bool {
+        let bases = [
+            ".\(databaseName).portable-restore-staging-v1.json",
+            ".\(databaseName).portable-restore-staging-v1.candidate.json",
+        ]
+        for base in bases {
+            let prefix = base + ".write-"
+            if name.hasPrefix(prefix) {
+                return isCanonicalUUID(String(name.dropFirst(prefix.count)))
+            }
+        }
+        return false
+    }
+
+    nonisolated private static func portableRestoreFormalWriteTemporaryTransactionID(
+        _ name: String,
+        databaseName: String
+    ) -> String? {
+        let prefix = ".\(databaseName).portable-restore-receipt-"
+        let separator = ".json.write-"
+        guard name.hasPrefix(prefix) else { return nil }
+        let remainder = String(name.dropFirst(prefix.count))
+        guard let range = remainder.range(of: separator),
+              remainder[range.upperBound...].contains(".") == false else {
+            return nil
+        }
+        let transactionID = String(remainder[..<range.lowerBound])
+        let writeID = String(remainder[range.upperBound...])
+        guard isCanonicalUUID(transactionID),
+              isCanonicalUUID(writeID) else { return nil }
+        return transactionID
+    }
+
+    nonisolated private static func portableRestoreManifestURLs(
+        for databaseURL: URL,
+        trustedRoots: TrustedPathScope
+    ) throws -> [URL] {
+        let directory = databaseURL.deletingLastPathComponent()
+        guard let handle = try openTrustedDirectory(
+            at: directory,
+            trustedRoots: trustedRoots,
+            createIfMissing: false
+        ) else { return [] }
+        defer { Darwin.close(handle.descriptor) }
+        let prefix = ".\(databaseURL.lastPathComponent).pre-portable-restore-"
+        let suffix = ".json"
+        return try trustedDirectoryEntryNames(descriptor: handle.descriptor)
+            .filter { name in
+                guard name.hasPrefix(prefix), name.hasSuffix(suffix) else { return false }
+                let start = name.index(name.startIndex, offsetBy: prefix.count)
+                let end = name.index(name.endIndex, offsetBy: -suffix.count)
+                return start < end && isStrictUUID(String(name[start..<end]))
+            }
+            .sorted()
+            .map { directory.appendingPathComponent($0) }
+    }
+
+    nonisolated private static func validatePortableRestoreReceipt(
+        _ receipt: PortableRestoreReceipt,
+        receiptURL: URL,
+        databaseURL: URL
+    ) throws {
+        guard (1...portableRestoreReceiptVersion).contains(receipt.version),
+              let transactionID = UUID(uuidString: receipt.transactionID),
+              transactionID.uuidString == receipt.transactionID,
+              receipt.databasePath == databaseURL.standardizedFileURL.path,
+              receipt.candidatePath == portableRestoreCandidateURL(
+                for: databaseURL,
+                transactionID: receipt.transactionID
+              ).standardizedFileURL.path,
+              receiptURL.standardizedFileURL == portableRestoreReceiptURL(
+                for: databaseURL,
+                transactionID: receipt.transactionID
+              ).standardizedFileURL,
+              receipt.keyPlan.transactionID == receipt.transactionID,
+              receipt.candidateIdentity.linkCount == 1 else {
+            throw DatabaseError.migrationFailed(
+                "The portable-recovery receipt does not describe this archive and transaction."
+            )
+        }
+        guard (receipt.candidateSHA256 == nil)
+                == (receipt.candidateInstallationID == nil) else {
+            throw DatabaseError.migrationFailed(
+                "The portable-recovery receipt has an incomplete candidate-content binding."
+            )
+        }
+        if let candidateSHA256 = receipt.candidateSHA256,
+           let candidateInstallationID = receipt.candidateInstallationID {
+            guard isCanonicalSHA256Hex(candidateSHA256),
+                  isCanonicalArchiveContentIdentifier(candidateInstallationID) else {
+                throw DatabaseError.migrationFailed(
+                    "The portable-recovery receipt has an invalid candidate-content binding."
+                )
+            }
+        }
+        guard (receipt.originalPrimarySHA256 == nil)
+                == (receipt.originalPrimaryInstallationID == nil) else {
+            throw DatabaseError.migrationFailed(
+                "The portable-recovery receipt has an incomplete original-primary content binding."
+            )
+        }
+        if let originalPrimarySHA256 = receipt.originalPrimarySHA256,
+           let originalPrimaryInstallationID = receipt.originalPrimaryInstallationID {
+            guard isCanonicalSHA256Hex(originalPrimarySHA256),
+                  isCanonicalArchiveContentIdentifier(originalPrimaryInstallationID) else {
+                throw DatabaseError.migrationFailed(
+                    "The portable-recovery receipt has an invalid original-primary content binding."
+                )
+            }
+        }
+        if receipt.version >= portableRestoreContentBindingVersion {
+            guard receipt.origin != nil,
+                  receipt.candidateSHA256 != nil,
+                  receipt.candidateInstallationID != nil else {
+                throw DatabaseError.migrationFailed(
+                    "The current portable-recovery receipt is missing durable provenance or candidate content."
+                )
+            }
+        }
+        try DatabaseKeyStore.validatePortableRestoreKeyDescriptor(receipt.keyPlan)
+        if receipt.version >= portableRestoreContentBindingVersion,
+           receipt.origin == .knownHealthyReplacement {
+            guard receipt.keyPlan.mode == .reusePrimary,
+                  receipt.keyPlan.pendingAccount == nil,
+                  receipt.keyPlan.previousAccount == nil,
+                  receipt.originalPrimary != nil else {
+                throw DatabaseError.migrationFailed(
+                    "A healthy portable replacement must retain one primary archive and reuse its active key."
+                )
+            }
+        }
+        if receipt.version >= 3 {
+            switch receipt.origin {
+            case .knownHealthyReplacement:
+                guard receipt.originalPrimarySHA256 != nil,
+                      receipt.originalPrimaryInstallationID != nil,
+                      receipt.retainedArtifacts.isEmpty else {
+                    throw DatabaseError.migrationFailed(
+                        "A current healthy portable replacement must content-bind one journal-free original primary."
+                    )
+                }
+            case .unavailableRecovery:
+                guard receipt.originalPrimarySHA256 == nil,
+                      receipt.originalPrimaryInstallationID == nil else {
+                    throw DatabaseError.migrationFailed(
+                        "Unavailable portable recovery cannot claim a healthy original-primary content binding."
+                    )
+                }
+            case nil:
+                throw DatabaseError.migrationFailed(
+                    "The current portable-recovery receipt lacks its recovery origin."
+                )
+            }
+        }
+
+        var expectedRoles = Set<String>()
+        if let primary = receipt.originalPrimary {
+            guard primary.role == "primary",
+                  primary.originalPath == databaseURL.standardizedFileURL.path,
+                  primary.recoveryPath == portableRestoreRecoveryURL(
+                    for: databaseURL,
+                    transactionID: receipt.transactionID,
+                    role: "primary"
+                  ).standardizedFileURL.path,
+                  primary.identity.linkCount == 1 else {
+                throw DatabaseError.migrationFailed(
+                    "The portable-recovery receipt has an invalid primary recovery entry."
+                )
+            }
+            expectedRoles.insert("primary")
+        }
+        for artifact in receipt.retainedArtifacts {
+            guard ["wal", "shm", "journal"].contains(artifact.role),
+                  expectedRoles.insert(artifact.role).inserted,
+                  artifact.originalPath == URL(
+                    fileURLWithPath: databaseURL.path + "-\(artifact.role)"
+                  ).standardizedFileURL.path,
+                  artifact.recoveryPath == portableRestoreRecoveryURL(
+                    for: databaseURL,
+                    transactionID: receipt.transactionID,
+                    role: artifact.role
+                  ).standardizedFileURL.path,
+                  artifact.identity.linkCount == 1 else {
+                throw DatabaseError.migrationFailed(
+                    "The portable-recovery receipt has an invalid or duplicate sidecar entry."
+                )
+            }
+        }
+        let identities = [receipt.candidateIdentity]
+            + [receipt.originalPrimary?.identity].compactMap { $0 }
+            + receipt.retainedArtifacts.map(\.identity)
+        guard Set(identities.map { "\($0.device):\($0.inode)" }).count == identities.count else {
+            throw DatabaseError.migrationFailed(
+                "The portable-recovery receipt aliases multiple roles to one inode."
+            )
+        }
+    }
+
+    nonisolated private static func loadCompletedPortableRestoreManifest(
+        at manifestURL: URL,
+        for databaseURL: URL,
+        trustedRoots: TrustedPathScope
+    ) throws -> LoadedPortableRestoreReceipt {
+        let pinned = try readPinnedPortableRestoreControlFile(
+            at: manifestURL,
+            trustedRoots: trustedRoots
+        )
+        do {
+            let receipt: PortableRestoreReceipt
+            do {
+                receipt = try JSONDecoder().decode(
+                    PortableRestoreReceipt.self,
+                    from: pinned.data
+                )
+            } catch {
+                throw DatabaseError.migrationFailed(
+                    "A completed portable-recovery manifest is unreadable or malformed."
+                )
+            }
+            guard manifestURL.standardizedFileURL == portableRestoreManifestURL(
+                for: databaseURL,
+                transactionID: receipt.transactionID
+            ).standardizedFileURL else {
+                throw DatabaseError.migrationFailed(
+                    "A completed portable-recovery manifest has an invalid transaction name."
+                )
+            }
+            try validatePortableRestoreReceipt(
+                receipt,
+                receiptURL: portableRestoreReceiptURL(
+                    for: databaseURL,
+                    transactionID: receipt.transactionID
+                ),
+                databaseURL: databaseURL
+            )
+            return LoadedPortableRestoreReceipt(
+                receipt: receipt,
+                receiptURL: manifestURL,
+                receiptIdentity: pinned.identity,
+                receiptData: pinned.data,
+                descriptor: pinned.descriptor
+            )
+        } catch {
+            Darwin.close(pinned.descriptor)
+            throw error
+        }
+    }
+
+    @discardableResult
+    nonisolated private static func writePortableRestoreReceipt(
+        _ receipt: PortableRestoreReceipt,
+        to receiptURL: URL,
+        trustedRoots: TrustedPathScope
+    ) throws -> FileIdentity {
+        let databaseURL = URL(fileURLWithPath: receipt.databasePath)
+        try validatePortableRestoreReceipt(
+            receipt,
+            receiptURL: receiptURL,
+            databaseURL: databaseURL
+        )
+        guard try pathEntryMetadata(at: receiptURL, trustedRoots: trustedRoots) == nil else {
+            throw DatabaseError.migrationFailed(
+                "A portable-recovery receipt already exists at the transaction path."
+            )
+        }
+        do {
+            return try writeIdentityBoundPortableRestoreControlFile(
+                encodePortableRestoreControlFile(receipt),
+                to: receiptURL,
+                trustedRoots: trustedRoots
+            )
+        } catch let error as DatabaseError {
+            throw error
+        } catch {
+            throw DatabaseError.migrationFailed(
+                "Could not persist the portable-recovery receipt: \(error.localizedDescription)"
+            )
+        }
+    }
+
+    nonisolated private static func loadSolePortableRestoreReceipt(
+        for databaseURL: URL,
+        trustedRoots: TrustedPathScope
+    ) throws -> LoadedPortableRestoreReceipt {
+        let receiptURLs = try portableRestoreReceiptURLs(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        guard receiptURLs.count == 1, let receiptURL = receiptURLs.first else {
+            throw DatabaseError.migrationFailed(
+                "Portable-recovery files lack one unique durable receipt; every file was preserved."
+            )
+        }
+        let pinned = try readPinnedPortableRestoreControlFile(
+            at: receiptURL,
+            trustedRoots: trustedRoots
+        )
+        do {
+            let receipt = try JSONDecoder().decode(
+                PortableRestoreReceipt.self,
+                from: pinned.data
+            )
+            try validatePortableRestoreReceipt(
+                receipt,
+                receiptURL: receiptURL,
+                databaseURL: databaseURL
+            )
+            return LoadedPortableRestoreReceipt(
+                receipt: receipt,
+                receiptURL: receiptURL,
+                receiptIdentity: pinned.identity,
+                receiptData: pinned.data,
+                descriptor: pinned.descriptor
+            )
+        } catch {
+            Darwin.close(pinned.descriptor)
+            if error is DatabaseError || error is DatabaseKeyStoreError {
+                throw error
+            }
+            throw DatabaseError.migrationFailed(
+                "The portable-recovery receipt is unreadable or malformed; every recovery file was preserved."
+            )
+        }
+    }
+
+    nonisolated private static func validatePortableRestoreValidationControl(
+        _ control: PortableRestoreValidationControl,
+        phase: PortableRestoreValidationPhase,
+        url: URL,
+        databaseURL: URL
+    ) throws {
+        guard control.version == portableRestoreValidationVersion,
+              isCanonicalUUID(control.transactionID),
+              control.databasePath == databaseURL.standardizedFileURL.path,
+              control.manifestPath == portableRestoreManifestURL(
+                for: databaseURL,
+                transactionID: control.transactionID
+              ).standardizedFileURL.path,
+              control.candidatePath == portableRestoreCandidateURL(
+                for: databaseURL,
+                transactionID: control.transactionID
+              ).standardizedFileURL.path,
+              url.standardizedFileURL == portableRestoreValidationControlURL(
+                for: databaseURL,
+                transactionID: control.transactionID,
+                phase: phase
+              ).standardizedFileURL,
+              control.manifestIdentity.linkCount == 1,
+              control.candidateIdentity.linkCount == 1,
+              control.originalPrimary.identity.linkCount == 1,
+              isCanonicalSHA256Hex(control.manifestSHA256),
+              isCanonicalSHA256Hex(control.originalPrimarySHA256),
+              isCanonicalArchiveContentIdentifier(control.candidateInstallationID),
+              isCanonicalArchiveContentIdentifier(control.originalPrimaryInstallationID),
+              control.originalPrimary.role == "primary",
+              control.originalPrimary.originalPath == databaseURL.standardizedFileURL.path,
+              control.originalPrimary.recoveryPath == portableRestoreRecoveryURL(
+                for: databaseURL,
+                transactionID: control.transactionID,
+                role: "primary"
+              ).standardizedFileURL.path,
+              control.keyPlan.transactionID == control.transactionID,
+              control.keyPlan.mode == .reusePrimary,
+              control.keyPlan.pendingAccount == nil,
+              control.keyPlan.previousAccount == nil else {
+            throw DatabaseError.migrationFailed(
+                "The portable-recovery validation control is malformed or belongs to another archive."
+            )
+        }
+        try DatabaseKeyStore.validatePortableRestoreKeyDescriptor(control.keyPlan)
+        let identities = [
+            control.manifestIdentity,
+            control.candidateIdentity,
+            control.originalPrimary.identity,
+        ]
+        guard Set(identities.map { "\($0.device):\($0.inode)" }).count == identities.count else {
+            throw DatabaseError.migrationFailed(
+                "The portable-recovery validation control aliases recovery roles."
+            )
+        }
+    }
+
+    nonisolated private static func loadPortableRestoreValidationControl(
+        at url: URL,
+        phase: PortableRestoreValidationPhase,
+        for databaseURL: URL,
+        trustedRoots: TrustedPathScope
+    ) throws -> LoadedPortableRestoreValidationControl {
+        let pinned = try readPinnedPortableRestoreControlFile(
+            at: url,
+            trustedRoots: trustedRoots
+        )
+        do {
+            let control = try JSONDecoder().decode(
+                PortableRestoreValidationControl.self,
+                from: pinned.data
+            )
+            try validatePortableRestoreValidationControl(
+                control,
+                phase: phase,
+                url: url,
+                databaseURL: databaseURL
+            )
+            return LoadedPortableRestoreValidationControl(
+                control: control,
+                phase: phase,
+                url: url,
+                identity: pinned.identity,
+                data: pinned.data,
+                descriptor: pinned.descriptor
+            )
+        } catch {
+            Darwin.close(pinned.descriptor)
+            if error is DatabaseError || error is DatabaseKeyStoreError {
+                throw error
+            }
+            throw DatabaseError.migrationFailed(
+                "The portable-recovery validation control is unreadable; every archive file was preserved."
+            )
+        }
+    }
+
+    nonisolated private static func requireValidationControlMatchesManifest(
+        _ control: LoadedPortableRestoreValidationControl,
+        manifest: LoadedPortableRestoreReceipt,
+        databaseURL: URL
+    ) throws {
+        let receipt = manifest.receipt
+        guard receipt.version >= 3,
+              receipt.origin == .knownHealthyReplacement,
+              receipt.transactionID == control.control.transactionID,
+              manifest.receiptURL.standardizedFileURL == URL(
+                fileURLWithPath: control.control.manifestPath
+              ).standardizedFileURL
+                || manifest.receiptURL.standardizedFileURL == portableRestoreReceiptURL(
+                    for: databaseURL,
+                    transactionID: receipt.transactionID
+                ).standardizedFileURL,
+              manifest.receiptIdentity == control.control.manifestIdentity,
+              sha256Hex(manifest.receiptData) == control.control.manifestSHA256,
+              receipt.candidatePath == control.control.candidatePath,
+              receipt.candidateIdentity == control.control.candidateIdentity,
+              receipt.candidateInstallationID == control.control.candidateInstallationID,
+              receipt.originalPrimary == control.control.originalPrimary,
+              receipt.originalPrimarySHA256 == control.control.originalPrimarySHA256,
+              receipt.originalPrimaryInstallationID
+                == control.control.originalPrimaryInstallationID,
+              receipt.keyPlan == control.control.keyPlan else {
+            throw DatabaseError.migrationFailed(
+                "The portable-recovery validation control no longer matches its identity-bound manifest."
+            )
+        }
+    }
+
+    nonisolated private static func ensurePendingPortableRestoreValidationControl(
+        for formalReceipt: LoadedPortableRestoreReceipt,
+        databaseURL: URL,
+        trustedRoots: TrustedPathScope
+    ) throws -> LoadedPortableRestoreValidationControl {
+        let receipt = formalReceipt.receipt
+        guard receipt.version >= 3,
+              receipt.origin == .knownHealthyReplacement,
+              let candidateInstallationID = receipt.candidateInstallationID,
+              let originalPrimary = receipt.originalPrimary,
+              let originalPrimarySHA256 = receipt.originalPrimarySHA256,
+              let originalPrimaryInstallationID = receipt.originalPrimaryInstallationID else {
+            throw DatabaseError.migrationFailed(
+                "The healthy portable replacement lacks full-open validation authority."
+            )
+        }
+        let entries = try portableRestoreValidationEntries(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ).filter { $0.transactionID == receipt.transactionID }
+        let pendingURL = portableRestoreValidationControlURL(
+            for: databaseURL,
+            transactionID: receipt.transactionID,
+            phase: .pending
+        )
+        if entries.isEmpty {
+            let control = PortableRestoreValidationControl(
+                version: portableRestoreValidationVersion,
+                transactionID: receipt.transactionID,
+                databasePath: receipt.databasePath,
+                manifestPath: portableRestoreManifestURL(
+                    for: databaseURL,
+                    transactionID: receipt.transactionID
+                ).standardizedFileURL.path,
+                manifestIdentity: formalReceipt.receiptIdentity,
+                manifestSHA256: sha256Hex(formalReceipt.receiptData),
+                candidatePath: receipt.candidatePath,
+                candidateIdentity: receipt.candidateIdentity,
+                candidateInstallationID: candidateInstallationID,
+                originalPrimary: originalPrimary,
+                originalPrimarySHA256: originalPrimarySHA256,
+                originalPrimaryInstallationID: originalPrimaryInstallationID,
+                keyPlan: receipt.keyPlan
+            )
+            _ = try writeIdentityBoundPortableRestoreControlFile(
+                encodePortableRestoreControlFile(control),
+                to: pendingURL,
+                trustedRoots: trustedRoots
+            )
+        } else {
+            guard entries.count == 1,
+                  entries[0].kind == .phase(.pending),
+                  entries[0].url.standardizedFileURL == pendingURL.standardizedFileURL else {
+                throw DatabaseError.migrationFailed(
+                    "Healthy portable-recovery validation has ambiguous in-flight control state."
+                )
+            }
+        }
+        let loaded = try loadPortableRestoreValidationControl(
+            at: pendingURL,
+            phase: .pending,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        try requireValidationControlMatchesManifest(
+            loaded,
+            manifest: formalReceipt,
+            databaseURL: databaseURL
+        )
+        return loaded
+    }
+
+    nonisolated private static func transitionPortableRestoreValidationControl(
+        _ loaded: LoadedPortableRestoreValidationControl,
+        to phase: PortableRestoreValidationPhase,
+        for databaseURL: URL,
+        trustedRoots: TrustedPathScope
+    ) throws -> LoadedPortableRestoreValidationControl {
+        let destinationURL = portableRestoreValidationControlURL(
+            for: databaseURL,
+            transactionID: loaded.control.transactionID,
+            phase: phase
+        )
+        guard loaded.phase != phase,
+              try portableRestoreIdentity(
+                at: destinationURL,
+                trustedRoots: trustedRoots
+              ) == nil else {
+            throw DatabaseError.migrationFailed(
+                "The portable-recovery validation destination is already occupied."
+            )
+        }
+        try requirePathIdentity(
+            at: loaded.url,
+            expected: loaded.identity,
+            requireSingleLink: true,
+            trustedRoots: trustedRoots
+        )
+        try renameExclusively(
+            from: loaded.url,
+            to: destinationURL,
+            trustedRoots: trustedRoots
+        )
+        try synchronizeDirectory(
+            at: databaseURL.deletingLastPathComponent(),
+            trustedRoots: trustedRoots
+        )
+        let transitioned = try loadPortableRestoreValidationControl(
+            at: destinationURL,
+            phase: phase,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        guard transitioned.identity == loaded.identity,
+              transitioned.data == loaded.data,
+              try portableRestoreIdentity(
+                at: loaded.url,
+                trustedRoots: trustedRoots
+              ) == nil else {
+            throw DatabaseError.migrationFailed(
+                "The portable-recovery validation phase transition changed its durable authority."
+            )
+        }
+        return transitioned
+    }
+
+    nonisolated private static func makePortableRestoreValidationLease(
+        active: LoadedPortableRestoreValidationControl,
+        manifest: LoadedPortableRestoreReceipt,
+        databaseURL: URL
+    ) throws -> PortableRestoreValidationLease {
+        try requireValidationControlMatchesManifest(
+            active,
+            manifest: manifest,
+            databaseURL: databaseURL
+        )
+        return PortableRestoreValidationLease(
+            transactionID: active.control.transactionID,
+            manifestURL: manifest.receiptURL,
+            manifestIdentity: manifest.receiptIdentity,
+            manifestSHA256: sha256Hex(manifest.receiptData),
+            activeControlURL: active.url,
+            activeControlIdentity: active.identity,
+            activeControlSHA256: sha256Hex(active.data)
+        )
+    }
+
+    nonisolated private static func loadPortableRestoreValidationLease(
+        _ lease: PortableRestoreValidationLease,
+        for databaseURL: URL,
+        trustedRoots: TrustedPathScope
+    ) throws -> (
+        active: LoadedPortableRestoreValidationControl,
+        manifest: LoadedPortableRestoreReceipt
+    ) {
+        guard lease.activeControlURL.standardizedFileURL
+                == portableRestoreValidationControlURL(
+                    for: databaseURL,
+                    transactionID: lease.transactionID,
+                    phase: .active
+                ).standardizedFileURL,
+              lease.manifestURL.standardizedFileURL
+                == portableRestoreManifestURL(
+                    for: databaseURL,
+                    transactionID: lease.transactionID
+                ).standardizedFileURL else {
+            throw DatabaseError.migrationFailed(
+                "The portable-recovery validation lease belongs to another archive."
+            )
+        }
+        let active = try loadPortableRestoreValidationControl(
+            at: lease.activeControlURL,
+            phase: .active,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        let manifest = try loadCompletedPortableRestoreManifest(
+            at: lease.manifestURL,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        guard active.identity == lease.activeControlIdentity,
+              sha256Hex(active.data) == lease.activeControlSHA256,
+              manifest.receiptIdentity == lease.manifestIdentity,
+              sha256Hex(manifest.receiptData) == lease.manifestSHA256 else {
+            throw DatabaseError.migrationFailed(
+                "The portable-recovery validation lease changed before use."
+            )
+        }
+        try requireValidationControlMatchesManifest(
+            active,
+            manifest: manifest,
+            databaseURL: databaseURL
+        )
+        return (active, manifest)
+    }
+
+    nonisolated private static func requirePassedPortableRestoreValidation(
+        for manifest: LoadedPortableRestoreReceipt,
+        databaseURL: URL,
+        trustedRoots: TrustedPathScope
+    ) throws {
+        guard manifest.receipt.version >= 3,
+              manifest.receipt.origin == .knownHealthyReplacement else { return }
+        let entries = try portableRestoreValidationEntries(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ).filter { $0.transactionID == manifest.receipt.transactionID }
+        let passed = entries.filter { $0.kind == .phase(.passed) }
+        guard passed.count == 1,
+              entries.allSatisfy({ $0.kind == .phase(.passed) }) else {
+            throw DatabaseError.migrationFailed(
+                "A current healthy portable replacement lacks one durable passed validation state."
+            )
+        }
+        let loaded = try loadPortableRestoreValidationControl(
+            at: passed[0].url,
+            phase: .passed,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        try requireValidationControlMatchesManifest(
+            loaded,
+            manifest: manifest,
+            databaseURL: databaseURL
+        )
+    }
+
+    nonisolated private static func requireNoUnvalidatedCurrentHealthyPortableRestore(
+        for databaseURL: URL,
+        entries: [PortableRestoreValidationEntry],
+        trustedRoots: TrustedPathScope
+    ) throws {
+        let canonicalIdentity = try portableRestoreIdentity(
+            at: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        for manifestURL in try portableRestoreManifestURLs(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ) {
+            guard let manifest = try? loadCompletedPortableRestoreManifest(
+                at: manifestURL,
+                for: databaseURL,
+                trustedRoots: trustedRoots
+            ), manifest.receipt.version >= 3,
+               manifest.receipt.origin == .knownHealthyReplacement else { continue }
+            let receipt = manifest.receipt
+            let transactionEntries = entries.filter {
+                $0.transactionID == receipt.transactionID
+            }
+            if canonicalIdentity == receipt.candidateIdentity {
+                let passed = transactionEntries.filter {
+                    $0.kind == .phase(.passed)
+                }
+                guard passed.count == 1,
+                      transactionEntries.allSatisfy({
+                        $0.kind == .phase(.passed)
+                      }) else {
+                    throw DatabaseError.migrationFailed(
+                        "The installed healthy portable replacement lacks durable first-open validation state."
+                    )
+                }
+                let loaded = try loadPortableRestoreValidationControl(
+                    at: passed[0].url,
+                    phase: .passed,
+                    for: databaseURL,
+                    trustedRoots: trustedRoots
+                )
+                try requireValidationControlMatchesManifest(
+                    loaded,
+                    manifest: manifest,
+                    databaseURL: databaseURL
+                )
+            } else if let original = receipt.originalPrimary,
+                      canonicalIdentity == original.identity {
+                let rolledBack = transactionEntries.filter {
+                    $0.kind == .phase(.rolledBack)
+                }
+                let rollback = transactionEntries.filter {
+                    $0.kind == .rollback
+                }
+                guard rolledBack.count == 1,
+                      rollback.count == 1,
+                      transactionEntries.count == 2 else {
+                    throw DatabaseError.migrationFailed(
+                        "A restored healthy primary lacks its durable portable-recovery rollback terminal."
+                    )
+                }
+            }
+        }
+    }
+
+    nonisolated private static func validatePortableRestoreValidationRollbackReceipt(
+        _ receipt: PortableRestoreValidationRollbackReceipt,
+        url: URL,
+        databaseURL: URL
+    ) throws {
+        guard receipt.version == portableRestoreValidationVersion,
+              isCanonicalUUID(receipt.transactionID),
+              receipt.databasePath == databaseURL.standardizedFileURL.path,
+              url.standardizedFileURL == portableRestoreValidationRollbackURL(
+                for: databaseURL,
+                transactionID: receipt.transactionID
+              ).standardizedFileURL,
+              receipt.manifestIdentity.linkCount == 1,
+              receipt.validationControlIdentity.linkCount == 1,
+              isCanonicalSHA256Hex(receipt.manifestSHA256),
+              isCanonicalSHA256Hex(receipt.validationControlSHA256) else {
+            throw DatabaseError.migrationFailed(
+                "The portable-recovery validation rollback journal is malformed."
+            )
+        }
+        let candidateURL = portableRestoreCandidateURL(
+            for: databaseURL,
+            transactionID: receipt.transactionID
+        )
+        var roles = Set<String>()
+        for artifact in receipt.candidateSidecars {
+            guard ["wal", "shm", "journal"].contains(artifact.role),
+                  roles.insert(artifact.role).inserted,
+                  artifact.originalPath == URL(
+                    fileURLWithPath: databaseURL.path + "-\(artifact.role)"
+                  ).standardizedFileURL.path,
+                  artifact.recoveryPath == URL(
+                    fileURLWithPath: candidateURL.path + "-\(artifact.role)"
+                  ).standardizedFileURL.path,
+                  artifact.identity.linkCount == 1 else {
+                throw DatabaseError.migrationFailed(
+                    "The portable-recovery validation rollback journal has an invalid candidate sidecar."
+                )
+            }
+        }
+        let identities = [receipt.manifestIdentity, receipt.validationControlIdentity]
+            + receipt.candidateSidecars.map(\.identity)
+        guard Set(identities.map { "\($0.device):\($0.inode)" }).count
+                == identities.count else {
+            throw DatabaseError.migrationFailed(
+                "The portable-recovery validation rollback journal aliases control and sidecar roles."
+            )
+        }
+    }
+
+    nonisolated private static func loadPortableRestoreValidationRollbackReceipt(
+        at url: URL,
+        for databaseURL: URL,
+        trustedRoots: TrustedPathScope
+    ) throws -> LoadedPortableRestoreValidationRollbackReceipt {
+        let pinned = try readPinnedPortableRestoreControlFile(
+            at: url,
+            trustedRoots: trustedRoots
+        )
+        do {
+            let receipt = try JSONDecoder().decode(
+                PortableRestoreValidationRollbackReceipt.self,
+                from: pinned.data
+            )
+            try validatePortableRestoreValidationRollbackReceipt(
+                receipt,
+                url: url,
+                databaseURL: databaseURL
+            )
+            return LoadedPortableRestoreValidationRollbackReceipt(
+                receipt: receipt,
+                url: url,
+                identity: pinned.identity,
+                data: pinned.data,
+                descriptor: pinned.descriptor
+            )
+        } catch {
+            Darwin.close(pinned.descriptor)
+            if error is DatabaseError { throw error }
+            throw DatabaseError.migrationFailed(
+                "The portable-recovery validation rollback journal is unreadable; every archive file was preserved."
+            )
+        }
+    }
+
+    nonisolated private static func validatedPortableRestoreRollbackTerminal(
+        transactionID: String,
+        entries: [PortableRestoreValidationEntry],
+        databaseURL: URL,
+        trustedRoots: TrustedPathScope
+    ) throws -> ValidatedPortableRestoreRollbackTerminal {
+        let transactionEntries = entries.filter {
+            $0.transactionID == transactionID
+        }
+        let rollbacks = transactionEntries.filter { $0.kind == .rollback }
+        let terminals = transactionEntries.filter {
+            $0.kind == .phase(.rolledBack)
+        }
+        guard rollbacks.count == 1,
+              terminals.count == 1,
+              transactionEntries.count == 2 else {
+            throw DatabaseError.migrationFailed(
+                "A portable-recovery rollback journal lacks one exact terminal state."
+            )
+        }
+        let manifest = try loadCompletedPortableRestoreManifest(
+            at: portableRestoreManifestURL(
+                for: databaseURL,
+                transactionID: transactionID
+            ),
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        let terminal = try loadPortableRestoreValidationControl(
+            at: terminals[0].url,
+            phase: .rolledBack,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        try requireValidationControlMatchesManifest(
+            terminal,
+            manifest: manifest,
+            databaseURL: databaseURL
+        )
+        let rollback = try loadPortableRestoreValidationRollbackReceipt(
+            at: rollbacks[0].url,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        guard rollback.receipt.manifestIdentity == manifest.receiptIdentity,
+              rollback.receipt.manifestSHA256 == sha256Hex(manifest.receiptData),
+              rollback.receipt.validationControlIdentity == terminal.identity,
+              rollback.receipt.validationControlSHA256 == sha256Hex(terminal.data) else {
+            throw DatabaseError.migrationFailed(
+                "The portable-recovery rollback terminal no longer matches its durable journal."
+            )
+        }
+        return ValidatedPortableRestoreRollbackTerminal(
+            transactionID: transactionID,
+            originalPrimaryIdentity: terminal.control.originalPrimary.identity,
+            originalPrimaryInstallationID: terminal.control.originalPrimaryInstallationID
+        )
+    }
+
+    nonisolated private static func ensurePortableRestoreValidationRollbackReceipt(
+        active: LoadedPortableRestoreValidationControl,
+        manifest: LoadedPortableRestoreReceipt,
+        databaseURL: URL,
+        trustedRoots: TrustedPathScope
+    ) throws -> LoadedPortableRestoreValidationRollbackReceipt {
+        try requireValidationControlMatchesManifest(
+            active,
+            manifest: manifest,
+            databaseURL: databaseURL
+        )
+        let rollbackURL = portableRestoreValidationRollbackURL(
+            for: databaseURL,
+            transactionID: active.control.transactionID
+        )
+        let existingIdentity = try portableRestoreIdentity(
+            at: rollbackURL,
+            trustedRoots: trustedRoots
+        )
+        if existingIdentity == nil {
+            let candidateURL = URL(fileURLWithPath: active.control.candidatePath)
+            var sidecars: [PortableRestoreArtifact] = []
+            for role in ["wal", "shm", "journal"] {
+                if let artifact = try portableRestoreArtifactIfPresent(
+                    role: role,
+                    originalURL: URL(fileURLWithPath: databaseURL.path + "-\(role)"),
+                    recoveryURL: URL(fileURLWithPath: candidateURL.path + "-\(role)"),
+                    trustedRoots: trustedRoots
+                ) {
+                    sidecars.append(artifact)
+                }
+            }
+            let occupiedIdentities = [
+                active.identity,
+                manifest.receiptIdentity,
+                active.control.candidateIdentity,
+                active.control.originalPrimary.identity,
+            ] + sidecars.map(\.identity)
+            guard Set(occupiedIdentities.map { "\($0.device):\($0.inode)" }).count
+                    == occupiedIdentities.count else {
+                throw DatabaseError.migrationFailed(
+                    "Portable-recovery validation sidecars alias an archive or control inode."
+                )
+            }
+            let receipt = PortableRestoreValidationRollbackReceipt(
+                version: portableRestoreValidationVersion,
+                transactionID: active.control.transactionID,
+                databasePath: databaseURL.standardizedFileURL.path,
+                manifestIdentity: manifest.receiptIdentity,
+                manifestSHA256: sha256Hex(manifest.receiptData),
+                validationControlIdentity: active.identity,
+                validationControlSHA256: sha256Hex(active.data),
+                candidateSidecars: sidecars
+            )
+            _ = try writeIdentityBoundPortableRestoreControlFile(
+                encodePortableRestoreControlFile(receipt),
+                to: rollbackURL,
+                trustedRoots: trustedRoots
+            )
+        }
+        let loaded = try loadPortableRestoreValidationRollbackReceipt(
+            at: rollbackURL,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        guard loaded.receipt.transactionID == active.control.transactionID,
+              loaded.receipt.manifestIdentity == manifest.receiptIdentity,
+              loaded.receipt.manifestSHA256 == sha256Hex(manifest.receiptData),
+              loaded.receipt.validationControlIdentity == active.identity,
+              loaded.receipt.validationControlSHA256 == sha256Hex(active.data) else {
+            throw DatabaseError.migrationFailed(
+                "The portable-recovery validation rollback journal changed authority."
+            )
+        }
+        let boundIdentities = [
+            active.identity,
+            manifest.receiptIdentity,
+            active.control.candidateIdentity,
+            active.control.originalPrimary.identity,
+        ] + loaded.receipt.candidateSidecars.map(\.identity)
+        guard Set(boundIdentities.map { "\($0.device):\($0.inode)" }).count
+                == boundIdentities.count else {
+            throw DatabaseError.migrationFailed(
+                "The portable-recovery validation rollback journal aliases an archive or control inode."
+            )
+        }
+        return loaded
+    }
+
+    nonisolated private static func encodePortableRestoreControlFile<T: Encodable>(
+        _ value: T
+    ) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        do {
+            return try encoder.encode(value)
+        } catch {
+            throw DatabaseError.migrationFailed(
+                "Could not encode portable-recovery control state."
+            )
+        }
+    }
+
+    nonisolated private static func sha256Hex(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// A stronger metadata primitive for the pre-commit authority. The same
+    /// descriptor is written, fsynced, read back, and identity-checked before
+    /// and after no-replace installation. Failure cleanup is identity-bound;
+    /// it never unlinks a raced replacement merely because its name matches.
+    @discardableResult
+    nonisolated private static func writeIdentityBoundPortableRestoreControlFile(
+        _ data: Data,
+        to url: URL,
+        trustedRoots: TrustedPathScope
+    ) throws -> FileIdentity {
+        guard data.count <= 1_048_576,
+              let parent = try openTrustedPathParent(
+                of: url,
+                trustedRoots: trustedRoots
+              ) else {
+            throw DatabaseError.migrationFailed(
+                "The portable-recovery control-file parent is unavailable."
+            )
+        }
+        defer { Darwin.close(parent.descriptor) }
+        let temporaryName = "\(parent.leafName).write-\(UUID().uuidString)"
+        let descriptor = temporaryName.withCString { name in
+            Darwin.openat(
+                parent.descriptor,
+                name,
+                O_CREAT | O_EXCL | O_RDWR | O_NOFOLLOW | O_CLOEXEC,
+                S_IRUSR | S_IWUSR
+            )
+        }
+        guard descriptor >= 0 else {
+            throw trustedPathError("create portable-recovery control state")
+        }
+        var created = stat()
+        guard Darwin.fstat(descriptor, &created) == 0,
+              created.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+              created.st_nlink == 1,
+              created.st_uid == geteuid(),
+              created.st_mode & mode_t(S_IRWXG | S_IRWXO) == 0,
+              created.st_dev == parent.device else {
+            Darwin.close(descriptor)
+            throw DatabaseError.migrationFailed(
+                "The portable-recovery control temporary has unsafe ownership or identity."
+            )
+        }
+        let createdIdentity = identity(from: created)
+        var installed = false
+        defer {
+            if !installed,
+               let named = try? trustedEntryMetadata(
+                parentDescriptor: parent.descriptor,
+                leafName: temporaryName
+               ),
+               identity(from: named) == createdIdentity {
+                _ = temporaryName.withCString { name in
+                    Darwin.unlinkat(parent.descriptor, name, 0)
+                }
+            }
+            Darwin.close(descriptor)
+        }
+
+        try data.withUnsafeBytes { bytes in
+            try writeAll(
+                descriptor: descriptor,
+                baseAddress: bytes.baseAddress,
+                count: bytes.count
+            )
+        }
+        guard Darwin.fsync(descriptor) == 0,
+              Darwin.lseek(descriptor, 0, SEEK_SET) == 0,
+              try readAll(
+                descriptor: descriptor,
+                maximumSize: 1_048_576
+              ) == data else {
+            throw DatabaseError.migrationFailed(
+                "The portable-recovery control temporary could not be verified after synchronization."
+            )
+        }
+        var synchronized = stat()
+        guard Darwin.fstat(descriptor, &synchronized) == 0,
+              identity(from: synchronized) == createdIdentity,
+              synchronized.st_size == Int64(data.count),
+              let namedTemporary = try trustedEntryMetadata(
+                parentDescriptor: parent.descriptor,
+                leafName: temporaryName
+              ), identity(from: namedTemporary) == createdIdentity else {
+            throw DatabaseError.migrationFailed(
+                "The portable-recovery control temporary changed before installation."
+            )
+        }
+        let renameResult = temporaryName.withCString { temporary in
+            parent.leafName.withCString { destination in
+                Darwin.renameatx_np(
+                    parent.descriptor,
+                    temporary,
+                    parent.descriptor,
+                    destination,
+                    UInt32(RENAME_EXCL)
+                )
+            }
+        }
+        guard renameResult == 0 else {
+            throw trustedPathError("install portable-recovery control state")
+        }
+        // The created inode now has a durable final name. Never perform the
+        // temporary-name cleanup after this point, even if later validation
+        // fails; preserving ambiguous control state is the fail-closed result.
+        installed = true
+        guard let installedMetadata = try trustedEntryMetadata(
+            parentDescriptor: parent.descriptor,
+            leafName: parent.leafName
+        ), identity(from: installedMetadata) == createdIdentity,
+           installedMetadata.st_uid == geteuid(),
+           installedMetadata.st_mode & mode_t(S_IRWXG | S_IRWXO) == 0,
+           Darwin.fsync(parent.descriptor) == 0 else {
+            throw DatabaseError.migrationFailed(
+                "The installed portable-recovery control state could not be identity-bound and synchronized."
+            )
+        }
+        try validateTrustedDirectoryStillNamed(
+            at: url.deletingLastPathComponent(),
+            retainedDevice: parent.device,
+            retainedInode: parent.inode,
+            trustedRoots: trustedRoots
+        )
+        guard Darwin.lseek(descriptor, 0, SEEK_SET) == 0,
+              try readAll(
+                descriptor: descriptor,
+                maximumSize: 1_048_576
+              ) == data else {
+            throw DatabaseError.migrationFailed(
+                "The installed portable-recovery control bytes changed after installation."
+            )
+        }
+        return createdIdentity
+    }
+
+    /// Opens and retains one descriptor for fstat/read/fstat plus the later
+    /// recovery decision. This avoids authorizing rollback from two unrelated
+    /// opens of a replaceable pathname.
+    nonisolated private static func readPinnedPortableRestoreControlFile(
+        at url: URL,
+        trustedRoots: TrustedPathScope
+    ) throws -> (data: Data, identity: FileIdentity, descriptor: Int32) {
+        guard let parent = try openTrustedPathParent(
+            of: url,
+            trustedRoots: trustedRoots
+        ) else {
+            throw DatabaseError.migrationFailed(
+                "The portable-recovery control-file parent disappeared."
+            )
+        }
+        defer { Darwin.close(parent.descriptor) }
+        let descriptor = parent.leafName.withCString { name in
+            Darwin.openat(
+                parent.descriptor,
+                name,
+                O_RDONLY | O_NOFOLLOW | O_CLOEXEC
+            )
+        }
+        guard descriptor >= 0 else {
+            throw trustedPathError("open portable-recovery control state")
+        }
+        var before = stat()
+        guard Darwin.fstat(descriptor, &before) == 0,
+              before.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+              before.st_nlink == 1,
+              before.st_uid == geteuid(),
+              before.st_mode & mode_t(S_IRWXG | S_IRWXO) == 0,
+              before.st_dev == parent.device,
+              before.st_size >= 0,
+              before.st_size <= 1_048_576 else {
+            Darwin.close(descriptor)
+            throw DatabaseError.migrationFailed(
+                "The portable-recovery control state has unsafe metadata."
+            )
+        }
+        do {
+            let data = try readAll(
+                descriptor: descriptor,
+                maximumSize: 1_048_576
+            )
+            var after = stat()
+            guard Darwin.fstat(descriptor, &after) == 0,
+                  identity(from: after) == identity(from: before),
+                  after.st_size == before.st_size,
+                  after.st_mtimespec.tv_sec == before.st_mtimespec.tv_sec,
+                  after.st_mtimespec.tv_nsec == before.st_mtimespec.tv_nsec,
+                  after.st_ctimespec.tv_sec == before.st_ctimespec.tv_sec,
+                  after.st_ctimespec.tv_nsec == before.st_ctimespec.tv_nsec,
+                  let named = try trustedEntryMetadata(
+                    parentDescriptor: parent.descriptor,
+                    leafName: parent.leafName
+                  ), identity(from: named) == identity(from: before) else {
+                throw DatabaseError.migrationFailed(
+                    "The portable-recovery control state changed while it was read."
+                )
+            }
+            try validateTrustedDirectoryStillNamed(
+                at: url.deletingLastPathComponent(),
+                retainedDevice: parent.device,
+                retainedInode: parent.inode,
+                trustedRoots: trustedRoots
+            )
+            return (data, identity(from: before), descriptor)
+        } catch {
+            Darwin.close(descriptor)
+            throw error
+        }
+    }
+
+    /// Strict write temporaries are never recovery authority: their writer has
+    /// not completed the no-replace rename. With the exclusive lifecycle lock,
+    /// no cooperative stage/claim/formal writer can still be using them. Move
+    /// each retained inode to an unpredictable recognized quarantine, prove the
+    /// move, then unlink and prove the retained descriptor has no names left.
+    /// The bytes are never decoded, promoted, or used for a Keychain decision.
+    nonisolated private static func removeAbandonedPortableRestoreControlFiles(
+        for databaseURL: URL,
+        lifecycleLock: ArchiveLifecycleLock,
+        trustedRoots: TrustedPathScope
+    ) throws {
+        guard lifecycleLock.mode == .exclusive else {
+            throw DatabaseError.archiveInUse
+        }
+        try validateArchiveLifecycleLock(
+            lifecycleLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        var temporaryURLs = try portableRestoreAbandonedControlURLs(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        // A strict write temporary is never authority, regardless of the
+        // transaction ID encoded in its name: its writer has not completed the
+        // no-replace rename. Exclusivity proves no cooperative writer is live,
+        // including when no canonical staging receipt survived the same crash.
+        let formalTemporaries = try portableRestoreFormalReceiptWriteTemporaries(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        temporaryURLs.append(contentsOf: formalTemporaries.map(\.url))
+
+        for url in uniqueURLs(temporaryURLs).sorted(by: {
+            $0.lastPathComponent < $1.lastPathComponent
+        }) {
+            try quarantineAndRemoveAbandonedPortableRestoreControlFile(
+                at: url,
+                for: databaseURL,
+                trustedRoots: trustedRoots
+            )
+        }
+        guard try portableRestoreAbandonedControlURLs(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ).isEmpty else {
+            throw DatabaseError.migrationFailed(
+                "Portable-recovery control temporaries remained after cleanup."
+            )
+        }
+        guard try portableRestoreFormalReceiptWriteTemporaries(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ).isEmpty else {
+            throw DatabaseError.migrationFailed(
+                "Portable-recovery receipt temporaries remained after cleanup."
+            )
+        }
+        try validateArchiveLifecycleLock(
+            lifecycleLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+    }
+
+    nonisolated private static func quarantineAndRemoveAbandonedPortableRestoreControlFile(
+        at sourceURL: URL,
+        for databaseURL: URL,
+        trustedRoots: TrustedPathScope
+    ) throws {
+        let pinned = try readPinnedPortableRestoreControlFile(
+            at: sourceURL,
+            trustedRoots: trustedRoots
+        )
+        defer { Darwin.close(pinned.descriptor) }
+        var retainedBefore = stat()
+        guard Darwin.fstat(pinned.descriptor, &retainedBefore) == 0,
+              identity(from: retainedBefore) == pinned.identity,
+              retainedBefore.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+              retainedBefore.st_mode & mode_t(0o777)
+                == mode_t(S_IRUSR | S_IWUSR),
+              retainedBefore.st_uid == geteuid(),
+              retainedBefore.st_nlink == 1 else {
+            throw DatabaseError.migrationFailed(
+                "An abandoned portable-recovery control file has unsafe metadata."
+            )
+        }
+
+        let quarantineURL = portableRestoreAbandonedControlQuarantineURL(
+            for: databaseURL,
+            nonce: UUID().uuidString
+        )
+        guard sourceURL.deletingLastPathComponent().standardizedFileURL
+                == quarantineURL.deletingLastPathComponent().standardizedFileURL,
+              let sourceParent = try openTrustedPathParent(
+                of: sourceURL,
+                trustedRoots: trustedRoots
+              ),
+              let quarantineParent = try openTrustedPathParent(
+                of: quarantineURL,
+                trustedRoots: trustedRoots
+              ) else {
+            throw DatabaseError.migrationFailed(
+                "The abandoned portable-recovery control parent is unavailable."
+            )
+        }
+        defer {
+            Darwin.close(sourceParent.descriptor)
+            Darwin.close(quarantineParent.descriptor)
+        }
+        guard sourceParent.device == quarantineParent.device,
+              sourceParent.inode == quarantineParent.inode,
+              try trustedEntryMetadata(
+                parentDescriptor: quarantineParent.descriptor,
+                leafName: quarantineParent.leafName
+              ) == nil,
+              let namedSource = try trustedEntryMetadata(
+                parentDescriptor: sourceParent.descriptor,
+                leafName: sourceParent.leafName
+              ),
+              identity(from: namedSource) == pinned.identity else {
+            throw DatabaseError.migrationFailed(
+                "The abandoned portable-recovery control name changed before quarantine."
+            )
+        }
+
+        let renameResult = sourceParent.leafName.withCString { sourceName in
+            quarantineParent.leafName.withCString { quarantineName in
+                Darwin.renameatx_np(
+                    sourceParent.descriptor,
+                    sourceName,
+                    quarantineParent.descriptor,
+                    quarantineName,
+                    UInt32(RENAME_EXCL)
+                )
+            }
+        }
+        guard renameResult == 0,
+              Darwin.fsync(sourceParent.descriptor) == 0,
+              try trustedEntryMetadata(
+                parentDescriptor: sourceParent.descriptor,
+                leafName: sourceParent.leafName
+              ) == nil,
+              let quarantined = try trustedEntryMetadata(
+                parentDescriptor: quarantineParent.descriptor,
+                leafName: quarantineParent.leafName
+              ),
+              identity(from: quarantined) == pinned.identity,
+              quarantined.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+              quarantined.st_mode & mode_t(0o777)
+                == mode_t(S_IRUSR | S_IWUSR),
+              quarantined.st_uid == geteuid(),
+              quarantined.st_nlink == 1 else {
+            throw DatabaseError.migrationFailed(
+                "The abandoned portable-recovery control quarantine could not be identity-bound."
+            )
+        }
+        var retainedAfterRename = stat()
+        guard Darwin.fstat(pinned.descriptor, &retainedAfterRename) == 0,
+              identity(from: retainedAfterRename) == pinned.identity,
+              retainedAfterRename.st_nlink == 1 else {
+            throw DatabaseError.migrationFailed(
+                "The retained portable-recovery control inode changed during quarantine."
+            )
+        }
+        let unlinkResult = quarantineParent.leafName.withCString { name in
+            Darwin.unlinkat(quarantineParent.descriptor, name, 0)
+        }
+        guard unlinkResult == 0 else {
+            throw trustedPathError(
+                "unlink an abandoned portable-recovery control quarantine"
+            )
+        }
+        var retainedAfterUnlink = stat()
+        guard Darwin.fstat(pinned.descriptor, &retainedAfterUnlink) == 0,
+              retainedAfterUnlink.st_dev == retainedBefore.st_dev,
+              retainedAfterUnlink.st_ino == retainedBefore.st_ino,
+              retainedAfterUnlink.st_nlink == 0,
+              Darwin.fsync(quarantineParent.descriptor) == 0 else {
+            throw DatabaseError.migrationFailed(
+                "The abandoned portable-recovery control inode was not fully removed."
+            )
+        }
+        try validateTrustedDirectoryStillNamed(
+            at: sourceURL.deletingLastPathComponent(),
+            retainedDevice: sourceParent.device,
+            retainedInode: sourceParent.inode,
+            trustedRoots: trustedRoots
+        )
+    }
+
+    nonisolated private static func validatePortableRestoreStagingReceipt(
+        _ receipt: PortableRestoreStagingReceipt,
+        databaseURL: URL
+    ) throws {
+        guard receipt.version == portableRestoreStagingVersion,
+              isCanonicalUUID(receipt.transactionID),
+              receipt.databasePath == databaseURL.standardizedFileURL.path,
+              receipt.candidatePath == portableRestoreCandidateURL(
+                for: databaseURL,
+                transactionID: receipt.transactionID
+              ).standardizedFileURL.path,
+              isCanonicalSHA256Hex(receipt.candidateSeedSHA256),
+              receipt.keyPlan.transactionID == receipt.transactionID else {
+            throw DatabaseError.migrationFailed(
+                "The portable-recovery staging receipt is not bound to this archive and transaction."
+            )
+        }
+        try DatabaseKeyStore.validatePortableRestoreKeyDescriptor(receipt.keyPlan)
+    }
+
+    nonisolated private static func loadPortableRestoreStagingReceipt(
+        for databaseURL: URL,
+        trustedRoots: TrustedPathScope
+    ) throws -> LoadedPortableRestoreStagingReceipt {
+        let receiptURL = portableRestoreStagingReceiptURL(for: databaseURL)
+        let pinned = try readPinnedPortableRestoreControlFile(
+            at: receiptURL,
+            trustedRoots: trustedRoots
+        )
+        do {
+            let receipt = try JSONDecoder().decode(
+                PortableRestoreStagingReceipt.self,
+                from: pinned.data
+            )
+            try validatePortableRestoreStagingReceipt(
+                receipt,
+                databaseURL: databaseURL
+            )
+            guard let parent = try openTrustedDirectoryUncached(
+                at: databaseURL.deletingLastPathComponent(),
+                trustedRoots: trustedRoots.trustedRoots,
+                createIfMissing: false
+            ) else {
+                throw DatabaseError.migrationFailed(
+                    "The portable-recovery staging parent disappeared."
+                )
+            }
+            defer { Darwin.close(parent.descriptor) }
+            guard UInt64(parent.device) == receipt.databaseParentDevice,
+                  UInt64(parent.inode) == receipt.databaseParentInode else {
+                throw DatabaseError.migrationFailed(
+                    "The portable-recovery staging parent was rebound after the receipt was created."
+                )
+            }
+            return LoadedPortableRestoreStagingReceipt(
+                receipt: receipt,
+                receiptURL: receiptURL,
+                receiptIdentity: pinned.identity,
+                receiptData: pinned.data,
+                receiptSHA256: sha256Hex(pinned.data),
+                descriptor: pinned.descriptor
+            )
+        } catch {
+            Darwin.close(pinned.descriptor)
+            if error is DatabaseError || error is DatabaseKeyStoreError {
+                throw error
+            }
+            throw DatabaseError.migrationFailed(
+                "The portable-recovery staging receipt is unreadable or malformed; all recovery state was preserved."
+            )
+        }
+    }
+
+    nonisolated private static func loadPortableRestoreCandidateClaimIfPresent(
+        staging: LoadedPortableRestoreStagingReceipt,
+        databaseURL: URL,
+        trustedRoots: TrustedPathScope
+    ) throws -> LoadedPortableRestoreCandidateClaim? {
+        let claimURL = portableRestoreStagingClaimURL(for: databaseURL)
+        guard try pathEntryMetadata(
+            at: claimURL,
+            trustedRoots: trustedRoots
+        ) != nil else { return nil }
+        let pinned = try readPinnedPortableRestoreControlFile(
+            at: claimURL,
+            trustedRoots: trustedRoots
+        )
+        do {
+            let claim = try JSONDecoder().decode(
+                PortableRestoreCandidateClaim.self,
+                from: pinned.data
+            )
+            guard claim.version == portableRestoreStagingVersion,
+                  claim.transactionID == staging.receipt.transactionID,
+                  claim.databasePath == staging.receipt.databasePath,
+                  claim.candidatePath == staging.receipt.candidatePath,
+                  claim.stagingReceiptIdentity == staging.receiptIdentity,
+                  claim.stagingReceiptSHA256 == staging.receiptSHA256,
+                  claim.candidateIdentity.linkCount == 1,
+                  claim.candidateSeedSHA256
+                    == staging.receipt.candidateSeedSHA256 else {
+                throw DatabaseError.migrationFailed(
+                    "The portable-recovery candidate claim does not match its immutable staging receipt."
+                )
+            }
+            return LoadedPortableRestoreCandidateClaim(
+                claim: claim,
+                claimURL: claimURL,
+                claimIdentity: pinned.identity,
+                claimData: pinned.data,
+                descriptor: pinned.descriptor
+            )
+        } catch {
+            Darwin.close(pinned.descriptor)
+            if error is DatabaseError { throw error }
+            throw DatabaseError.migrationFailed(
+                "The portable-recovery candidate claim is unreadable or malformed; all recovery state was preserved."
+            )
+        }
+    }
+
+    nonisolated private static func requirePortableRestorePreparationLock(
+        _ lifecycleLock: ArchiveLifecycleLock,
+        for databaseURL: URL,
+        trustedRoots: TrustedPathScope
+    ) throws {
+        switch lifecycleLock.mode {
+        case .shared, .exclusive:
+            break
+        }
+        try validateArchiveLifecycleLock(
+            lifecycleLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        try validateTrustedDatabaseParentsStillNamed(
+            [databaseURL],
+            trustedRoots: trustedRoots
+        )
+    }
+
+    nonisolated private static func createPortableRestoreSeedCandidate(
+        _ seed: Data,
+        at candidateURL: URL,
+        trustedRoots: TrustedPathScope
+    ) throws -> FileIdentity {
+        guard seed.count == portableRestoreCandidateSeedLength,
+              let parent = try openTrustedPathParent(
+                of: candidateURL,
+                trustedRoots: trustedRoots
+              ) else {
+            throw DatabaseError.migrationFailed(
+                "The staged candidate parent is unavailable."
+            )
+        }
+        defer { Darwin.close(parent.descriptor) }
+        let descriptor = parent.leafName.withCString { name in
+            Darwin.openat(
+                parent.descriptor,
+                name,
+                O_CREAT | O_EXCL | O_RDWR | O_NOFOLLOW | O_CLOEXEC,
+                S_IRUSR | S_IWUSR
+            )
+        }
+        guard descriptor >= 0 else {
+            throw trustedPathError("create the staged portable-recovery candidate")
+        }
+        var created = stat()
+        guard Darwin.fstat(descriptor, &created) == 0,
+              created.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+              created.st_nlink == 1,
+              created.st_uid == geteuid(),
+              created.st_mode & mode_t(S_IRWXG | S_IRWXO) == 0,
+              created.st_dev == parent.device else {
+            Darwin.close(descriptor)
+            throw DatabaseError.migrationFailed(
+                "The staged candidate has unsafe ownership or identity."
+            )
+        }
+        let createdIdentity = identity(from: created)
+        var succeeded = false
+        defer {
+            Darwin.close(descriptor)
+            if !succeeded,
+               let named = try? trustedEntryMetadata(
+                parentDescriptor: parent.descriptor,
+                leafName: parent.leafName
+               ),
+               identity(from: named) == createdIdentity {
+                _ = parent.leafName.withCString { name in
+                    Darwin.unlinkat(parent.descriptor, name, 0)
+                }
+            }
+        }
+        try seed.withUnsafeBytes { bytes in
+            try writeAll(
+                descriptor: descriptor,
+                baseAddress: bytes.baseAddress,
+                count: bytes.count
+            )
+        }
+        guard Darwin.fsync(descriptor) == 0,
+              Darwin.fsync(parent.descriptor) == 0,
+              let named = try trustedEntryMetadata(
+                parentDescriptor: parent.descriptor,
+                leafName: parent.leafName
+              ), identity(from: named) == createdIdentity else {
+            throw DatabaseError.migrationFailed(
+                "The staged candidate seed could not be synchronized and identity-bound."
+            )
+        }
+        try validateTrustedDirectoryStillNamed(
+            at: candidateURL.deletingLastPathComponent(),
+            retainedDevice: parent.device,
+            retainedInode: parent.inode,
+            trustedRoots: trustedRoots
+        )
+        succeeded = true
+        return createdIdentity
+    }
+
+    nonisolated private static func truncatePortableRestoreSeedCandidate(
+        at candidateURL: URL,
+        expectedIdentity: FileIdentity,
+        expectedSeedSHA256: String,
+        trustedRoots: TrustedPathScope
+    ) throws {
+        guard let parent = try openTrustedPathParent(
+            of: candidateURL,
+            trustedRoots: trustedRoots
+        ) else {
+            throw DatabaseError.migrationFailed(
+                "The claimed portable-recovery candidate disappeared."
+            )
+        }
+        defer { Darwin.close(parent.descriptor) }
+        let descriptor = parent.leafName.withCString { name in
+            Darwin.openat(
+                parent.descriptor,
+                name,
+                O_RDWR | O_NOFOLLOW | O_CLOEXEC
+            )
+        }
+        guard descriptor >= 0 else {
+            throw trustedPathError("open the claimed portable-recovery candidate")
+        }
+        defer { Darwin.close(descriptor) }
+        var metadata = stat()
+        guard Darwin.fstat(descriptor, &metadata) == 0,
+              identity(from: metadata) == expectedIdentity,
+              metadata.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+              metadata.st_nlink == 1,
+              metadata.st_uid == geteuid(),
+              metadata.st_mode & mode_t(S_IRWXG | S_IRWXO) == 0,
+              metadata.st_size == Int64(portableRestoreCandidateSeedLength) else {
+            throw DatabaseError.migrationFailed(
+                "The claimed portable-recovery candidate seed or identity changed before materialization."
+            )
+        }
+        let seed = try readAll(
+            descriptor: descriptor,
+            maximumSize: portableRestoreCandidateSeedLength
+        )
+        guard seed.count == portableRestoreCandidateSeedLength,
+              sha256Hex(seed) == expectedSeedSHA256,
+              Darwin.ftruncate(descriptor, 0) == 0,
+              Darwin.fsync(descriptor) == 0 else {
+            throw DatabaseError.migrationFailed(
+                "The claimed portable-recovery candidate seed or identity changed before materialization."
+            )
+        }
+        try requirePathIdentity(
+            at: candidateURL,
+            expected: expectedIdentity,
+            requireSingleLink: true,
+            trustedRoots: trustedRoots
+        )
+        try synchronizeDirectory(
+            at: candidateURL.deletingLastPathComponent(),
+            trustedRoots: trustedRoots
+        )
+    }
+
+    nonisolated private static func removeSeedOnlyPortableRestoreCandidate(
+        at candidateURL: URL,
+        expectedIdentity: FileIdentity,
+        expectedSeedSHA256: String,
+        trustedRoots: TrustedPathScope
+    ) throws {
+        let pinned = try readPinnedPortableRestoreCandidate(
+            at: candidateURL,
+            maximumSize: portableRestoreCandidateSeedLength,
+            trustedRoots: trustedRoots
+        )
+        defer { Darwin.close(pinned.descriptor) }
+        guard pinned.identity == expectedIdentity,
+              pinned.data.count == portableRestoreCandidateSeedLength,
+              sha256Hex(pinned.data) == expectedSeedSHA256 else {
+            throw DatabaseError.migrationFailed(
+                "The unclaimed staged candidate is not the recorded ownership seed."
+            )
+        }
+        try requireNoCanonicalDatabaseSidecars(
+            for: candidateURL,
+            trustedRoots: trustedRoots
+        )
+        try unlinkTrustedRegularFile(
+            at: candidateURL,
+            expectedIdentity: expectedIdentity,
+            requireSingleLink: true,
+            trustedRoots: trustedRoots
+        )
+        try synchronizeDirectory(
+            at: candidateURL.deletingLastPathComponent(),
+            trustedRoots: trustedRoots
+        )
+    }
+
+    nonisolated private static func readPinnedPortableRestoreCandidate(
+        at url: URL,
+        maximumSize: Int,
+        trustedRoots: TrustedPathScope
+    ) throws -> (data: Data, identity: FileIdentity, descriptor: Int32) {
+        guard let parent = try openTrustedPathParent(
+            of: url,
+            trustedRoots: trustedRoots
+        ) else {
+            throw DatabaseError.migrationFailed(
+                "The staged portable-recovery candidate parent disappeared."
+            )
+        }
+        defer { Darwin.close(parent.descriptor) }
+        let descriptor = parent.leafName.withCString { name in
+            Darwin.openat(
+                parent.descriptor,
+                name,
+                O_RDONLY | O_NOFOLLOW | O_CLOEXEC
+            )
+        }
+        guard descriptor >= 0 else {
+            throw trustedPathError("open a staged portable-recovery candidate")
+        }
+        var metadata = stat()
+        guard Darwin.fstat(descriptor, &metadata) == 0,
+              metadata.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+              metadata.st_nlink == 1,
+              metadata.st_uid == geteuid(),
+              metadata.st_mode & mode_t(S_IRWXG | S_IRWXO) == 0,
+              metadata.st_dev == parent.device,
+              metadata.st_size >= 0,
+              metadata.st_size <= maximumSize else {
+            Darwin.close(descriptor)
+            throw DatabaseError.migrationFailed(
+                "The staged portable-recovery candidate has unsafe metadata."
+            )
+        }
+        do {
+            let data = try readAll(
+                descriptor: descriptor,
+                maximumSize: maximumSize
+            )
+            let fileIdentity = identity(from: metadata)
+            guard let named = try trustedEntryMetadata(
+                parentDescriptor: parent.descriptor,
+                leafName: parent.leafName
+            ), identity(from: named) == fileIdentity else {
+                throw DatabaseError.migrationFailed(
+                    "The staged portable-recovery candidate changed while it was retained."
+                )
+            }
+            return (data, fileIdentity, descriptor)
+        } catch {
+            Darwin.close(descriptor)
+            throw error
+        }
+    }
+
+    nonisolated private static func removeStagedPortableRestoreCandidate(
+        staging: LoadedPortableRestoreStagingReceipt,
+        claim: LoadedPortableRestoreCandidateClaim?,
+        databaseURL: URL,
+        trustedRoots: TrustedPathScope
+    ) throws {
+        let candidateURL = URL(fileURLWithPath: staging.receipt.candidatePath)
+        let discardURL = portableRestoreStagingDiscardURL(
+            for: databaseURL,
+            transactionID: staging.receipt.transactionID
+        )
+        try requireNoCanonicalDatabaseSidecars(
+            for: candidateURL,
+            trustedRoots: trustedRoots
+        )
+        let candidateState = try inspectPathState(
+            at: candidateURL,
+            trustedRoots: trustedRoots
+        )
+        let discardState = try inspectPathState(
+            at: discardURL,
+            trustedRoots: trustedRoots
+        )
+        guard candidateState.format == .missing || discardState.format == .missing else {
+            throw DatabaseError.migrationFailed(
+                "Both staged and quarantined portable-recovery candidates exist; all state was preserved."
+            )
+        }
+
+        if candidateState.format != .missing {
+            let expectedIdentity: FileIdentity
+            if let claim {
+                expectedIdentity = claim.claim.candidateIdentity
+                try requirePathIdentity(
+                    at: candidateURL,
+                    expected: expectedIdentity,
+                    requireSingleLink: true,
+                    trustedRoots: trustedRoots
+                )
+            } else {
+                let seed = try readPinnedPortableRestoreCandidate(
+                    at: candidateURL,
+                    maximumSize: portableRestoreCandidateSeedLength,
+                    trustedRoots: trustedRoots
+                )
+                defer { Darwin.close(seed.descriptor) }
+                guard seed.data.count == portableRestoreCandidateSeedLength,
+                      sha256Hex(seed.data)
+                        == staging.receipt.candidateSeedSHA256 else {
+                    throw DatabaseError.migrationFailed(
+                        "An unclaimed portable-recovery candidate is not the durable ownership seed."
+                    )
+                }
+                expectedIdentity = seed.identity
+            }
+            try renameExclusively(
+                from: candidateURL,
+                to: discardURL,
+                trustedRoots: trustedRoots
+            )
+            try synchronizeDirectory(
+                at: databaseURL.deletingLastPathComponent(),
+                trustedRoots: trustedRoots
+            )
+            try requirePathIdentity(
+                at: discardURL,
+                expected: expectedIdentity,
+                requireSingleLink: true,
+                trustedRoots: trustedRoots
+            )
+        }
+
+        if try pathEntryMetadata(
+            at: discardURL,
+            trustedRoots: trustedRoots
+        ) != nil {
+            let expectedIdentity: FileIdentity
+            if let claim {
+                expectedIdentity = claim.claim.candidateIdentity
+            } else {
+                let seed = try readPinnedPortableRestoreCandidate(
+                    at: discardURL,
+                    maximumSize: portableRestoreCandidateSeedLength,
+                    trustedRoots: trustedRoots
+                )
+                defer { Darwin.close(seed.descriptor) }
+                guard seed.data.count == portableRestoreCandidateSeedLength,
+                      sha256Hex(seed.data)
+                        == staging.receipt.candidateSeedSHA256 else {
+                    throw DatabaseError.migrationFailed(
+                        "The unclaimed portable-recovery quarantine is not the durable ownership seed."
+                    )
+                }
+                expectedIdentity = seed.identity
+            }
+            try unlinkTrustedRegularFile(
+                at: discardURL,
+                expectedIdentity: expectedIdentity,
+                requireSingleLink: true,
+                trustedRoots: trustedRoots
+            )
+            try synchronizeDirectory(
+                at: databaseURL.deletingLastPathComponent(),
+                trustedRoots: trustedRoots
+            )
+        }
+    }
+
+    nonisolated private static func requirePortableRestoreCandidateNamespaceAbsent(
+        staging: PortableRestoreStagingReceipt,
+        databaseURL: URL,
+        trustedRoots: TrustedPathScope
+    ) throws {
+        let candidateURL = URL(fileURLWithPath: staging.candidatePath)
+        let discardURL = portableRestoreStagingDiscardURL(
+            for: databaseURL,
+            transactionID: staging.transactionID
+        )
+        let paths = [candidateURL, discardURL] + ["-wal", "-shm", "-journal"].map {
+            URL(fileURLWithPath: candidateURL.path + $0)
+        }
+        guard try paths.allSatisfy({
+            try pathEntryMetadata(at: $0, trustedRoots: trustedRoots) == nil
+        }) else {
+            throw DatabaseError.migrationFailed(
+                "Portable-recovery candidate cleanup could not prove the complete namespace absent."
+            )
+        }
+        try synchronizeDirectory(
+            at: databaseURL.deletingLastPathComponent(),
+            trustedRoots: trustedRoots
+        )
+    }
+
+    nonisolated private static func portableRestoreArtifactIfPresent(
+        role: String,
+        originalURL: URL,
+        recoveryURL: URL,
+        trustedRoots: TrustedPathScope
+    ) throws -> PortableRestoreArtifact? {
+        guard try pathEntryMetadata(at: recoveryURL, trustedRoots: trustedRoots) == nil else {
+            throw DatabaseError.migrationFailed(
+                "A portable-recovery destination already exists for \(role); it was preserved."
+            )
+        }
+        guard try pathEntryMetadata(at: originalURL, trustedRoots: trustedRoots) != nil else {
+            return nil
+        }
+        let identity = try regularFileIdentity(
+            at: originalURL,
+            requireSingleLink: true,
+            trustedRoots: trustedRoots
+        )
+        return PortableRestoreArtifact(
+            role: role,
+            originalPath: originalURL.standardizedFileURL.path,
+            recoveryPath: recoveryURL.standardizedFileURL.path,
+            identity: identity
+        )
+    }
+
+    nonisolated private static func portableRestoreIdentity(
+        at url: URL,
+        trustedRoots: TrustedPathScope
+    ) throws -> FileIdentity? {
+        guard try pathEntryMetadata(at: url, trustedRoots: trustedRoots) != nil else {
+            return nil
+        }
+        return try regularFileIdentity(
+            at: url,
+            requireSingleLink: true,
+            trustedRoots: trustedRoots
+        )
+    }
+
+    nonisolated private static func quarantinePortableRestoreArtifact(
+        _ artifact: PortableRestoreArtifact,
+        trustedRoots: TrustedPathScope
+    ) throws {
+        let originalURL = URL(fileURLWithPath: artifact.originalPath)
+        let recoveryURL = URL(fileURLWithPath: artifact.recoveryPath)
+        let originalIdentity = try portableRestoreIdentity(
+            at: originalURL,
+            trustedRoots: trustedRoots
+        )
+        let recoveryIdentity = try portableRestoreIdentity(
+            at: recoveryURL,
+            trustedRoots: trustedRoots
+        )
+        guard originalIdentity == nil || recoveryIdentity == nil else {
+            throw DatabaseError.migrationFailed(
+                "Both names exist for receipt-owned \(artifact.role) recovery state."
+            )
+        }
+        if let originalIdentity {
+            guard originalIdentity == artifact.identity else {
+                throw DatabaseError.migrationFailed(
+                    "The receipt-owned \(artifact.role) changed before quarantine."
+                )
+            }
+            try renameExclusively(
+                from: originalURL,
+                to: recoveryURL,
+                trustedRoots: trustedRoots
+            )
+            try synchronizeDirectory(
+                at: recoveryURL.deletingLastPathComponent(),
+                trustedRoots: trustedRoots
+            )
+            try requirePathIdentity(
+                at: recoveryURL,
+                expected: artifact.identity,
+                requireSingleLink: true,
+                trustedRoots: trustedRoots
+            )
+            guard try portableRestoreIdentity(at: originalURL, trustedRoots: trustedRoots) == nil else {
+                throw DatabaseError.migrationFailed(
+                    "The original \(artifact.role) path reappeared during quarantine."
+                )
+            }
+            return
+        }
+        guard recoveryIdentity == artifact.identity else {
+            throw DatabaseError.migrationFailed(
+                "The receipt-owned \(artifact.role) is missing or changed."
+            )
+        }
+    }
+
+    nonisolated private static func installPortableRestorePrimary(
+        _ receipt: PortableRestoreReceipt,
+        databaseURL: URL,
+        candidateURL: URL,
+        deviceKey: Data,
+        lifecycleLock: ArchiveLifecycleLock,
+        trustedRoots: TrustedPathScope
+    ) throws {
+        let canonicalIdentity = try portableRestoreIdentity(
+            at: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        let candidatePathIdentity = try portableRestoreIdentity(
+            at: candidateURL,
+            trustedRoots: trustedRoots
+        )
+        let candidateIdentity = receipt.candidateIdentity
+
+        let markerURL: URL
+        if candidatePathIdentity == candidateIdentity {
+            markerURL = candidateURL
+        } else if canonicalIdentity == candidateIdentity {
+            markerURL = databaseURL
+        } else {
+            throw DatabaseError.migrationFailed(
+                "The receipt-owned restored candidate is not present at an authorized path."
+            )
+        }
+        if markerURL.standardizedFileURL == candidateURL.standardizedFileURL {
+            let candidateContent = try inspectPortableRestoreCandidateContent(
+                at: candidateURL,
+                deviceKey: deviceKey,
+                expectedIdentity: candidateIdentity,
+                transactionID: receipt.transactionID,
+                trustedRoots: trustedRoots
+            )
+            if let expectedSHA256 = receipt.candidateSHA256,
+               let expectedInstallationID = receipt.candidateInstallationID {
+                guard candidateContent.encryptedSHA256 == expectedSHA256,
+                      candidateContent.installationID == expectedInstallationID else {
+                    throw DatabaseError.migrationFailed(
+                        "The receipt-owned portable-recovery candidate changed before installation."
+                    )
+                }
+            }
+        } else {
+            try verifyPortableRestoreMarker(
+                at: markerURL,
+                deviceKey: deviceKey,
+                transactionID: receipt.transactionID,
+                trustedRoots: trustedRoots
+            )
+        }
+
+        if let original = receipt.originalPrimary {
+            let recoveryURL = URL(fileURLWithPath: original.recoveryPath)
+            let recoveryIdentity = try portableRestoreIdentity(
+                at: recoveryURL,
+                trustedRoots: trustedRoots
+            )
+            switch (canonicalIdentity, candidatePathIdentity, recoveryIdentity) {
+            case (original.identity?, candidateIdentity?, nil):
+                let installation = try conditionallyInstallVerifiedFile(
+                    at: databaseURL,
+                    with: candidateURL,
+                    expectedSourceIdentity: candidateIdentity,
+                    expectedDestinationIdentity: original.identity,
+                    atomicallySwapExistingDestination: true,
+                    afterDestinationQuarantineBeforeInstall: {
+                        try validateArchiveLifecycleLock(
+                            lifecycleLock,
+                            for: databaseURL,
+                            trustedRoots: trustedRoots
+                        )
+                    },
+                    trustedRoots: trustedRoots
+                )
+                guard installation.displacedURL?.standardizedFileURL == candidateURL.standardizedFileURL,
+                      installation.displacedIdentity == original.identity else {
+                    throw DatabaseError.migrationFailed(
+                        "The unavailable archive was not retained after the atomic restore swap."
+                    )
+                }
+                try renameExclusively(
+                    from: candidateURL,
+                    to: recoveryURL,
+                    trustedRoots: trustedRoots
+                )
+            case (candidateIdentity?, original.identity?, nil):
+                try renameExclusively(
+                    from: candidateURL,
+                    to: recoveryURL,
+                    trustedRoots: trustedRoots
+                )
+            case (candidateIdentity?, nil, original.identity?):
+                break
+            default:
+                throw DatabaseError.migrationFailed(
+                    "The portable-recovery primary files do not match a restartable receipt state."
+                )
+            }
+            try requirePathIdentity(
+                at: recoveryURL,
+                expected: original.identity,
+                requireSingleLink: true,
+                trustedRoots: trustedRoots
+            )
+        } else {
+            switch (canonicalIdentity, candidatePathIdentity) {
+            case (nil, candidateIdentity?):
+                let installation = try conditionallyInstallVerifiedFile(
+                    at: databaseURL,
+                    with: candidateURL,
+                    expectedSourceIdentity: candidateIdentity,
+                    expectedDestinationIdentity: nil,
+                    afterDestinationQuarantineBeforeInstall: {
+                        try validateArchiveLifecycleLock(
+                            lifecycleLock,
+                            for: databaseURL,
+                            trustedRoots: trustedRoots
+                        )
+                    },
+                    trustedRoots: trustedRoots
+                )
+                guard installation.displacedURL == nil,
+                      installation.displacedIdentity == nil else {
+                    throw DatabaseError.migrationFailed(
+                        "A missing archive restore unexpectedly displaced another file."
+                    )
+                }
+            case (candidateIdentity?, nil):
+                break
+            default:
+                throw DatabaseError.migrationFailed(
+                    "The missing-archive restore does not match a restartable receipt state."
+                )
+            }
+        }
+        try synchronizeDirectory(
+            at: databaseURL.deletingLastPathComponent(),
+            trustedRoots: trustedRoots
+        )
+        try validateArchiveLifecycleLock(
+            lifecycleLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+    }
+
+    nonisolated private static func requireCompletedPortableRestoreArtifactState(
+        _ receipt: PortableRestoreReceipt,
+        databaseURL: URL,
+        requireCanonicalSidecarsAbsent: Bool = true,
+        trustedRoots: TrustedPathScope
+    ) throws {
+        guard try portableRestoreIdentity(at: databaseURL, trustedRoots: trustedRoots)
+                == receipt.candidateIdentity,
+              try portableRestoreIdentity(
+                at: URL(fileURLWithPath: receipt.candidatePath),
+                trustedRoots: trustedRoots
+              ) == nil else {
+            throw DatabaseError.migrationFailed(
+                "The restored canonical archive is not the receipt-owned candidate."
+            )
+        }
+        if let original = receipt.originalPrimary {
+            guard try portableRestoreIdentity(
+                at: URL(fileURLWithPath: original.originalPath),
+                trustedRoots: trustedRoots
+              ) == receipt.candidateIdentity,
+              try portableRestoreIdentity(
+                at: URL(fileURLWithPath: original.recoveryPath),
+                trustedRoots: trustedRoots
+              ) == original.identity else {
+                throw DatabaseError.migrationFailed(
+                    "The previous primary archive is not retained at its receipt-owned recovery path."
+                )
+            }
+        }
+        for artifact in receipt.retainedArtifacts {
+            guard try portableRestoreIdentity(
+                at: URL(fileURLWithPath: artifact.originalPath),
+                trustedRoots: trustedRoots
+              ) == nil,
+              try portableRestoreIdentity(
+                at: URL(fileURLWithPath: artifact.recoveryPath),
+                trustedRoots: trustedRoots
+              ) == artifact.identity else {
+                throw DatabaseError.migrationFailed(
+                    "A retained portable-recovery \(artifact.role) is missing or rebound."
+                )
+            }
+        }
+        if requireCanonicalSidecarsAbsent {
+            try requireNoCanonicalDatabaseSidecars(for: databaseURL, trustedRoots: trustedRoots)
+        }
+    }
+
+    /// Completed known-healthy replacement manifests are cleanup authority,
+    /// not indefinite retention authority. Every old recovery path may be
+    /// either the exact receipt-bound inode or already absent after an earlier
+    /// cleanup attempt; any replacement inode fails closed.
+    nonisolated private static func requireCompletedPortableRestoreCleanupState(
+        _ receipt: PortableRestoreReceipt,
+        databaseURL: URL,
+        currentInstallationID: String,
+        requireCanonicalSidecarsAbsent: Bool = true,
+        trustedRoots: TrustedPathScope
+    ) throws {
+        guard receipt.version >= portableRestoreContentBindingVersion,
+              receipt.origin == .knownHealthyReplacement,
+              receipt.candidateInstallationID == currentInstallationID,
+              let original = receipt.originalPrimary,
+              try portableRestoreIdentity(
+                at: databaseURL,
+                trustedRoots: trustedRoots
+              ) == receipt.candidateIdentity,
+              try portableRestoreIdentity(
+                at: URL(fileURLWithPath: receipt.candidatePath),
+                trustedRoots: trustedRoots
+              ) == nil else {
+            throw DatabaseError.migrationFailed(
+                "The completed healthy portable replacement no longer owns the canonical archive state."
+            )
+        }
+        let originalRecoveryIdentity = try portableRestoreIdentity(
+            at: URL(fileURLWithPath: original.recoveryPath),
+            trustedRoots: trustedRoots
+        )
+        guard originalRecoveryIdentity == nil || originalRecoveryIdentity == original.identity else {
+            throw DatabaseError.migrationFailed(
+                "The previous healthy archive recovery path was rebound before cleanup."
+            )
+        }
+        for artifact in receipt.retainedArtifacts {
+            guard try portableRestoreIdentity(
+                at: URL(fileURLWithPath: artifact.originalPath),
+                trustedRoots: trustedRoots
+              ) == nil else {
+                throw DatabaseError.migrationFailed(
+                    "A completed healthy portable replacement regained a canonical \(artifact.role) sidecar."
+                )
+            }
+            let recoveryIdentity = try portableRestoreIdentity(
+                at: URL(fileURLWithPath: artifact.recoveryPath),
+                trustedRoots: trustedRoots
+            )
+            guard recoveryIdentity == nil || recoveryIdentity == artifact.identity else {
+                throw DatabaseError.migrationFailed(
+                    "A retained healthy portable-replacement \(artifact.role) path was rebound before cleanup."
+                )
+            }
+        }
+        if requireCanonicalSidecarsAbsent {
+            try requireNoCanonicalDatabaseSidecars(for: databaseURL, trustedRoots: trustedRoots)
+        }
+    }
+
+    nonisolated private static func completedPortableRestoreRecoveryArtifactsRemain(
+        _ receipt: PortableRestoreReceipt,
+        trustedRoots: TrustedPathScope
+    ) throws -> Bool {
+        let artifacts = [receipt.originalPrimary].compactMap { $0 }
+            + receipt.retainedArtifacts
+        for artifact in artifacts {
+            if try portableRestoreIdentity(
+                at: URL(fileURLWithPath: artifact.recoveryPath),
+                trustedRoots: trustedRoots
+            ) == artifact.identity {
+                return true
+            }
+        }
+        return false
+    }
+
+    nonisolated private static func removeCompletedPortableRestoreRecoveryArtifacts(
+        _ receipt: PortableRestoreReceipt,
+        manifestURL: URL,
+        manifestIdentity: FileIdentity,
+        databaseURL: URL,
+        deviceKey: Data,
+        currentInstallationID: String,
+        trustedRoots: TrustedPathScope
+    ) throws {
+        try requirePathIdentity(
+            at: manifestURL,
+            expected: manifestIdentity,
+            requireSingleLink: true,
+            trustedRoots: trustedRoots
+        )
+        try requireCompletedPortableRestoreCleanupState(
+            receipt,
+            databaseURL: databaseURL,
+            currentInstallationID: currentInstallationID,
+            trustedRoots: trustedRoots
+        )
+        try requirePortableRestoreInstallationIdentity(
+            receipt,
+            at: databaseURL,
+            deviceKey: deviceKey,
+            trustedRoots: trustedRoots
+        )
+        let artifacts = Array(receipt.retainedArtifacts.reversed())
+            + [receipt.originalPrimary].compactMap { $0 }
+        for artifact in artifacts {
+            let recoveryURL = URL(fileURLWithPath: artifact.recoveryPath)
+            let recoveryIdentity = try portableRestoreIdentity(
+                at: recoveryURL,
+                trustedRoots: trustedRoots
+            )
+            guard recoveryIdentity == nil || recoveryIdentity == artifact.identity else {
+                throw DatabaseError.migrationFailed(
+                    "A completed healthy portable-replacement recovery path changed before deletion."
+                )
+            }
+            if recoveryIdentity == artifact.identity {
+                try unlinkTrustedRegularFile(
+                    at: recoveryURL,
+                    expectedIdentity: artifact.identity,
+                    requireSingleLink: true,
+                    trustedRoots: trustedRoots
+                )
+            }
+        }
+        try synchronizeDirectory(
+            at: databaseURL.deletingLastPathComponent(),
+            trustedRoots: trustedRoots
+        )
+        try requireCompletedPortableRestoreCleanupState(
+            receipt,
+            databaseURL: databaseURL,
+            currentInstallationID: currentInstallationID,
+            trustedRoots: trustedRoots
+        )
+        try requirePortableRestoreInstallationIdentity(
+            receipt,
+            at: databaseURL,
+            deviceKey: deviceKey,
+            trustedRoots: trustedRoots
+        )
+        guard try !completedPortableRestoreRecoveryArtifactsRemain(
+            receipt,
+            trustedRoots: trustedRoots
+        ) else {
+            throw DatabaseError.migrationFailed(
+                "The previous healthy archive recovery set was not completely removed."
+            )
+        }
+        try requirePathIdentity(
+            at: manifestURL,
+            expected: manifestIdentity,
+            requireSingleLink: true,
+            trustedRoots: trustedRoots
+        )
+    }
+
+    nonisolated private static func rollbackPortableRestore(
+        _ receipt: PortableRestoreReceipt,
+        databaseURL: URL,
+        candidateURL: URL,
+        lifecycleLock: ArchiveLifecycleLock,
+        trustedRoots: TrustedPathScope
+    ) throws {
+        try validateArchiveLifecycleLock(
+            lifecycleLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        let candidateIdentity = receipt.candidateIdentity
+        var canonicalIdentity = try portableRestoreIdentity(
+            at: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        var candidatePathIdentity = try portableRestoreIdentity(
+            at: candidateURL,
+            trustedRoots: trustedRoots
+        )
+
+        if let original = receipt.originalPrimary {
+            let recoveryURL = URL(fileURLWithPath: original.recoveryPath)
+            var recoveryIdentity = try portableRestoreIdentity(
+                at: recoveryURL,
+                trustedRoots: trustedRoots
+            )
+            if canonicalIdentity == candidateIdentity,
+               candidatePathIdentity == original.identity,
+               recoveryIdentity == nil {
+                _ = try conditionallyInstallVerifiedFile(
+                    at: databaseURL,
+                    with: candidateURL,
+                    expectedSourceIdentity: original.identity,
+                    expectedDestinationIdentity: candidateIdentity,
+                    atomicallySwapExistingDestination: true,
+                    trustedRoots: trustedRoots
+                )
+            } else if canonicalIdentity == candidateIdentity,
+                      candidatePathIdentity == nil,
+                      recoveryIdentity == original.identity {
+                _ = try conditionallyInstallVerifiedFile(
+                    at: databaseURL,
+                    with: recoveryURL,
+                    expectedSourceIdentity: original.identity,
+                    expectedDestinationIdentity: candidateIdentity,
+                    atomicallySwapExistingDestination: true,
+                    trustedRoots: trustedRoots
+                )
+                try renameExclusively(
+                    from: recoveryURL,
+                    to: candidateURL,
+                    trustedRoots: trustedRoots
+                )
+            } else if canonicalIdentity == original.identity,
+                      candidatePathIdentity == nil,
+                      recoveryIdentity == candidateIdentity {
+                try renameExclusively(
+                    from: recoveryURL,
+                    to: candidateURL,
+                    trustedRoots: trustedRoots
+                )
+            } else if !(canonicalIdentity == original.identity
+                        && candidatePathIdentity == candidateIdentity
+                        && recoveryIdentity == nil) {
+                throw DatabaseError.migrationFailed(
+                    "Portable recovery could not prove a reversible primary-file state."
+                )
+            }
+            canonicalIdentity = try portableRestoreIdentity(
+                at: databaseURL,
+                trustedRoots: trustedRoots
+            )
+            candidatePathIdentity = try portableRestoreIdentity(
+                at: candidateURL,
+                trustedRoots: trustedRoots
+            )
+            recoveryIdentity = try portableRestoreIdentity(
+                at: recoveryURL,
+                trustedRoots: trustedRoots
+            )
+            guard canonicalIdentity == original.identity,
+                  candidatePathIdentity == candidateIdentity,
+                  recoveryIdentity == nil else {
+                throw DatabaseError.migrationFailed(
+                    "Portable recovery could not restore the original primary-file binding."
+                )
+            }
+        } else if canonicalIdentity == candidateIdentity,
+                  candidatePathIdentity == nil {
+            try renameExclusively(
+                from: databaseURL,
+                to: candidateURL,
+                trustedRoots: trustedRoots
+            )
+        } else if !(canonicalIdentity == nil && candidatePathIdentity == candidateIdentity) {
+            throw DatabaseError.migrationFailed(
+                "Portable recovery could not restore the missing-primary state."
+            )
+        }
+
+        for artifact in receipt.retainedArtifacts.reversed() {
+            let originalURL = URL(fileURLWithPath: artifact.originalPath)
+            let recoveryURL = URL(fileURLWithPath: artifact.recoveryPath)
+            let originalIdentity = try portableRestoreIdentity(
+                at: originalURL,
+                trustedRoots: trustedRoots
+            )
+            let recoveryIdentity = try portableRestoreIdentity(
+                at: recoveryURL,
+                trustedRoots: trustedRoots
+            )
+            if originalIdentity == nil, recoveryIdentity == artifact.identity {
+                try renameExclusively(
+                    from: recoveryURL,
+                    to: originalURL,
+                    trustedRoots: trustedRoots
+                )
+            } else if !(originalIdentity == artifact.identity && recoveryIdentity == nil) {
+                throw DatabaseError.migrationFailed(
+                    "Portable recovery could not restore its receipt-owned \(artifact.role)."
+                )
+            }
+        }
+        try synchronizeDirectory(
+            at: databaseURL.deletingLastPathComponent(),
+            trustedRoots: trustedRoots
+        )
+        try validateArchiveLifecycleLock(
+            lifecycleLock,
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        )
+    }
+
+    nonisolated private static func requirePortableRestoreCandidateContentBinding(
+        _ receipt: PortableRestoreReceipt,
+        at url: URL,
+        deviceKey: Data,
+        trustedRoots: TrustedPathScope
+    ) throws {
+        guard let expectedSHA256 = receipt.candidateSHA256,
+              let expectedInstallationID = receipt.candidateInstallationID else {
+            // Version 1 receipts predate content attestation and retain their
+            // marker/inode recovery semantics solely to converge safely.
+            return
+        }
+        let content = try inspectPortableRestoreCandidateContent(
+            at: url,
+            deviceKey: deviceKey,
+            expectedIdentity: receipt.candidateIdentity,
+            transactionID: receipt.transactionID,
+            trustedRoots: trustedRoots
+        )
+        guard content.encryptedSHA256 == expectedSHA256,
+              content.installationID == expectedInstallationID else {
+            throw DatabaseError.migrationFailed(
+                "The portable-recovery candidate no longer matches its durable content binding."
+            )
+        }
+    }
+
+    nonisolated private static func requirePortableRestoreInstallationIdentity(
+        _ receipt: PortableRestoreReceipt,
+        at url: URL,
+        deviceKey: Data,
+        trustedRoots: TrustedPathScope
+    ) throws {
+        guard let expectedInstallationID = receipt.candidateInstallationID else {
+            return
+        }
+        let inspected = try inspectPathState(at: url, trustedRoots: trustedRoots)
+        guard inspected.format == .encryptedOrUnknown,
+              inspected.identity == receipt.candidateIdentity else {
+            throw DatabaseError.migrationFailed(
+                "The installed portable recovery no longer owns its canonical file."
+            )
+        }
+        try requireNoCanonicalDatabaseSidecars(for: url, trustedRoots: trustedRoots)
+        let opened = try openEncryptedDatabase(
+            at: url,
+            keyMaterial: .raw(deviceKey),
+            createIfMissing: false,
+            expectedPathState: inspected,
+            reconcilePendingInPlaceMigrationArtifacts: false,
+            readOnly: true,
+            trustedRoots: trustedRoots
+        )
+        defer { sqlite3_close(opened.handle) }
+        let currentIdentity = try archiveContentIdentity(on: opened.handle)
+        try requireDatabaseHandleHasNotMoved(opened.handle)
+        try requirePathState(inspected, at: url, trustedRoots: trustedRoots)
+        guard currentIdentity.installationID == expectedInstallationID else {
+            throw DatabaseError.migrationFailed(
+                "The installed portable recovery does not match its completed installation identity."
+            )
+        }
+    }
+
+    nonisolated private static func verifyPortableRestoreMarker(
+        at url: URL,
+        deviceKey: Data,
+        transactionID: String,
+        trustedRoots: TrustedPathScope
+    ) throws {
+        let opened = try openEncryptedDatabase(
+            at: url,
+            keyMaterial: .raw(deviceKey),
+            createIfMissing: false,
+            reconcilePendingInPlaceMigrationArtifacts: false,
+            trustedRoots: trustedRoots
+        )
+        defer { sqlite3_close(opened.handle) }
+        try requirePortableRestoreMarker(
+            on: opened.handle,
+            transactionID: transactionID
+        )
+    }
+
+    /// A crash while the final marker DROP is committing can leave SQLite's
+    /// rollback journal beside an otherwise fully installed receipt-owned
+    /// candidate. At that point the candidate path is absent, the canonical
+    /// inode is receipt-bound, and every displaced archive artifact is already
+    /// retained. Permit only that narrow DELETE-journal state, let SQLite recover
+    /// it with the receipt's key, then require the sidecar namespace to be clean.
+    nonisolated private static func recoverInstalledPortableRestoreFinalizationIfNeeded(
+        _ receipt: PortableRestoreReceipt,
+        databaseURL: URL,
+        deviceKey: Data,
+        trustedRoots: TrustedPathScope
+    ) throws {
+        let walURL = URL(fileURLWithPath: databaseURL.path + "-wal")
+        let shmURL = URL(fileURLWithPath: databaseURL.path + "-shm")
+        guard try pathEntryMetadata(at: walURL, trustedRoots: trustedRoots) == nil,
+              try pathEntryMetadata(at: shmURL, trustedRoots: trustedRoots) == nil else {
+            throw DatabaseError.migrationFailed(
+                "The installed portable recovery has unexpected WAL state; every recovery file was preserved."
+            )
+        }
+
+        let journalURL = URL(fileURLWithPath: databaseURL.path + "-journal")
+        guard let journalMetadata = try pathEntryMetadata(
+            at: journalURL,
+            trustedRoots: trustedRoots
+        ) else {
+            return
+        }
+        guard journalMetadata.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+              journalMetadata.st_nlink == 1,
+              journalMetadata.st_uid == geteuid(),
+              journalMetadata.st_mode & mode_t(S_IRWXG | S_IRWXO) == 0 else {
+            throw DatabaseError.migrationFailed(
+                "The installed portable recovery has an unsafe finalization journal; it was preserved."
+            )
+        }
+
+        let canonicalState = try inspectPathState(
+            at: databaseURL,
+            trustedRoots: trustedRoots
+        )
+        guard canonicalState.identity == receipt.candidateIdentity else {
+            throw DatabaseError.migrationFailed(
+                "The installed portable recovery changed before journal recovery."
+            )
+        }
+        let opened = try openEncryptedDatabase(
+            at: databaseURL,
+            key: deviceKey,
+            createIfMissing: false,
+            expectedPathState: canonicalState,
+            reconcilePendingInPlaceMigrationArtifacts: false,
+            trustedRoots: trustedRoots
+        )
+        var openedIsClosed = false
+        defer {
+            if !openedIsClosed {
+                sqlite3_close(opened.handle)
+            }
+        }
+        try requireCipherIntegrity(on: opened.handle)
+        let logicalIntegrity = try scalarText(on: opened.handle, sql: "PRAGMA integrity_check;")
+        guard logicalIntegrity.caseInsensitiveCompare("ok") == .orderedSame else {
+            throw DatabaseError.encryptionFailed(
+                "Restored archive journal recovery failed integrity verification: \(logicalIntegrity)"
+            )
+        }
+        try execute(on: opened.handle, sql: "PRAGMA journal_mode=DELETE;")
+        try execute(on: opened.handle, sql: "BEGIN IMMEDIATE; COMMIT;")
+        let closeResult = sqlite3_close_v2(opened.handle)
+        openedIsClosed = closeResult == SQLITE_OK
+        guard closeResult == SQLITE_OK else {
+            throw DatabaseError.migrationFailed(
+                "Could not close the restored archive after journal recovery."
+            )
+        }
+        try requirePathState(canonicalState, at: databaseURL, trustedRoots: trustedRoots)
+        try requireNoCanonicalDatabaseSidecars(for: databaseURL, trustedRoots: trustedRoots)
+    }
+
+    nonisolated private static func portableRestoreMarkerIsPresent(
+        at url: URL,
+        deviceKey: Data,
+        transactionID: String,
+        trustedRoots: TrustedPathScope
+    ) throws -> Bool {
+        let opened = try openEncryptedDatabase(
+            at: url,
+            keyMaterial: .raw(deviceKey),
+            createIfMissing: false,
+            reconcilePendingInPlaceMigrationArtifacts: false,
+            trustedRoots: trustedRoots
+        )
+        defer { sqlite3_close(opened.handle) }
+        let tableCount = try scalarInt64(
+            on: opened.handle,
+            sql: "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = '\(portableRestoreMarkerTable)';"
+        )
+        guard tableCount == 0 || tableCount == 1 else {
+            throw DatabaseError.migrationFailed(
+                "The restored archive has an ambiguous portable-recovery marker."
+            )
+        }
+        if tableCount == 1 {
+            try requirePortableRestoreMarker(
+                on: opened.handle,
+                transactionID: transactionID
+            )
+            return true
+        }
+        return false
+    }
+
+    nonisolated private static func requirePortableRestoreMarker(
+        on connection: OpaquePointer,
+        transactionID: String
+    ) throws {
+        let tableCount = try scalarInt64(
+            on: connection,
+            sql: "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = '\(portableRestoreMarkerTable)';"
+        )
+        guard tableCount == 1 else {
+            throw DatabaseError.migrationFailed(
+                "The restored archive has no durable portable-recovery transaction marker."
+            )
+        }
+        let marker = try scalarText(
+            on: connection,
+            sql: "SELECT transaction_id FROM \(portableRestoreMarkerTable) LIMIT 1;"
+        )
+        let markerCount = try scalarInt64(
+            on: connection,
+            sql: "SELECT count(*) FROM \(portableRestoreMarkerTable);"
+        )
+        guard markerCount == 1, marker == transactionID else {
+            throw DatabaseError.migrationFailed(
+                "The restored archive marker does not match its portable-recovery receipt."
+            )
+        }
     }
 
     nonisolated private static func validateInPlaceMigrationReceipt(
@@ -2865,6 +9533,417 @@ enum SQLCipherDatabase {
         }
     }
 
+    nonisolated static func hasArchiveWipeIntent(
+        for databaseURL: URL,
+        trustedRoots: TrustedPathScope
+    ) throws -> Bool {
+        try pathEntryMetadata(
+            at: archiveWipeIntentURL(for: databaseURL),
+            trustedRoots: trustedRoots
+        ) != nil
+    }
+
+    /// Captures every configured archive namespace before wipe begins. A
+    /// missing parent is an explicit state rather than an error: fresh
+    /// unsandboxed installs normally have no legacy sandbox directory.
+    nonisolated static func archiveWipeTargetBindings(
+        for databaseURLs: [URL],
+        trustedRoots: TrustedPathScope
+    ) throws -> [ArchiveWipeTargetBinding] {
+        try normalizedArchiveWipeURLs(databaseURLs).map { databaseURL in
+            let parentURL = databaseURL.deletingLastPathComponent().standardizedFileURL
+            guard let parent = try openTrustedDirectoryUncached(
+                at: parentURL,
+                trustedRoots: trustedRoots.trustedRoots,
+                createIfMissing: false
+            ) else {
+                return ArchiveWipeTargetBinding(
+                    databasePath: databaseURL.path,
+                    parentPath: parentURL.path,
+                    parentDevice: nil,
+                    parentInode: nil
+                )
+            }
+            let capturedDevice = parent.device
+            let capturedInode = parent.inode
+            // Pin the freshly named parent in this scope before any lifecycle lock or
+            // artifact scan can use the retained-directory cache. If an older inode is
+            // already cached for the same pathname, retainDirectory returns that inode
+            // and this operation fails before installing destructive intent.
+            let retained = try trustedRoots.retainDirectory(
+                parent,
+                for: parentURL.path
+            )
+            defer { Darwin.close(retained.descriptor) }
+            guard retained.device == capturedDevice,
+                  retained.inode == capturedInode else {
+                throw DatabaseError.migrationFailed(
+                    "A retained archive wipe target parent no longer matches its canonical path."
+                )
+            }
+            return ArchiveWipeTargetBinding(
+                databasePath: databaseURL.path,
+                parentPath: parentURL.path,
+                parentDevice: UInt64(capturedDevice),
+                parentInode: UInt64(capturedInode)
+            )
+        }
+    }
+
+    /// Revalidates the complete namespace snapshot using fresh path walks. A
+    /// persisted wipe may delete only inside directories that are still the
+    /// exact inodes authorized before its first destructive step.
+    nonisolated static func validateArchiveWipeTargetBindings(
+        _ bindings: [ArchiveWipeTargetBinding],
+        trustedRoots: TrustedPathScope
+    ) throws {
+        guard bindings == normalizedArchiveWipeTargetBindings(bindings) else {
+            throw DatabaseError.migrationFailed(
+                "The archive wipe target bindings are duplicated or out of canonical order."
+            )
+        }
+        for binding in bindings {
+            let databaseURL = URL(fileURLWithPath: binding.databasePath).standardizedFileURL
+            let parentURL = databaseURL.deletingLastPathComponent().standardizedFileURL
+            guard databaseURL.path == binding.databasePath,
+                  parentURL.path == binding.parentPath,
+                  (binding.parentDevice == nil) == (binding.parentInode == nil) else {
+                throw DatabaseError.migrationFailed(
+                    "An archive wipe target binding is malformed."
+                )
+            }
+            if let parentDevice = binding.parentDevice,
+               let parentInode = binding.parentInode {
+                guard let retainedDevice = dev_t(exactly: parentDevice),
+                      let retainedInode = ino_t(exactly: parentInode) else {
+                    throw DatabaseError.migrationFailed(
+                        "An archive wipe target directory identity is out of range."
+                    )
+                }
+                guard let current = try openTrustedDirectoryUncached(
+                    at: parentURL,
+                    trustedRoots: trustedRoots.trustedRoots,
+                    createIfMissing: false
+                ) else {
+                    throw DatabaseError.openFailed(
+                        "The database parent directory disappeared after validation."
+                    )
+                }
+                guard current.device == retainedDevice,
+                      current.inode == retainedInode else {
+                    Darwin.close(current.descriptor)
+                    throw DatabaseError.openFailed(
+                        "The database parent directory changed after validation."
+                    )
+                }
+                // Pin the exact freshly named inode when a resumed process has no
+                // cache yet. If a prior operation cached a different inode,
+                // retainDirectory returns that descriptor and this fails before
+                // any lock leaf can be created in either namespace.
+                let cached = try trustedRoots.retainDirectory(
+                    current,
+                    for: parentURL.path
+                )
+                defer { Darwin.close(cached.descriptor) }
+                guard cached.device == retainedDevice,
+                      cached.inode == retainedInode else {
+                    throw DatabaseError.migrationFailed(
+                        "A retained archive wipe target parent no longer matches its authorized identity."
+                    )
+                }
+                try validateTrustedDirectoryStillNamed(
+                    at: parentURL,
+                    retainedDevice: retainedDevice,
+                    retainedInode: retainedInode,
+                    trustedRoots: trustedRoots
+                )
+            } else {
+                try requireTrustedDirectoryStillAbsent(
+                    at: parentURL,
+                    trustedRoots: trustedRoots
+                )
+            }
+        }
+    }
+
+    /// Creates the exact non-secret receipt bytes installed in both the stable
+    /// control plane and the archive directory. The caller installs the stable
+    /// copy before allowing the first destructive operation.
+    nonisolated static func makeArchiveWipeIntentPlan(
+        for databaseURL: URL,
+        databaseURLs: [URL],
+        trustedRoots: TrustedPathScope
+    ) throws -> ArchiveWipeIntentPlan {
+        let bindings = try archiveWipeTargetBindings(
+            for: databaseURLs,
+            trustedRoots: trustedRoots
+        )
+        guard bindings.contains(where: {
+            $0.databasePath == databaseURL.standardizedFileURL.path
+        }) else {
+            throw DatabaseError.migrationFailed(
+                "The archive wipe target set does not include the canonical database."
+            )
+        }
+        let receipt = ArchiveWipeIntentReceipt(
+            version: archiveWipeIntentReceiptVersion,
+            transactionID: UUID().uuidString,
+            canonicalDatabasePath: databaseURL.standardizedFileURL.path,
+            targets: bindings
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return ArchiveWipeIntentPlan(
+            markerData: try encoder.encode(receipt),
+            targetBindings: bindings
+        )
+    }
+
+    /// Loads old authority from the filesystem-independent marker. This is a
+    /// read-only namespace operation: it validates and pins the receipt-bound
+    /// parents before any lifecycle-lock leaf is allowed to be created.
+    nonisolated static func loadArchiveWipeResumePlan(
+        markerData: Data,
+        for databaseURL: URL,
+        databaseURLs: [URL],
+        trustedRoots: TrustedPathScope
+    ) throws -> ArchiveWipeIntentPlan {
+        let receipt = try decodeArchiveWipeIntentReceipt(markerData)
+        let expectedPaths = normalizedArchiveWipeURLs(databaseURLs).map(\.path)
+        guard receipt.canonicalDatabasePath == databaseURL.standardizedFileURL.path,
+              receipt.targets.map(\.databasePath) == expectedPaths,
+              receipt.targets == normalizedArchiveWipeTargetBindings(receipt.targets),
+              receipt.targets.contains(where: {
+                  $0.databasePath == receipt.canonicalDatabasePath
+              }) else {
+            throw DatabaseError.migrationFailed(
+                "The stable archive wipe marker does not match this Chronicle archive."
+            )
+        }
+        try validateArchiveWipeTargetBindings(
+            receipt.targets,
+            trustedRoots: trustedRoots
+        )
+        return ArchiveWipeIntentPlan(
+            markerData: markerData,
+            targetBindings: receipt.targets
+        )
+    }
+
+    /// Persists the user's destructive intent before the first archive, local
+    /// state, or Keychain mutation. A valid existing receipt means a prior
+    /// attempt was interrupted and authorizes only the exact same target set.
+    nonisolated static func ensureArchiveWipeIntent(
+        for databaseURL: URL,
+        plan: ArchiveWipeIntentPlan,
+        trustedRoots: TrustedPathScope
+    ) throws {
+        let receiptURL = archiveWipeIntentURL(for: databaseURL)
+        let receipt = try decodeArchiveWipeIntentReceipt(plan.markerData)
+        let expectedBindings = normalizedArchiveWipeTargetBindings(plan.targetBindings)
+        guard expectedBindings == plan.targetBindings,
+              receipt.canonicalDatabasePath == databaseURL.standardizedFileURL.path,
+              receipt.targets == expectedBindings,
+              expectedBindings.contains(where: {
+                  $0.databasePath == databaseURL.standardizedFileURL.path
+              }) else {
+            throw DatabaseError.migrationFailed(
+                "The archive wipe target set does not include the canonical database."
+            )
+        }
+        try validateArchiveWipeTargetBindings(
+            expectedBindings,
+            trustedRoots: trustedRoots
+        )
+        if try pathEntryMetadata(at: receiptURL, trustedRoots: trustedRoots) != nil {
+            _ = try loadArchiveWipeIntent(
+                for: databaseURL,
+                expectedPlan: plan,
+                trustedRoots: trustedRoots
+            )
+            return
+        }
+        guard let parent = try openTrustedPathParent(
+            of: receiptURL,
+            trustedRoots: trustedRoots
+        ) else {
+            throw DatabaseError.migrationFailed(
+                "The archive wipe-intent parent directory does not exist."
+            )
+        }
+        Darwin.close(parent.descriptor)
+        do {
+            try writeTrustedFileExclusively(
+                plan.markerData,
+                to: receiptURL,
+                trustedRoots: trustedRoots
+            )
+            try setOwnerOnlyPermissions(at: receiptURL, trustedRoots: trustedRoots)
+            try synchronizeFile(at: receiptURL, trustedRoots: trustedRoots)
+            try synchronizeDirectory(
+                at: receiptURL.deletingLastPathComponent(),
+                trustedRoots: trustedRoots
+            )
+            let loaded = try loadArchiveWipeIntent(
+                for: databaseURL,
+                expectedPlan: plan,
+                trustedRoots: trustedRoots
+            )
+            guard loaded.receipt == receipt,
+                  loaded.data == plan.markerData else {
+                throw DatabaseError.migrationFailed(
+                    "The durable archive wipe intent changed after installation."
+                )
+            }
+        } catch let error as DatabaseError {
+            throw error
+        } catch {
+            throw DatabaseError.migrationFailed(
+                "Could not persist archive wipe intent: \(error.localizedDescription)"
+            )
+        }
+    }
+
+    /// Performs the receipt half of wipe reconciliation without creating or changing anything.
+    /// A marker-only crash is valid; an existing receipt must be the exact marker bytes before
+    /// the process freezes local-state writers or releases its shared archive lease.
+    nonisolated static func validateExistingArchiveWipeIntentIfPresent(
+        for databaseURL: URL,
+        plan: ArchiveWipeIntentPlan,
+        trustedRoots: TrustedPathScope
+    ) throws {
+        let receiptURL = archiveWipeIntentURL(for: databaseURL)
+        guard try pathEntryMetadata(at: receiptURL, trustedRoots: trustedRoots) != nil else {
+            return
+        }
+        _ = try loadArchiveWipeIntent(
+            for: databaseURL,
+            expectedPlan: plan,
+            trustedRoots: trustedRoots
+        )
+    }
+
+    nonisolated static func removeArchiveWipeIntent(
+        for databaseURL: URL,
+        plan: ArchiveWipeIntentPlan,
+        trustedRoots: TrustedPathScope
+    ) throws {
+        let expectedBindings = normalizedArchiveWipeTargetBindings(plan.targetBindings)
+        try validateArchiveWipeTargetBindings(
+            expectedBindings,
+            trustedRoots: trustedRoots
+        )
+        let loaded = try loadArchiveWipeIntent(
+            for: databaseURL,
+            expectedPlan: plan,
+            trustedRoots: trustedRoots
+        )
+        try unlinkTrustedRegularFile(
+            at: loaded.url,
+            expectedIdentity: loaded.identity,
+            requireSingleLink: true,
+            trustedRoots: trustedRoots
+        )
+        try synchronizeDirectory(
+            at: loaded.url.deletingLastPathComponent(),
+            trustedRoots: trustedRoots
+        )
+    }
+
+    nonisolated private static func archiveWipeIntentURL(for databaseURL: URL) -> URL {
+        databaseURL.deletingLastPathComponent().appendingPathComponent(
+            ".\(databaseURL.lastPathComponent).chronicle-wipe-intent-v1.json"
+        )
+    }
+
+    nonisolated private static func normalizedArchiveWipeURLs(_ databaseURLs: [URL]) -> [URL] {
+        var seen = Set<String>()
+        return databaseURLs
+            .map(\.standardizedFileURL)
+            .filter { seen.insert($0.path).inserted }
+            .sorted { $0.path < $1.path }
+    }
+
+    nonisolated private static func normalizedArchiveWipeTargetBindings(
+        _ bindings: [ArchiveWipeTargetBinding]
+    ) -> [ArchiveWipeTargetBinding] {
+        var seen = Set<String>()
+        return bindings
+            .filter { seen.insert($0.databasePath).inserted }
+            .sorted { $0.databasePath < $1.databasePath }
+    }
+
+    nonisolated private static func loadArchiveWipeIntent(
+        for databaseURL: URL,
+        expectedPlan: ArchiveWipeIntentPlan,
+        trustedRoots: TrustedPathScope
+    ) throws -> (
+        receipt: ArchiveWipeIntentReceipt,
+        data: Data,
+        url: URL,
+        identity: FileIdentity
+    ) {
+        let receiptURL = archiveWipeIntentURL(for: databaseURL)
+        let identity = try regularFileIdentity(
+            at: receiptURL,
+            requireSingleLink: true,
+            trustedRoots: trustedRoots
+        )
+        let data = try readTrustedRegularFile(
+            at: receiptURL,
+            maximumSize: 64 * 1_024,
+            trustedRoots: trustedRoots
+        )
+        let receipt = try decodeArchiveWipeIntentReceipt(data)
+        guard data == expectedPlan.markerData,
+              receipt.canonicalDatabasePath == databaseURL.standardizedFileURL.path,
+              receipt.targets == expectedPlan.targetBindings,
+              receipt.targets == normalizedArchiveWipeTargetBindings(receipt.targets),
+              receipt.targets.contains(where: {
+                  $0.databasePath == receipt.canonicalDatabasePath
+              }) else {
+            throw DatabaseError.migrationFailed(
+                "The archive wipe intent does not match this Chronicle archive and was preserved."
+            )
+        }
+        try validateArchiveWipeTargetBindings(
+            receipt.targets,
+            trustedRoots: trustedRoots
+        )
+        try requirePathIdentity(
+            at: receiptURL,
+            expected: identity,
+            requireSingleLink: true,
+            trustedRoots: trustedRoots
+        )
+        return (receipt, data, receiptURL, identity)
+    }
+
+    nonisolated private static func decodeArchiveWipeIntentReceipt(
+        _ data: Data
+    ) throws -> ArchiveWipeIntentReceipt {
+        guard !data.isEmpty, data.count <= 64 * 1_024 else {
+            throw DatabaseError.migrationFailed(
+                "The archive wipe intent is empty or exceeds its safe size limit."
+            )
+        }
+        let receipt: ArchiveWipeIntentReceipt
+        do {
+            receipt = try JSONDecoder().decode(ArchiveWipeIntentReceipt.self, from: data)
+        } catch {
+            throw DatabaseError.migrationFailed(
+                "The archive wipe intent is unreadable or malformed; Chronicle preserved all remaining state."
+            )
+        }
+        guard receipt.version == archiveWipeIntentReceiptVersion,
+              isStrictUUID(receipt.transactionID) else {
+            throw DatabaseError.migrationFailed(
+                "The archive wipe intent has an unsupported or malformed identity."
+            )
+        }
+        return receipt
+    }
+
     nonisolated static func removeVerifiedMigrationArtifacts(
         for databaseURL: URL,
         trustedRoots: TrustedPathScope
@@ -2901,6 +9980,12 @@ enum SQLCipherDatabase {
         trustedRoots: TrustedPathScope
     ) throws -> Bool {
         if try !migrationArtifactURLs(for: databaseURL, trustedRoots: trustedRoots).isEmpty {
+            return true
+        }
+        if try !portableRestoreArtifactURLs(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ).isEmpty {
             return true
         }
         return try pathEntryMetadata(
@@ -3541,7 +10626,171 @@ enum SQLCipherDatabase {
             return files
         }
         files.append(contentsOf: try migrationArtifactURLs(for: databaseURL, trustedRoots: trustedRoots))
+        files.append(contentsOf: try portableRestoreArtifactURLs(for: databaseURL, trustedRoots: trustedRoots))
+        files.append(contentsOf: try archiveWipeTransientArtifactURLs(
+            for: databaseURL,
+            trustedRoots: trustedRoots
+        ))
         return files
+    }
+
+    /// Strictly recognizes only Chronicle-owned crash remnants. The durable
+    /// wipe-intent receipt itself is deliberately excluded because it must
+    /// survive until archive files, local state, and the Keychain key are gone.
+    nonisolated private static func archiveWipeTransientArtifactURLs(
+        for databaseURL: URL,
+        trustedRoots: TrustedPathScope
+    ) throws -> [URL] {
+        let directory = databaseURL.deletingLastPathComponent()
+        guard let directoryHandle = try openTrustedDirectory(
+            at: directory,
+            trustedRoots: trustedRoots,
+            createIfMissing: false
+        ) else { return [] }
+        defer { Darwin.close(directoryHandle.descriptor) }
+
+        let databaseName = databaseURL.lastPathComponent
+        let initialCandidatePrefix = ".\(databaseName).initial-create-"
+        let wipeIntentWritePrefix =
+            ".\(databaseName).chronicle-wipe-intent-v1.json.write-"
+        let sidecarSuffixes = ["-wal", "-shm", "-journal"]
+
+        func isInitialCandidateArtifact(_ name: String) -> Bool {
+            guard name.hasPrefix(initialCandidatePrefix) else { return false }
+            let remainder = String(name.dropFirst(initialCandidatePrefix.count))
+            if isStrictUUID(remainder) { return true }
+            for suffix in sidecarSuffixes where remainder.hasSuffix(suffix) {
+                if isStrictUUID(String(remainder.dropLast(suffix.count))) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        return try trustedDirectoryEntryNames(descriptor: directoryHandle.descriptor)
+            .filter { name in
+                if isInitialCandidateArtifact(name) { return true }
+                guard name.hasPrefix(wipeIntentWritePrefix) else { return false }
+                return isStrictUUID(String(name.dropFirst(wipeIntentWritePrefix.count)))
+            }
+            .sorted()
+            .map { directory.appendingPathComponent($0) }
+    }
+
+    nonisolated private static func portableRestoreArtifactURLs(
+        for databaseURL: URL,
+        trustedRoots: TrustedPathScope
+    ) throws -> [URL] {
+        let directory = databaseURL.deletingLastPathComponent()
+        guard let directoryHandle = try openTrustedDirectory(
+            at: directory,
+            trustedRoots: trustedRoots,
+            createIfMissing: false
+        ) else { return [] }
+        defer { Darwin.close(directoryHandle.descriptor) }
+        let databaseName = databaseURL.lastPathComponent
+        let candidatePrefix = ".\(databaseName).portable-restore-candidate-"
+        let receiptPrefix = ".\(databaseName).portable-restore-receipt-"
+        let recoveryPrefix = ".\(databaseName).pre-portable-restore-"
+        let stagingReceipt = ".\(databaseName).portable-restore-staging-v1.json"
+        let stagingClaim = ".\(databaseName).portable-restore-staging-v1.candidate.json"
+        let stagingDiscardPrefix = ".\(databaseName).portable-restore-staging-v1.discard-"
+        let abandonedControlPrefix = portableRestoreAbandonedControlQuarantinePrefix(
+            for: databaseURL
+        )
+        let roles = ["primary", "wal", "shm", "journal"]
+
+        func recognized(_ name: String) -> Bool {
+            if name == stagingReceipt || name == stagingClaim { return true }
+            if isPortableRestoreStagingControlWriteTemporary(
+                name,
+                databaseName: databaseName
+            ) {
+                return true
+            }
+            if name.hasPrefix(abandonedControlPrefix) {
+                return isCanonicalUUID(
+                    String(name.dropFirst(abandonedControlPrefix.count))
+                )
+            }
+            if name.hasPrefix(stagingDiscardPrefix) {
+                return isCanonicalUUID(
+                    String(name.dropFirst(stagingDiscardPrefix.count))
+                )
+            }
+            if name.hasPrefix(candidatePrefix) {
+                let remainder = String(name.dropFirst(candidatePrefix.count))
+                if isStrictUUID(remainder) { return true }
+                for role in ["wal", "shm", "journal"] {
+                    let suffix = "-\(role)"
+                    if remainder.hasSuffix(suffix) {
+                        return isStrictUUID(
+                            String(remainder.dropLast(suffix.count))
+                        )
+                    }
+                }
+                return false
+            }
+            if name.hasPrefix(receiptPrefix) {
+                if portableRestoreValidationEntry(
+                    name,
+                    databaseName: databaseName
+                ) != nil || isPortableRestoreValidationControlWriteTemporary(
+                    name,
+                    databaseName: databaseName
+                ) {
+                    return true
+                }
+                let remainder = String(name.dropFirst(receiptPrefix.count))
+                if remainder.hasSuffix(".json") {
+                    return isStrictUUID(String(remainder.dropLast(".json".count)))
+                }
+                return portableRestoreFormalWriteTemporaryTransactionID(
+                    name,
+                    databaseName: databaseName
+                ) != nil
+            }
+            guard name.hasPrefix(recoveryPrefix) else { return false }
+            let remainder = String(name.dropFirst(recoveryPrefix.count))
+            if remainder.hasSuffix(".json") {
+                return isStrictUUID(String(remainder.dropLast(5)))
+            }
+            for role in roles {
+                let suffix = "-\(role)"
+                if remainder.hasSuffix(suffix) {
+                    return isStrictUUID(String(remainder.dropLast(suffix.count)))
+                }
+            }
+            return false
+        }
+
+        return try trustedDirectoryEntryNames(descriptor: directoryHandle.descriptor)
+            .filter(recognized)
+            .sorted()
+            .map { directory.appendingPathComponent($0) }
+    }
+
+    nonisolated private static func portableRestoreCandidateURLs(
+        for databaseURL: URL,
+        trustedRoots: TrustedPathScope
+    ) throws -> [URL] {
+        let directory = databaseURL.deletingLastPathComponent()
+        guard let directoryHandle = try openTrustedDirectory(
+            at: directory,
+            trustedRoots: trustedRoots,
+            createIfMissing: false
+        ) else {
+            return []
+        }
+        defer { Darwin.close(directoryHandle.descriptor) }
+        let prefix = ".\(databaseURL.lastPathComponent).portable-restore-candidate-"
+        return try trustedDirectoryEntryNames(descriptor: directoryHandle.descriptor)
+            .filter { name in
+                guard name.hasPrefix(prefix) else { return false }
+                return isStrictUUID(String(name.dropFirst(prefix.count)))
+            }
+            .sorted()
+            .map { directory.appendingPathComponent($0) }
     }
 
     nonisolated private static func migrationArtifactURLs(
@@ -3638,7 +10887,31 @@ enum SQLCipherDatabase {
     }
 
     nonisolated private static func isStrictUUID(_ value: String) -> Bool {
-        value.utf8.count == 36 && UUID(uuidString: value) != nil
+        isCanonicalUUID(value)
+    }
+
+    nonisolated private static func isCanonicalUUID(_ value: String) -> Bool {
+        guard value.utf8.count == 36,
+              let parsed = UUID(uuidString: value) else { return false }
+        return parsed.uuidString == value
+    }
+
+    nonisolated private static func isCanonicalSHA256Hex(_ value: String) -> Bool {
+        let bytes = value.utf8
+        return bytes.count == 64 && bytes.allSatisfy { byte in
+            (byte >= 0x30 && byte <= 0x39)
+                || (byte >= 0x61 && byte <= 0x66)
+        }
+    }
+
+    nonisolated private static func isCanonicalArchiveContentIdentifier(
+        _ value: String
+    ) -> Bool {
+        let bytes = value.utf8
+        return bytes.count == 32 && bytes.allSatisfy { byte in
+            (byte >= 0x30 && byte <= 0x39)
+                || (byte >= 0x61 && byte <= 0x66)
+        }
     }
 
     nonisolated private static func legacyDatabaseRemnantURLs(
@@ -4485,13 +11758,47 @@ enum SQLCipherDatabase {
         key: Data,
         trustedRoots: TrustedPathScope
     ) throws {
+        try exportEncryptedDatabase(
+            from: source,
+            to: encryptedURL,
+            keyMaterial: .raw(key),
+            trustedRoots: trustedRoots
+        )
+    }
+
+    /// Exports one consistent SQLite snapshot into a separately keyed SQLCipher
+    /// file. The destination must not exist. A failed export removes only the
+    /// exact inode created by this call.
+    nonisolated static func exportEncryptedDatabase(
+        from source: OpaquePointer,
+        to encryptedURL: URL,
+        keyMaterial: KeyMaterial,
+        trustedRoots: TrustedPathScope
+    ) throws {
         let userVersion = try scalarInt64(on: source, sql: "PRAGMA user_version;")
         let applicationID = try scalarInt64(on: source, sql: "PRAGMA application_id;")
         try createSecureEmptyFile(at: encryptedURL, trustedRoots: trustedRoots)
+        let createdState = try inspectPathState(at: encryptedURL, trustedRoots: trustedRoots)
+        guard let createdIdentity = createdState.identity,
+              createdIdentity.linkCount == 1 else {
+            throw DatabaseError.encryptionFailed(
+                "The portable archive destination was not created as one unique regular file."
+            )
+        }
+        var exportSucceeded = false
+        defer {
+            if !exportSucceeded {
+                try? unlinkTrustedRegularFile(
+                    at: encryptedURL,
+                    expectedIdentity: createdIdentity,
+                    trustedRoots: trustedRoots
+                )
+            }
+        }
         try attachEncryptedDatabase(
             at: encryptedURL,
             to: source,
-            key: key,
+            keyMaterial: keyMaterial,
             trustedRoots: trustedRoots
         )
 
@@ -4504,12 +11811,137 @@ enum SQLCipherDatabase {
             try? execute(on: source, sql: "DETACH DATABASE encrypted;")
             throw error
         }
+        try verifyEncryptedDatabase(
+            at: encryptedURL,
+            keyMaterial: keyMaterial,
+            trustedRoots: trustedRoots
+        )
+        try synchronizeFile(at: encryptedURL, trustedRoots: trustedRoots)
+        exportSucceeded = true
+    }
+
+    /// Copies a keyed database through SQLite's online-backup API. Unlike
+    /// `sqlcipher_export()`, the destination uses its own read/write connection,
+    /// allowing the source connection to remain opened with SQLITE_OPEN_READONLY.
+    /// SQLCipher decrypts pages through the source pager and encrypts them through
+    /// the destination pager, so the two connections may use different keys.
+    nonisolated private static func backupEncryptedDatabase(
+        from source: OpaquePointer,
+        to encryptedURL: URL,
+        keyMaterial: KeyMaterial,
+        expectedDestinationIdentity: FileIdentity? = nil,
+        expectedDestinationSeedSHA256: String? = nil,
+        trustedRoots: TrustedPathScope
+    ) throws {
+        try requireNoCanonicalDatabaseSidecars(
+            for: encryptedURL,
+            trustedRoots: trustedRoots
+        )
+        if let expectedDestinationIdentity {
+            guard let expectedDestinationSeedSHA256 else {
+                throw DatabaseError.encryptionFailed(
+                    "The staged portable-recovery candidate lacks its ownership seed."
+                )
+            }
+            try truncatePortableRestoreSeedCandidate(
+                at: encryptedURL,
+                expectedIdentity: expectedDestinationIdentity,
+                expectedSeedSHA256: expectedDestinationSeedSHA256,
+                trustedRoots: trustedRoots
+            )
+        } else {
+            try createSecureEmptyFile(at: encryptedURL, trustedRoots: trustedRoots)
+        }
+        let createdState = try inspectPathState(at: encryptedURL, trustedRoots: trustedRoots)
+        guard let createdIdentity = createdState.identity,
+              createdIdentity.linkCount == 1,
+              expectedDestinationIdentity == nil
+                || createdIdentity == expectedDestinationIdentity else {
+            throw DatabaseError.encryptionFailed(
+                "The portable archive destination was not created as one unique regular file."
+            )
+        }
+        var backupSucceeded = false
+        defer {
+            if !backupSucceeded {
+                do {
+                    try requireNoCanonicalDatabaseSidecars(
+                        for: encryptedURL,
+                        trustedRoots: trustedRoots
+                    )
+                    try unlinkTrustedRegularFile(
+                        at: encryptedURL,
+                        expectedIdentity: createdIdentity,
+                        trustedRoots: trustedRoots
+                    )
+                } catch {}
+            }
+        }
+
+        let destination = try openEncryptedDatabase(
+            at: encryptedURL,
+            keyMaterial: keyMaterial,
+            createIfMissing: false,
+            expectedPathState: createdState,
+            reconcilePendingInPlaceMigrationArtifacts: false,
+            trustedRoots: trustedRoots
+        )
+        var destinationIsClosed = false
+        defer {
+            if !destinationIsClosed {
+                sqlite3_close(destination.handle)
+            }
+        }
+        // This destination is a new, non-live candidate. Avoid rollback
+        // sidecars while copying; a partial primary is safe to preserve on a
+        // process crash and can never pass the verification gates below.
+        try execute(on: destination.handle, sql: "PRAGMA journal_mode=OFF;")
+
+        guard let backup = sqlite3_backup_init(
+            destination.handle,
+            "main",
+            source,
+            "main"
+        ) else {
+            throw DatabaseError.encryptionFailed(
+                "Could not initialize the read-only portable archive copy: \(sqliteMessage(destination.handle))"
+            )
+        }
+        let stepResult = sqlite3_backup_step(backup, -1)
+        let finishResult = sqlite3_backup_finish(backup)
+        guard stepResult == SQLITE_DONE, finishResult == SQLITE_OK else {
+            throw DatabaseError.encryptionFailed(
+                "Could not copy the read-only portable archive: \(sqliteMessage(destination.handle))"
+            )
+        }
+        try execute(on: destination.handle, sql: "PRAGMA journal_mode=DELETE;")
+
+        let closeResult = sqlite3_close_v2(destination.handle)
+        destinationIsClosed = closeResult == SQLITE_OK
+        guard closeResult == SQLITE_OK else {
+            throw DatabaseError.encryptionFailed(
+                "Could not close the restored archive candidate after copying it."
+            )
+        }
+        try requirePathIdentity(
+            at: encryptedURL,
+            expected: createdIdentity,
+            requireSingleLink: true,
+            trustedRoots: trustedRoots
+        )
+        try verifyEncryptedDatabase(
+            at: encryptedURL,
+            keyMaterial: keyMaterial,
+            trustedRoots: trustedRoots
+        )
+        try synchronizeFile(at: encryptedURL, trustedRoots: trustedRoots)
+        backupSucceeded = true
     }
 
     nonisolated private static func attachEncryptedDatabase(
         at url: URL,
         to connection: OpaquePointer,
-        key: Data,
+        keyMaterial: KeyMaterial,
         trustedRoots: TrustedPathScope
     ) throws {
         let sql = "ATTACH DATABASE ? AS encrypted KEY ?;"
@@ -4525,18 +11957,35 @@ enum SQLCipherDatabase {
             index: 1,
             connection: connection
         )
-        try bindTransientText(rawKeyLiteral(for: key), to: statement, index: 2, connection: connection)
+        try bindTransientText(
+            try sqlCipherKeyBinding(for: keyMaterial),
+            to: statement,
+            index: 2,
+            connection: connection
+        )
         guard sqlite3_step(statement) == SQLITE_DONE else {
             throw DatabaseError.migrationFailed("Could not attach encrypted migration target: \(sqliteMessage(connection))")
         }
     }
 
-    nonisolated private static func applyKey(_ key: Data, to connection: OpaquePointer) throws {
-        guard key.count == 32 else {
-            throw DatabaseError.encryptionFailed("The database key must contain exactly 256 bits.")
+    nonisolated private static func applyKey(
+        _ keyMaterial: KeyMaterial,
+        to connection: OpaquePointer
+    ) throws {
+        let keyBytes: [UInt8]
+        switch keyMaterial {
+        case .raw(let key):
+            guard key.count == 32 else {
+                throw DatabaseError.encryptionFailed("The database key must contain exactly 256 bits.")
+            }
+            keyBytes = Array(rawKeyLiteral(for: key).utf8)
+        case .passphrase(let passphrase):
+            guard !passphrase.isEmpty, !passphrase.utf8.contains(0) else {
+                throw DatabaseError.encryptionFailed("The portable archive passphrase is invalid.")
+            }
+            keyBytes = Array(passphrase.utf8)
         }
-        let keyLiteral = Array(rawKeyLiteral(for: key).utf8)
-        let result = keyLiteral.withUnsafeBytes { buffer in
+        let result = keyBytes.withUnsafeBytes { buffer in
             sqlite3_key(connection, buffer.baseAddress, Int32(buffer.count))
         }
         guard result == SQLITE_OK else {
@@ -4629,6 +12078,23 @@ enum SQLCipherDatabase {
         }
         guard result == SQLITE_OK else {
             throw DatabaseError.migrationFailed("Could not bind migration data: \(sqliteMessage(connection))")
+        }
+    }
+
+    nonisolated private static func sqlCipherKeyBinding(
+        for keyMaterial: KeyMaterial
+    ) throws -> String {
+        switch keyMaterial {
+        case .raw(let key):
+            guard key.count == 32 else {
+                throw DatabaseError.encryptionFailed("The database key must contain exactly 256 bits.")
+            }
+            return rawKeyLiteral(for: key)
+        case .passphrase(let passphrase):
+            guard !passphrase.isEmpty, !passphrase.utf8.contains(0) else {
+                throw DatabaseError.encryptionFailed("The portable archive passphrase is invalid.")
+            }
+            return passphrase
         }
     }
 
@@ -4965,6 +12431,35 @@ enum SQLCipherDatabase {
                 throw DatabaseError.migrationFailed("Writing a trusted database file made no progress.")
             }
             offset += written
+        }
+    }
+
+    nonisolated private static func readAll(
+        descriptor: Int32,
+        maximumSize: Int
+    ) throws -> Data {
+        guard maximumSize >= 0 else {
+            throw DatabaseError.migrationFailed(
+                "The trusted file read limit is invalid."
+            )
+        }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: min(64 * 1_024, max(1, maximumSize)))
+        while true {
+            let count = buffer.withUnsafeMutableBytes { bytes in
+                Darwin.read(descriptor, bytes.baseAddress, bytes.count)
+            }
+            if count == 0 { return data }
+            if count < 0 {
+                if errno == EINTR { continue }
+                throw trustedPathError("read a trusted file")
+            }
+            guard data.count <= maximumSize - count else {
+                throw DatabaseError.migrationFailed(
+                    "The trusted file exceeded its bounded read limit."
+                )
+            }
+            data.append(contentsOf: buffer.prefix(count))
         }
     }
 
@@ -5439,7 +12934,7 @@ enum SQLCipherDatabase {
             }
             guard swapResult == 0 else {
                 throw DatabaseError.migrationFailed(
-                    "Could not atomically exchange the plaintext archive and encrypted candidate: \(String(cString: strerror(errno)))"
+                    "Could not atomically exchange the live archive and verified candidate: \(String(cString: strerror(errno)))"
                 )
             }
 

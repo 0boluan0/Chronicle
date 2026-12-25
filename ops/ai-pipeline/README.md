@@ -1,6 +1,8 @@
 # Chronicle AI Pipeline (V2)
 
-This folder is the single source of truth for the two-AI workflow:
+This folder records the completed V2 stabilization and Quick Marker delivery workflow plus the active post-release maturity backlog. Current local maturity status lives in `status_board.md`, `backlog.yaml`, and `commands/next_command.md`; published release status remains in the repository README and `docs/releases/`.
+
+The two-AI workflow remains available for a future explicitly defined backlog:
 
 - `AI1 Builder`: implements only the command from `commands/next_command.md`.
 - `AI2 QA Commander`: runs baseline checks, updates failures/status/report, then dispatches next command.
@@ -29,3 +31,4 @@ This folder is the single source of truth for the two-AI workflow:
 
 - Feature track remains blocked while any blocking stabilization failure is open.
 - Unlock condition is defined in `backlog.yaml` (`STAB-001`, `STAB-002`, `STAB-003` all done).
+- The original V2 backlog is complete. Newly scoped maturity and trusted-distribution tasks now follow it; do not reuse the historical `FEAT-001` command.

@@ -10,11 +10,197 @@ import Foundation
 import Security
 import SQLCipher
 
+/// Serializes every mutation made through Chronicle's configured defaults object. A data wipe
+/// closes this gate only after it owns the archive lifecycle exclusively, waits for in-flight
+/// mutations to finish, and never reopens it in that process.
+nonisolated final class ChronicleDefaultsWriteGate: @unchecked Sendable {
+    private let condition = NSCondition()
+    private var acceptsWrites = true
+    private var activeWriteCount = 0
+    private var admittedPersistentMutation = false
+
+    func performMutation(_ mutation: () -> Void) {
+        guard beginMutation() else { return }
+        defer { finishMutation() }
+        mutation()
+    }
+
+    func performMutation<Result>(
+        suppressedResult: Result,
+        _ mutation: () -> Result
+    ) -> Result {
+        guard beginMutation() else { return suppressedResult }
+        defer { finishMutation() }
+        return mutation()
+    }
+
+    /// Returns only after every mutation admitted before the close has completed. Calling this
+    /// repeatedly is safe; a failed wipe keeps local-state persistence closed for its retry.
+    func freezeAndDrain() -> Bool {
+        condition.lock()
+        acceptsWrites = false
+        while activeWriteCount > 0 {
+            condition.wait()
+        }
+        let shouldFlush = admittedPersistentMutation
+        condition.unlock()
+        return shouldFlush
+    }
+
+    private func beginMutation() -> Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        guard acceptsWrites else { return false }
+        admittedPersistentMutation = true
+        activeWriteCount += 1
+        return true
+    }
+
+    private func finishMutation() {
+        condition.lock()
+        activeWriteCount -= 1
+        if activeWriteCount == 0 {
+            condition.broadcast()
+        }
+        condition.unlock()
+    }
+}
+
+/// A normal UserDefaults domain whose persistent mutations are admitted by the wipe gate. Using
+/// the actual domain (rather than a forwarding proxy) preserves AppStorage/KVO semantics.
+nonisolated final class ChronicleGatedUserDefaults: UserDefaults {
+    private let writeGate: ChronicleDefaultsWriteGate
+    private let accessGate: ChronicleDefaultsBackedRuntimeGate?
+
+    init(
+        writeGate: ChronicleDefaultsWriteGate,
+        accessGate: ChronicleDefaultsBackedRuntimeGate? = nil
+    ) {
+        self.writeGate = writeGate
+        self.accessGate = accessGate
+        super.init()
+    }
+
+    init?(
+        suiteName: String,
+        writeGate: ChronicleDefaultsWriteGate,
+        accessGate: ChronicleDefaultsBackedRuntimeGate? = nil
+    ) {
+        self.writeGate = writeGate
+        self.accessGate = accessGate
+        super.init(suiteName: suiteName)
+    }
+
+    override func object(forKey defaultName: String) -> Any? {
+        guard permitsAccess else { return nil }
+        return super.object(forKey: defaultName)
+    }
+
+    override func dictionaryRepresentation() -> [String: Any] {
+        guard permitsAccess else { return [:] }
+        return super.dictionaryRepresentation()
+    }
+
+    override func set(_ value: Any?, forKey defaultName: String) {
+        guard permitsAccess else { return }
+        writeGate.performMutation {
+            super.set(value, forKey: defaultName)
+        }
+    }
+
+    override func removeObject(forKey defaultName: String) {
+        guard permitsAccess else { return }
+        writeGate.performMutation {
+            super.removeObject(forKey: defaultName)
+        }
+    }
+
+    override func setPersistentDomain(
+        _ domain: [String: Any],
+        forName domainName: String
+    ) {
+        guard permitsAccess else { return }
+        writeGate.performMutation {
+            super.setPersistentDomain(domain, forName: domainName)
+        }
+    }
+
+    override func removePersistentDomain(forName domainName: String) {
+        guard permitsAccess else { return }
+        writeGate.performMutation {
+            super.removePersistentDomain(forName: domainName)
+        }
+    }
+
+    override func synchronize() -> Bool {
+        guard permitsAccess else { return true }
+        return writeGate.performMutation(suppressedResult: true) {
+            super.synchronize()
+        }
+    }
+
+    private var permitsAccess: Bool {
+        accessGate?.permitsAccess ?? true
+    }
+}
+
+nonisolated final class ChronicleDefaultsBackedRuntimeGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isActive = false
+
+    func activate() {
+        lock.lock()
+        isActive = true
+        lock.unlock()
+    }
+
+    var permitsAccess: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isActive
+    }
+}
+
+nonisolated enum ArchiveStartupDisposition: Equatable {
+    case ready
+    case interruptedWipeCompleted
+    case blocked
+
+    var permitsLocalStateInitialization: Bool {
+        self == .ready
+    }
+}
+
+/// A stable, non-content-bearing reason that Chronicle stopped before defaults-backed state was
+/// authorized. These codes are safe to present in bootstrap diagnostics; the underlying Keychain,
+/// filesystem, and database errors deliberately never cross this boundary.
+nonisolated enum ArchiveStartupFailureStage: String, Equatable, Sendable {
+    case criticalOperationUnavailable = "critical-operation-unavailable"
+    case invalidTestFixture = "invalid-test-fixture"
+    case wipeMarkerUnavailable = "wipe-marker-unavailable"
+    case archivePreparationFailed = "archive-preparation-failed"
+}
+
+/// Process-memory-only context for the pre-defaults recovery surface.
+nonisolated struct ArchiveStartupFailure: Equatable, Sendable {
+    let stage: ArchiveStartupFailureStage
+    let attemptNumber: Int
+    let occurredAt: Date
+    let portableArchiveRecoveryOffered: Bool
+}
+
 enum AppRuntime {
     struct UnitTestHostStorage: Equatable {
         let appSupportDirectory: URL
         let databaseKey: Data
         let defaultsSuiteName: String
+    }
+
+    /// The process metadata needed to elect exactly one capture owner. Keeping this value free
+    /// of AppKit makes the ordering deterministic and directly testable.
+    nonisolated struct RunningApplicationCandidate: Equatable {
+        let processIdentifier: pid_t
+        let launchDate: Date?
     }
 
     nonisolated enum UnsandboxedDefaultsMigrationResult: Equatable {
@@ -24,10 +210,137 @@ enum AppRuntime {
         case retryRequired
     }
 
+    #if DEBUG
+    nonisolated enum UITestRuntimeFixtureKind: String, CaseIterable, Equatable {
+        case automaticCaptureSuccess = "automatic-capture-success"
+        case automaticCaptureWriteFailure = "automatic-capture-write-failure"
+        case noEvents = "no-events"
+    }
+
+    /// A closed, privacy-safe foreground observation used only by the production-like UI gate.
+    /// There is deliberately no window-title or arbitrary-payload input in this model.
+    nonisolated struct UITestCaptureObservation: Equatable {
+        let timestamp: Int64
+        let bundleIdentifier: String
+        let appName: String
+    }
+
+    nonisolated struct UITestRuntimeFixture: Equatable {
+        static let capturedAppName = "Chronicle Runtime Journey"
+        static let capturedBundleIdentifier = "com.chronicle.ui-fixture.editor"
+        static let boundaryAppName = "Chronicle"
+        static let boundaryBundleIdentifier = "com.Chronicle.Chronicle"
+
+        let kind: UITestRuntimeFixtureKind
+        let anchorEpoch: Int64?
+
+        var captureObservations: [UITestCaptureObservation] {
+            guard let anchorEpoch else { return [] }
+            let captured = UITestCaptureObservation(
+                timestamp: anchorEpoch,
+                bundleIdentifier: Self.capturedBundleIdentifier,
+                appName: Self.capturedAppName
+            )
+            switch kind {
+            case .automaticCaptureSuccess:
+                // Chronicle's ignored self-activation closes the captured segment without
+                // creating a second visible Activity or reading any real foreground metadata.
+                return [
+                    captured,
+                    UITestCaptureObservation(
+                        timestamp: anchorEpoch + 60,
+                        bundleIdentifier: Self.boundaryBundleIdentifier,
+                        appName: Self.boundaryAppName
+                    )
+                ]
+            case .automaticCaptureWriteFailure:
+                return [captured]
+            case .noEvents:
+                return []
+            }
+        }
+
+        var rawEventWriteFailureCount: Int {
+            kind == .automaticCaptureWriteFailure ? 1 : 0
+        }
+    }
+
+    /// The two pre-Defaults recovery actions that need deterministic file URLs in XCUI. These
+    /// values are never accepted from an ordinary app launch and remain separate from Chronicle's
+    /// older post-startup portable-archive fixture.
+    nonisolated enum UITestPreDefaultsRecoveryURLKind: Equatable {
+        case diagnosticsDestination
+        case portableArchiveSource
+
+        var environmentKey: String {
+            switch self {
+            case .diagnosticsDestination:
+                return "CHRONICLE_UI_TEST_PREDEFAULTS_DIAGNOSTICS_PATH"
+            case .portableArchiveSource:
+                return "CHRONICLE_UI_TEST_PREDEFAULTS_PORTABLE_ARCHIVE_PATH"
+            }
+        }
+
+        var requiredPathExtension: String {
+            switch self {
+            case .diagnosticsDestination:
+                return "json"
+            case .portableArchiveSource:
+                return "chroniclearchive"
+            }
+        }
+    }
+
+    nonisolated enum UITestOnboardingHealthState: String, CaseIterable, Equatable {
+        case failed
+        case attention
+        case ready
+    }
+
+    nonisolated enum UITestLaunchAtLoginStatus: String, CaseIterable, Equatable {
+        case disabled
+        case enabled
+        case requiresApproval
+    }
+    #endif
+
     nonisolated private static let environment = ProcessInfo.processInfo.environment
     nonisolated static let unsandboxedMigrationKey = "migration.unsandboxed.v1"
     nonisolated private static let uiTestDefaultsSuiteName = environment["CHRONICLE_UI_TEST_DEFAULTS_SUITE"]
-    nonisolated(unsafe) private static let activeDefaults: UserDefaults = {
+    nonisolated private static let defaultsWriteGate = ChronicleDefaultsWriteGate()
+    nonisolated private static let localStateInitializationGate =
+        ChronicleDefaultsBackedRuntimeGate()
+    nonisolated private static let defaultsBackedRuntimeGate =
+        ChronicleDefaultsBackedRuntimeGate()
+    nonisolated(unsafe) private static let configuredDefaultsObject: UserDefaults = {
+        let accessGate = bypassesLocalStateGate
+            ? nil
+            : localStateInitializationGate
+        if isUITestMode,
+           let uiTestDefaultsSuiteName,
+           let gated = ChronicleGatedUserDefaults(
+            suiteName: uiTestDefaultsSuiteName,
+            writeGate: defaultsWriteGate,
+            accessGate: accessGate
+           ) {
+            return gated
+        }
+        #if DEBUG
+        if let suiteName = unitTestHostStorage?.defaultsSuiteName,
+           let gated = ChronicleGatedUserDefaults(
+            suiteName: suiteName,
+            writeGate: defaultsWriteGate,
+            accessGate: accessGate
+           ) {
+            return gated
+        }
+        #endif
+        return ChronicleGatedUserDefaults(
+            writeGate: defaultsWriteGate,
+            accessGate: accessGate
+        )
+    }()
+    nonisolated private static func makeUngatedDefaults() -> UserDefaults {
         if isUITestMode,
            let uiTestDefaultsSuiteName,
            let defaults = UserDefaults(suiteName: uiTestDefaultsSuiteName) {
@@ -40,7 +353,7 @@ enum AppRuntime {
         }
         #endif
         return .standard
-    }()
+    }
     nonisolated private static let didPrepareUITestDefaults: Bool = {
         guard isUITestMode,
               environment["CHRONICLE_UI_TEST_RESET_STATE"] == "1",
@@ -65,6 +378,13 @@ enum AppRuntime {
                 defaults.set(value, forKey: key)
             }
         }
+        if let route = environment["CHRONICLE_UI_TEST_ROUTE"],
+           route != "welcome",
+           defaults.object(forKey: "onboarding.completed") == nil {
+            // A direct UI-test route represents an already configured user. The un-routed
+            // public-beta journey and the explicit Welcome route must still begin unconfigured.
+            defaults.set(true, forKey: "onboarding.completed")
+        }
         #endif
         guard defaults.synchronize() else {
             fatalError("Could not persist Chronicle's isolated UI-test preferences fixture.")
@@ -76,7 +396,7 @@ enum AppRuntime {
               !isUITestMode,
               !isRunningUnitTests,
               let bundleID = Bundle.main.bundleIdentifier,
-              !activeDefaults.bool(forKey: unsandboxedMigrationKey)
+              !configuredDefaultsObject.bool(forKey: unsandboxedMigrationKey)
         else {
             return false
         }
@@ -94,7 +414,7 @@ enum AppRuntime {
         return migrateUnsandboxedDefaults(
             legacyPreferencesURL: legacyURL,
             currentPreferencesURL: currentURL,
-            defaults: activeDefaults,
+            defaults: configuredDefaultsObject,
             trustedRoots: [fileManager.homeDirectoryForCurrentUser]
         ) == .migrated
     }()
@@ -104,6 +424,60 @@ enum AppRuntime {
     nonisolated static let isUITestMode = environment["CHRONICLE_UI_TEST_MODE"] == "1"
     #else
     nonisolated static let isUITestMode = false
+    #endif
+    #if DEBUG
+    nonisolated static let didRequestUITestRuntimeFixture = isUITestMode
+        && environment["CHRONICLE_UI_TEST_RUNTIME_FIXTURE"] != nil
+    nonisolated static let uiTestRuntimeFixture: UITestRuntimeFixture? = {
+        guard environment["CHRONICLE_UI_TEST_RUNTIME_FIXTURE"] != nil else { return nil }
+        return resolveUITestRuntimeFixture(
+            environment: environment,
+            nowEpoch: Int64(Date().timeIntervalSince1970),
+            trustedWorkspaceContainer: uiTestRuntimeFixtureWorkspaceContainer(
+                homeDirectory: FileManager.default.homeDirectoryForCurrentUser
+            )
+        )
+    }()
+
+    /// This request is intentionally distinct from the older post-startup archive-unavailable UI
+    /// fixture. It may run only inside the exact production-like, workspace-bound runtime fixture
+    /// so a malformed launch environment cannot turn production startup into a synthetic failure.
+    nonisolated static let didRequestUITestPreDefaultsStartupFailure = isUITestMode
+        && environment["CHRONICLE_UI_TEST_PREDEFAULTS_STARTUP_FAILURE"] != nil
+    nonisolated static let uiTestForcesPreDefaultsStartupFailure =
+        didRequestUITestPreDefaultsStartupFailure
+        && environment["CHRONICLE_UI_TEST_PREDEFAULTS_STARTUP_FAILURE"] == "1"
+        && uiTestRuntimeFixture != nil
+    nonisolated static let didRequestUITestPreDefaultsDiagnosticsURL = isUITestMode
+        && environment["CHRONICLE_UI_TEST_PREDEFAULTS_DIAGNOSTICS_PATH"] != nil
+    nonisolated static let didRequestUITestPreDefaultsPortableArchiveURL = isUITestMode
+        && environment["CHRONICLE_UI_TEST_PREDEFAULTS_PORTABLE_ARCHIVE_PATH"] != nil
+    nonisolated static let uiTestPreDefaultsDiagnosticsURL =
+        resolveUITestPreDefaultsRecoveryURL(
+            environment: environment,
+            kind: .diagnosticsDestination,
+            validatedRuntimeFixture: uiTestRuntimeFixture
+        )
+    nonisolated static let uiTestPreDefaultsPortableArchiveURL =
+        resolveUITestPreDefaultsRecoveryURL(
+            environment: environment,
+            kind: .portableArchiveSource,
+            validatedRuntimeFixture: uiTestRuntimeFixture
+        )
+    nonisolated static let hasValidatedUITestPreDefaultsRecoveryURLs =
+        uiTestPreDefaultsDiagnosticsURL != nil
+        && uiTestPreDefaultsPortableArchiveURL != nil
+    nonisolated static let hasInvalidUITestRuntimeFixtureRequest =
+        (didRequestUITestRuntimeFixture && uiTestRuntimeFixture == nil)
+        || (didRequestUITestPreDefaultsStartupFailure
+            && !uiTestForcesPreDefaultsStartupFailure)
+        || (didRequestUITestPreDefaultsDiagnosticsURL
+            && uiTestPreDefaultsDiagnosticsURL == nil)
+        || (didRequestUITestPreDefaultsPortableArchiveURL
+            && uiTestPreDefaultsPortableArchiveURL == nil)
+        || (uiTestForcesPreDefaultsStartupFailure
+            && environment["CHRONICLE_UI_TEST_USE_SYSTEM_PANELS"] != "1"
+            && !hasValidatedUITestPreDefaultsRecoveryURLs)
     #endif
     nonisolated static let isAppSandboxed: Bool = {
         guard let task = SecTaskCreateFromSelf(nil),
@@ -117,22 +491,102 @@ enum AppRuntime {
         }
         return value as? Bool == true
     }()
+
+    /// XCTest and UI-test hosts intentionally run isolated app processes and must not activate or
+    /// terminate one another. Production launches use both Launch Services' Info.plist policy and
+    /// the runtime election in AppDelegate.
+    nonisolated static var enforcesSingleApplicationInstance: Bool {
+        !isRunningUnitTests && !isUITestMode
+    }
     static let uiTestLaunchRoute = isUITestMode ? environment["CHRONICLE_UI_TEST_ROUTE"] : nil
     static let uiTestExportRoot = isUITestMode ? environment["CHRONICLE_UI_TEST_EXPORT_ROOT"] : nil
     static let uiTestLanguage = isUITestMode ? environment["CHRONICLE_UI_TEST_LANGUAGE"] : nil
     static let uiTestForcesArchiveStartupFailure = isUITestMode
         && environment["CHRONICLE_UI_TEST_ARCHIVE_STARTUP_FAILURE"] == "1"
+    static let uiTestArchiveRecoveryNoticeTransactionIDs: [String] =
+        isUITestMode
+        && environment["CHRONICLE_UI_TEST_ARCHIVE_RECOVERY_NOTICE"] == "1"
+            ? ["11111111-1111-4111-8111-111111111111"]
+            : []
+    #if DEBUG
+    static let uiTestPortableArchiveSelectionURL = isUITestMode
+        ? environment["CHRONICLE_UI_TEST_PORTABLE_ARCHIVE_PATH"].map(URL.init(fileURLWithPath:))
+        : nil
+    static let uiTestUsesPortableArchiveInspectionFixture = isUITestMode
+        && environment["CHRONICLE_UI_TEST_PORTABLE_ARCHIVE_INSPECTION"] == "1"
+    static let portableArchiveInspectionFixture = PortableArchiveInspection(
+        sourceToken: PortableArchiveSourceToken(
+            identity: SQLCipherDatabase.FileIdentity(device: 1, inode: 1, linkCount: 1),
+            encryptedSHA256: String(repeating: "a", count: 64),
+            byteCount: 12_582_912
+        ),
+        createdAt: 1_735_689_600,
+        archiveFormatVersion: 1,
+        content: PortableArchiveContentSummary(
+            activityRecordCount: 1_248,
+            workBlockCount: 82,
+            completedReviewCount: 6,
+            noteCount: 14,
+            earliestContentAt: 1_733_054_400,
+            latestContentAt: 1_735_689_599
+        )
+    )
+    static let uiTestPortableArchiveFreshnessFixture: PortableArchiveBackupFreshness? = {
+        guard isUITestMode,
+              let rawValue = environment["CHRONICLE_UI_TEST_PORTABLE_ARCHIVE_FRESHNESS"] else {
+            return nil
+        }
+        let now = Int64(Date().timeIntervalSince1970)
+        switch rawValue {
+        case "checking":
+            return .checking
+        case "unavailable":
+            return .unavailable
+        case "unrecorded":
+            return .unrecorded
+        case "current":
+            return .current(verifiedAt: now - 60 * 60)
+        case "changed":
+            return .changed(verifiedAt: now - 2 * 60 * 60)
+        case "overdue":
+            return .overdue(verifiedAt: now - 8 * 24 * 60 * 60)
+        default:
+            return nil
+        }
+    }()
+    nonisolated static let uiTestOnboardingHealthState = resolveUITestOnboardingHealthState(
+        environment: environment
+    )
+    nonisolated static let uiTestLaunchAtLoginStatus = resolveUITestLaunchAtLoginStatus(
+        environment: environment
+    )
+    nonisolated static let uiTestUsesMinimumQuickMarkerSize =
+        resolveUITestQuickMarkerMinimumSize(environment: environment)
+    #endif
+    static let uiTestIdleSuppressionReason = isUITestMode
+        ? environment["CHRONICLE_UI_TEST_IDLE_SUPPRESSION"]
+        : nil
+    #if DEBUG
+    static let uiTestCaptureWriteFailureCount: Int = {
+        guard isUITestMode,
+              let rawValue = environment["CHRONICLE_UI_TEST_CAPTURE_WRITE_FAILURE_COUNT"],
+              let count = Int(rawValue) else {
+            return 0
+        }
+        return max(0, count)
+    }()
+    #endif
     nonisolated static let uiTestAppSupportDirectory = isUITestMode
         ? environment["CHRONICLE_UI_TEST_APP_SUPPORT_DIR"].map(URL.init(fileURLWithPath:))
         : nil
     #if DEBUG
-    static let unitTestHostStorage = makeUnitTestHostStorage(
+    nonisolated static let unitTestHostStorage = makeUnitTestHostStorage(
         environment: environment,
         temporaryDirectory: FileManager.default.temporaryDirectory,
         uniqueIdentifier: "\(ProcessInfo.processInfo.processIdentifier)-\(UUID().uuidString)"
     )
     #else
-    static let unitTestHostStorage: UnitTestHostStorage? = nil
+    nonisolated static let unitTestHostStorage: UnitTestHostStorage? = nil
     #endif
     static let usesSystemPanelsInUITests = isUITestMode
         && environment["CHRONICLE_UI_TEST_USE_SYSTEM_PANELS"] == "1"
@@ -141,8 +595,77 @@ enum AppRuntime {
         return boolEnvironmentValue("CHRONICLE_UI_TEST_DAILY_REVIEW_REMINDER_ENABLED")
     }
 
+    /// The production-like UI fixture preserves UI-process isolation while executing the same
+    /// archive/defaults/runtime ordering as a real launch. Ordinary XCTest processes retain the
+    /// historical fast path and never start application services.
+    nonisolated static var didRequestRuntimeFixture: Bool {
+        #if DEBUG
+        didRequestUITestRuntimeFixture
+        #else
+        false
+        #endif
+    }
+
+    nonisolated static var usesProductionLikeRuntimeFixture: Bool {
+        #if DEBUG
+        isUITestMode && uiTestRuntimeFixture != nil
+        #else
+        false
+        #endif
+    }
+
+    nonisolated static func isolatedStartupBypassPolicy(
+        isRunningUnitTests: Bool,
+        isUITestMode: Bool,
+        didRequestRuntimeFixture: Bool
+    ) -> Bool {
+        if isUITestMode { return !didRequestRuntimeFixture }
+        return isRunningUnitTests
+    }
+
+    nonisolated static func runtimeServicesDisabledPolicy(
+        isRunningUnitTests: Bool,
+        isUITestMode: Bool,
+        hasValidatedRuntimeFixture: Bool
+    ) -> Bool {
+        if isUITestMode { return !hasValidatedRuntimeFixture }
+        return isRunningUnitTests
+    }
+
+    nonisolated static var bypassesArchiveStartupPreparation: Bool {
+        isolatedStartupBypassPolicy(
+            isRunningUnitTests: isRunningUnitTests,
+            isUITestMode: isUITestMode,
+            didRequestRuntimeFixture: didRequestRuntimeFixture
+        )
+    }
+
+    nonisolated static var bypassesLocalStateGate: Bool {
+        isolatedStartupBypassPolicy(
+            isRunningUnitTests: isRunningUnitTests,
+            isUITestMode: isUITestMode,
+            didRequestRuntimeFixture: didRequestRuntimeFixture
+        )
+    }
+
+    nonisolated static var permitsSystemActivityObservation: Bool {
+        !isRunningUnitTests && !isUITestMode
+    }
+
+    nonisolated static var permitsSystemHotKeyRegistration: Bool {
+        !isRunningUnitTests && !isUITestMode
+    }
+
+    nonisolated static var allowsCaptureBeforeOnboarding: Bool {
+        isUITestMode && !didRequestRuntimeFixture
+    }
+
     static var disablesRuntimeServices: Bool {
-        isRunningUnitTests || isUITestMode
+        runtimeServicesDisabledPolicy(
+            isRunningUnitTests: isRunningUnitTests,
+            isUITestMode: isUITestMode,
+            hasValidatedRuntimeFixture: usesProductionLikeRuntimeFixture
+        )
     }
 
     static var disablesSystemPrompts: Bool {
@@ -153,11 +676,201 @@ enum AppRuntime {
         !isRunningUnitTests
     }
 
+    /// Returns one stable capture owner from a same-bundle process snapshot. An unavailable
+    /// launch date is treated as older than any known date: this conservative ordering never
+    /// assumes that an application with incomplete metadata is the newer contender. PID breaks
+    /// both real launch-time ties and missing-date ties, so every process observing the same
+    /// snapshot reaches the same result.
+    nonisolated static func canonicalRunningApplication(
+        from candidates: [RunningApplicationCandidate]
+    ) -> RunningApplicationCandidate? {
+        candidates
+            .filter { $0.processIdentifier > 0 }
+            .min { lhs, rhs in
+                switch (lhs.launchDate, rhs.launchDate) {
+                case (nil, nil):
+                    return lhs.processIdentifier < rhs.processIdentifier
+                case (nil, _?):
+                    return true
+                case (_?, nil):
+                    return false
+                case let (lhsDate?, rhsDate?):
+                    if lhsDate != rhsDate {
+                        return lhsDate < rhsDate
+                    }
+                    return lhs.processIdentifier < rhs.processIdentifier
+                }
+            }
+    }
+
     static func detectsUnitTestHost(environment: [String: String]) -> Bool {
         environment["CHRONICLE_UNIT_TEST_MODE"] == "1"
             || environment["XCTestConfigurationFilePath"] != nil
             || environment["__XPC_XCTEST_CONFIGURATION_FILE_PATH"] != nil
     }
+
+    #if DEBUG
+    nonisolated static func uiTestRuntimeFixtureWorkspaceContainer(
+        homeDirectory: URL
+    ) -> URL {
+        homeDirectory
+            .appendingPathComponent("Library", isDirectory: true)
+            .appendingPathComponent("Containers", isDirectory: true)
+            .appendingPathComponent("com.Chronicle.Chronicle", isDirectory: true)
+            .appendingPathComponent("Data", isDirectory: true)
+            .appendingPathComponent("Library", isDirectory: true)
+            .appendingPathComponent("Application Support", isDirectory: true)
+            .appendingPathComponent("ChronicleUITests", isDirectory: true)
+            .standardizedFileURL
+    }
+
+    nonisolated static func resolveUITestRuntimeFixture(
+        environment: [String: String],
+        nowEpoch: Int64,
+        trustedWorkspaceContainer: URL
+    ) -> UITestRuntimeFixture? {
+        guard environment["CHRONICLE_UI_TEST_MODE"] == "1",
+              let rawKind = environment["CHRONICLE_UI_TEST_RUNTIME_FIXTURE"],
+              let kind = UITestRuntimeFixtureKind(rawValue: rawKind),
+              let defaultsSuite = environment["CHRONICLE_UI_TEST_DEFAULTS_SUITE"],
+              let appSupportPath = environment["CHRONICLE_UI_TEST_APP_SUPPORT_DIR"] else {
+            return nil
+        }
+
+        let appSupportURL = URL(fileURLWithPath: appSupportPath, isDirectory: true)
+            .standardizedFileURL
+        let workspaceURL = appSupportURL.deletingLastPathComponent()
+        let workspaceName = workspaceURL.lastPathComponent
+        guard appSupportURL.path.hasPrefix("/"),
+              appSupportURL.lastPathComponent == "app-support",
+              workspaceName.hasPrefix("chronicle-ui-tests-"),
+              workspaceURL.deletingLastPathComponent()
+                == trustedWorkspaceContainer.standardizedFileURL,
+              defaultsSuite == "com.Chronicle.Chronicle.ui-tests.\(workspaceName)" else {
+            return nil
+        }
+
+        switch kind {
+        case .noEvents:
+            return UITestRuntimeFixture(kind: kind, anchorEpoch: nil)
+        case .automaticCaptureSuccess, .automaticCaptureWriteFailure:
+            guard let rawAnchor = environment["CHRONICLE_UI_TEST_RUNTIME_ANCHOR_EPOCH"],
+                  let anchorEpoch = Int64(rawAnchor),
+                  anchorEpoch > 0,
+                  anchorEpoch <= nowEpoch - 60 else {
+                return nil
+            }
+            return UITestRuntimeFixture(kind: kind, anchorEpoch: anchorEpoch)
+        }
+    }
+
+    /// Resolves a direct XCUI recovery URL only after the production-like runtime fixture and the
+    /// explicit pre-Defaults fault have both been validated. Requiring the raw path to already be
+    /// standardized rejects `..` escapes instead of silently normalizing an attacker-controlled
+    /// value back into the allowlisted workspace.
+    nonisolated static func resolveUITestPreDefaultsRecoveryURL(
+        environment: [String: String],
+        kind: UITestPreDefaultsRecoveryURLKind,
+        validatedRuntimeFixture: UITestRuntimeFixture?
+    ) -> URL? {
+        guard environment["CHRONICLE_UI_TEST_MODE"] == "1",
+              validatedRuntimeFixture != nil,
+              environment["CHRONICLE_UI_TEST_PREDEFAULTS_STARTUP_FAILURE"] == "1",
+              let appSupportPath = environment["CHRONICLE_UI_TEST_APP_SUPPORT_DIR"],
+              let rawPath = environment[kind.environmentKey],
+              rawPath.hasPrefix("/") else {
+            return nil
+        }
+
+        let appSupportURL = URL(fileURLWithPath: appSupportPath, isDirectory: true)
+            .standardizedFileURL
+        let workspaceURL = appSupportURL.deletingLastPathComponent().standardizedFileURL
+        let rawURL = URL(fileURLWithPath: rawPath, isDirectory: false)
+        let resolvedURL = rawURL.standardizedFileURL
+        let workspacePrefix = workspaceURL.path + "/"
+        guard appSupportURL.lastPathComponent == "app-support",
+              rawURL.path == resolvedURL.path,
+              !rawURL.hasDirectoryPath,
+              resolvedURL.path.hasPrefix(workspacePrefix),
+              resolvedURL.pathExtension == kind.requiredPathExtension,
+              !resolvedURL.lastPathComponent.isEmpty,
+              resolvedURL.lastPathComponent != ".",
+              resolvedURL.lastPathComponent != ".." else {
+            return nil
+        }
+
+        // Keep the DEBUG affordance narrower than a generic workspace-descendant allowlist. A
+        // diagnostics destination is one leaf below the real `exports` directory; the invalid
+        // portable fixture is one real, single-link regular-file leaf below the real workspace.
+        // No workspace-internal ancestor can therefore be rebound through a symlink.
+        guard uiTestRecoveryPathIsDirectory(workspaceURL),
+              uiTestRecoveryPathIsDirectory(appSupportURL) else {
+            return nil
+        }
+        switch kind {
+        case .diagnosticsDestination:
+            let exportsURL = workspaceURL.appendingPathComponent("exports", isDirectory: true)
+            guard resolvedURL.deletingLastPathComponent() == exportsURL,
+                  uiTestRecoveryPathIsDirectory(exportsURL) else {
+                return nil
+            }
+        case .portableArchiveSource:
+            guard resolvedURL.deletingLastPathComponent() == workspaceURL,
+                  uiTestRecoveryPathIsSingleLinkRegularFile(resolvedURL) else {
+                return nil
+            }
+        }
+        return resolvedURL
+    }
+
+    nonisolated private static func uiTestRecoveryPathIsDirectory(_ url: URL) -> Bool {
+        var metadata = stat()
+        let status = url.path.withCString { path in
+            Darwin.lstat(path, &metadata)
+        }
+        return status == 0
+            && metadata.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR)
+    }
+
+    nonisolated private static func uiTestRecoveryPathIsSingleLinkRegularFile(_ url: URL) -> Bool {
+        var metadata = stat()
+        let status = url.path.withCString { path in
+            Darwin.lstat(path, &metadata)
+        }
+        return status == 0
+            && metadata.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG)
+            && UInt64(metadata.st_nlink) == 1
+    }
+
+    nonisolated static func resolveUITestOnboardingHealthState(
+        environment: [String: String]
+    ) -> UITestOnboardingHealthState? {
+        guard environment["CHRONICLE_UI_TEST_MODE"] == "1",
+              let rawValue = environment["CHRONICLE_UI_TEST_ONBOARDING_HEALTH_STATE"] else {
+            return nil
+        }
+        return UITestOnboardingHealthState(rawValue: rawValue)
+    }
+
+    nonisolated static func resolveUITestLaunchAtLoginStatus(
+        environment: [String: String]
+    ) -> UITestLaunchAtLoginStatus? {
+        guard environment["CHRONICLE_UI_TEST_MODE"] == "1" else {
+            return nil
+        }
+        guard let rawValue = environment["CHRONICLE_UI_TEST_LAUNCH_AT_LOGIN_STATUS"] else {
+            return .disabled
+        }
+        return UITestLaunchAtLoginStatus(rawValue: rawValue)
+    }
+
+    nonisolated static func resolveUITestQuickMarkerMinimumSize(
+        environment: [String: String]
+    ) -> Bool {
+        environment["CHRONICLE_UI_TEST_MODE"] == "1"
+            && environment["CHRONICLE_UI_TEST_QUICK_MARKER_MINIMUM_SIZE"] == "1"
+    }
+    #endif
 
     #if DEBUG
     static func makeUnitTestHostStorage(
@@ -249,10 +962,69 @@ enum AppRuntime {
         didPrepareUITestDefaults
     }
 
+    nonisolated static func resolveArchiveStartup(
+        isIsolatedRuntime: Bool,
+        loadStableMarker: () throws -> Data?,
+        prepareArchive: (Data?) throws -> ArchiveStartupPreparationResult
+    ) -> ArchiveStartupDisposition {
+        guard !isIsolatedRuntime else { return .ready }
+
+        let stableMarkerData: Data?
+        do {
+            // Do not construct DatabaseService (and therefore do not resolve filesystem paths)
+            // until this filesystem-independent discovery anchor has been observed.
+            stableMarkerData = try loadStableMarker()
+        } catch {
+            return .blocked
+        }
+
+        do {
+            switch try prepareArchive(stableMarkerData) {
+            case .ready:
+                return .ready
+            case .interruptedWipeCompleted:
+                return .interruptedWipeCompleted
+            }
+        } catch {
+            // Bootstrap errors deliberately remain unlogged: AppLogger depends on AppState and
+            // would initialize the very local defaults this boundary protects.
+            return .blocked
+        }
+    }
+
     nonisolated static func configuredDefaults() -> UserDefaults {
+        guard bypassesLocalStateGate || localStateInitializationGate.permitsAccess else {
+            // Keep accidental early access fail-closed: this object returns no persisted values
+            // and discards mutations until archive startup explicitly activates its access gate.
+            return configuredDefaultsObject
+        }
         _ = prepareUITestDefaultsIfNeeded()
         _ = didPrepareUnsandboxedDefaults
-        return activeDefaults
+        return configuredDefaultsObject
+    }
+
+    /// Called only after the wipe owns every present archive target exclusively. Mutations that
+    /// were already admitted are drained and flushed before local state is removed; later writes
+    /// are ignored until this terminal process exits.
+    nonisolated static func freezeConfiguredLocalStateWrites() throws {
+        let admittedPersistentMutation = defaultsWriteGate.freezeAndDrain()
+        guard !admittedPersistentMutation || makeUngatedDefaults().synchronize() else {
+            throw DatabaseError.unknown(
+                "Could not drain Chronicle's local settings before the data wipe."
+            )
+        }
+    }
+
+    nonisolated static var permitsDefaultsBackedRuntimeAccess: Bool {
+        defaultsBackedRuntimeGate.permitsAccess
+    }
+
+    nonisolated static func authorizeLocalStateInitialization() {
+        localStateInitializationGate.activate()
+    }
+
+    nonisolated static func activateDefaultsBackedRuntimeAccess() {
+        defaultsBackedRuntimeGate.activate()
     }
 
     static func clearUITestDefaultsOnTerminateIfNeeded() {
@@ -351,7 +1123,9 @@ enum AppRuntime {
         }
         try wipeLocalState(
             feedbackDirectories: feedbackDirectories,
-            defaults: configuredDefaults(),
+            // Wipe must bypass the now-frozen public defaults object in order to clear the exact
+            // underlying domain. No migration or defaults-backed singleton is initialized here.
+            defaults: makeUngatedDefaults(),
             persistentDomainName: persistentDomainName,
             legacyPreferencesURL: legacyPreferencesURL,
             trustedRoots: trustedRoots
@@ -453,6 +1227,11 @@ enum AppRuntime {
         defaults.removePersistentDomain(forName: persistentDomainName)
         guard defaults.synchronize() else {
             throw DatabaseError.unknown("Could not persist Chronicle's cleared local settings.")
+        }
+        guard defaults.persistentDomain(forName: persistentDomainName)?.isEmpty != false else {
+            throw DatabaseError.unknown(
+                "Chronicle's local settings were not empty after the data wipe."
+            )
         }
     }
 
@@ -1152,34 +1931,10 @@ enum AppRuntime {
     }
 
     static func resolvedAppSupportDirectory(appName: String) -> URL {
-        let fileManager = FileManager.default
-        let currentURL = currentAppSupportDirectory(appName: appName)
-        guard let legacyURL = legacyAppSupportDirectory(appName: appName) else {
-            return currentURL
-        }
-
-        let legacyDatabase = legacyURL.appendingPathComponent("activity.sqlite")
-        let databasePathScope = SQLCipherDatabase.TrustedPathScope(
-            trustedRoots: [fileManager.homeDirectoryForCurrentUser]
-        )
-
-        do {
-            try copyLegacySupportData(
-                from: legacyURL,
-                to: currentURL,
-                legacyDatabase: legacyDatabase,
-                fileManager: fileManager,
-                databasePathScope: databasePathScope
-            )
-        } catch {
-            AppLogger.log("Legacy support-data copy failed: \(error.localizedDescription)", category: "db")
-            // Database migration is exclusively owned by the throwing pre-open gate below.
-            // Once Chronicle is unsandboxed it must never fall back to creating or opening an
-            // archive inside the old sandbox merely because an optional support-file copy failed.
-            return currentURL
-        }
-
-        return currentURL
+        // Path resolution must remain side-effect free. DatabaseService probes the
+        // filesystem-independent wipe marker before its pre-open gate is allowed to
+        // create this directory or copy any legacy support data into it.
+        currentAppSupportDirectory(appName: appName)
     }
 
     /// Copies Chronicle-owned non-database support data without replacing newer destination
@@ -1226,7 +1981,11 @@ enum AppRuntime {
                 "..\(databaseName).sqlcipher-in-place-receipt-",
                 ".\(databaseName).cross-directory-migration-receipt-v1.write-",
                 "..\(databaseName).cross-directory-migration-receipt-v1.write-",
-                ".\(databaseName).cross-directory-migration-receipt-v1.delete-quarantine-"
+                ".\(databaseName).cross-directory-migration-receipt-v1.delete-quarantine-",
+                ".\(databaseName).portable-restore-candidate-",
+                ".\(databaseName).portable-restore-receipt-",
+                ".\(databaseName).portable-restore-staging-",
+                ".\(databaseName).pre-portable-restore-"
             ],
             trustedRoots: databasePathScope
         )
@@ -1276,6 +2035,16 @@ enum AppRuntime {
         let currentDatabase = currentAppSupportDirectory(appName: appName)
             .appendingPathComponent("activity.sqlite")
         guard databaseURL.standardizedFileURL.path == currentDatabase.standardizedFileURL.path else {
+            return
+        }
+
+        // A verified completed portable recovery intentionally supersedes any
+        // legacy archive still retained for support. Never import that older
+        // state over the restored canonical inode.
+        if try SQLCipherDatabase.hasCompletedPortableRestoreManifest(
+            for: databaseURL,
+            trustedRoots: databasePathScope
+        ) {
             return
         }
 

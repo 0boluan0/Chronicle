@@ -12,6 +12,7 @@ enum DateRangeMode: String, CaseIterable, Identifiable {
     case day
     case week
     case month
+    case year
 
     var id: String { rawValue }
 
@@ -23,6 +24,8 @@ enum DateRangeMode: String, CaseIterable, Identifiable {
             return "range.week"
         case .month:
             return "range.month"
+        case .year:
+            return "range.year"
         }
     }
 
@@ -50,6 +53,11 @@ enum DateRangeMode: String, CaseIterable, Identifiable {
             let startDate = interval?.start ?? calendar.startOfDay(for: date)
             let endDate = interval?.end ?? date
             return DateInterval(start: startDate, end: endDate)
+        case .year:
+            let interval = calendar.dateInterval(of: .year, for: date)
+            let startDate = interval?.start ?? calendar.startOfDay(for: date)
+            let endDate = interval?.end ?? date
+            return DateInterval(start: startDate, end: endDate)
         }
     }
 
@@ -61,6 +69,8 @@ enum DateRangeMode: String, CaseIterable, Identifiable {
             return "range.selected_week"
         case .month:
             return "range.selected_month"
+        case .year:
+            return "range.selected_year"
         }
     }
 
@@ -68,7 +78,12 @@ enum DateRangeMode: String, CaseIterable, Identifiable {
         return calendar.date(byAdding: calendarComponent, value: value, to: date) ?? date
     }
 
-    func displaySubtitle(for date: Date, calendar: Calendar = .autoupdatingCurrent, locale: Locale = .current) -> String {
+    func displaySubtitle(
+        for date: Date,
+        calendar: Calendar = .autoupdatingCurrent,
+        locale: Locale? = nil
+    ) -> String {
+        let locale = locale ?? AppLanguageManager.shared.currentLocale
         switch self {
         case .day:
             let formatter = DateFormatter()
@@ -95,6 +110,13 @@ enum DateRangeMode: String, CaseIterable, Identifiable {
             formatter.timeZone = calendar.timeZone
             formatter.setLocalizedDateFormatFromTemplate("LLLL yyyy")
             return formatter.string(from: date)
+        case .year:
+            let formatter = DateFormatter()
+            formatter.calendar = calendar
+            formatter.locale = locale
+            formatter.timeZone = calendar.timeZone
+            formatter.setLocalizedDateFormatFromTemplate("yyyy")
+            return formatter.string(from: date)
         }
     }
 
@@ -106,6 +128,8 @@ enum DateRangeMode: String, CaseIterable, Identifiable {
             return .weekOfYear
         case .month:
             return .month
+        case .year:
+            return .year
         }
     }
 }

@@ -22,6 +22,11 @@ struct ReviewCompletionResult: Equatable {
     let snapshot: ReviewSnapshotDetail
 }
 
+struct PreparedReviewInbox {
+    let inbox: ReviewInbox
+    let completedProjection: CompletedWorkBlockProjection
+}
+
 final class ReviewCompletionService {
     static let shared = ReviewCompletionService(
         activityTracker: .shared,
@@ -29,8 +34,7 @@ final class ReviewCompletionService {
         database: .shared
     )
 
-    private let activityTracker: ActivityTracker
-    private let projection: WorkBlockProjectionService
+    private let projectionBarrier: WorkBlockProjectionBarrierService
     private let database: DatabaseService
     private let stateLock = NSLock()
     private var completionInProgress = false
@@ -40,8 +44,10 @@ final class ReviewCompletionService {
         projection: WorkBlockProjectionService,
         database: DatabaseService
     ) {
-        self.activityTracker = activityTracker
-        self.projection = projection
+        self.projectionBarrier = WorkBlockProjectionBarrierService(
+            activityTracker: activityTracker,
+            projection: projection
+        )
         self.database = database
     }
 
@@ -67,6 +73,15 @@ final class ReviewCompletionService {
         through cutoff: Date = Date(),
         completion: @escaping (Result<ReviewInbox, Error>) -> Void
     ) {
+        prepareReviewInboxWithProjection(through: cutoff) { result in
+            completion(result.map(\.inbox))
+        }
+    }
+
+    func prepareReviewInboxWithProjection(
+        through cutoff: Date = Date(),
+        completion: @escaping (Result<PreparedReviewInbox, Error>) -> Void
+    ) {
         let cutoffEpoch = Int64(cutoff.timeIntervalSince1970)
         guard cutoffEpoch > 0 else {
             completion(.failure(ReviewCompletionError.invalidCutoff))
@@ -77,8 +92,15 @@ final class ReviewCompletionService {
             switch result {
             case .failure(let error):
                 completion(.failure(error))
-            case .success:
-                database.fetchReviewInbox(through: cutoffEpoch, completion: completion)
+            case .success(let preparedProjection):
+                database.fetchReviewInbox(through: cutoffEpoch) { inboxResult in
+                    completion(inboxResult.map { inbox in
+                        PreparedReviewInbox(
+                            inbox: inbox,
+                            completedProjection: preparedProjection.completedProjection
+                        )
+                    })
+                }
             }
         }
     }
@@ -113,12 +135,12 @@ final class ReviewCompletionService {
             switch barrierResult {
             case .failure(let error):
                 finish(.failure(error), completion: completion)
-            case .success(let rollover):
+            case .success(let preparedProjection):
                 fetchInboxAndCommit(
                     cutoff: cutoff,
                     expectedInbox: reviewedInbox,
                     overallNote: overallNote,
-                    rollover: rollover,
+                    rollover: preparedProjection.rollover,
                     completion: completion
                 )
             }
@@ -149,12 +171,12 @@ final class ReviewCompletionService {
             switch barrierResult {
             case .failure(let error):
                 finish(.failure(error), completion: completion)
-            case .success(let rollover):
+            case .success(let preparedProjection):
                 fetchInboxAndCommit(
                     cutoff: cutoffEpoch,
                     expectedInbox: nil,
                     overallNote: overallNote,
-                    rollover: rollover,
+                    rollover: preparedProjection.rollover,
                     completion: completion
                 )
             }
@@ -214,34 +236,21 @@ final class ReviewCompletionService {
     private func rolloverAndRefresh(
         through cutoff: Date,
         cutoffEpoch: Int64,
-        completion: @escaping (Result<SessionNormalizer.RolloverResult?, Error>) -> Void
+        completion: @escaping (Result<PreparedWorkBlockProjection, Error>) -> Void
     ) {
-        activityTracker.rolloverCurrentSession(at: cutoff) { [self] rolloverResult in
-            let rollover: SessionNormalizer.RolloverResult?
-            switch rolloverResult {
-            case .success(let value):
-                rollover = value
-            case .failure(let error as ActivityRolloverError)
-                where error == .cutoffPrecedesSessionStart:
-                // The current session begins at or after the half-open review
-                // range. Reaching this callback still provides the tracker
-                // serialization barrier; there is nothing in that session to
-                // close or project before the cutoff.
-                rollover = nil
+        projectionBarrier.prepareProjection(
+            through: cutoff,
+            boundary: .rolloverForReview
+        ) { result in
+            switch result {
             case .failure(let error):
                 completion(.failure(error))
-                return
-            }
-
-            DispatchQueue.main.async { [self] in
-                projection.refreshNow(through: cutoffEpoch) { projectionResult in
-                    switch projectionResult {
-                    case .failure(let error):
-                        completion(.failure(error))
-                    case .success:
-                        completion(.success(rollover))
-                    }
+            case .success(let prepared):
+                guard prepared.cutoff == cutoffEpoch else {
+                    completion(.failure(ReviewCompletionError.invalidCutoff))
+                    return
                 }
+                completion(.success(prepared))
             }
         }
     }

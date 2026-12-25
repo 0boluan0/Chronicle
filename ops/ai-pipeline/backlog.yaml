@@ -1,5 +1,5 @@
 version: 2
-stage: feature
+stage: maturity
 policy:
   feature_unlock_requires:
     - STAB-001
@@ -105,7 +105,7 @@ tasks:
     priority: P2
     track: feature
     blocking: false
-    status: in_progress
+    status: done
     depends_on:
       - FEAT-UNLOCK
     failure_refs: []
@@ -120,4 +120,213 @@ tasks:
       - "Feature can create point/interval markers from quick entry"
       - "Regression tests for marker flows pass in ChronicleTests"
       - "Full suite passes locally after change"
+    risk: medium
+
+  - id: UX-001
+    title: Protect Preferences classification drafts from silent loss
+    module: preferences
+    priority: P0
+    track: feature
+    blocking: true
+    status: done
+    depends_on:
+      - FEAT-UNLOCK
+    failure_refs: []
+    scope_in:
+      - "Protect category, rule, tagging-wizard, and app-mapping edits"
+      - "Use one guard for nested navigation, external routes, window close, and application quit"
+      - "Preserve drafts when the user keeps editing or a later departure guard cancels"
+    scope_out:
+      - "Signed distribution"
+      - "Production automatic-capture end-to-end coverage"
+    acceptance:
+      - "Dirty editors require explicit discard before leaving"
+      - "Presented editors and database writes block departure while unsafe"
+      - "Quick Capture, Preferences, and Dashboard approve application departure in order"
+      - "A repeated route to the active nested workbench does not show a false discard prompt"
+      - "Source parsing, release guards, and the source-bound CLT runtime smoke pass"
+    risk: high
+
+  - id: CAND-001
+    title: Bind the next release to a clean immutable candidate
+    module: release
+    priority: P0
+    track: release
+    blocking: true
+    status: blocked
+    depends_on:
+      - UX-001
+    failure_refs: []
+    blocked_reason: "The current main worktree contains user-owned changes and has no configured remote/upstream; candidate scope and publication authority require external input."
+    scope_in:
+      - "Review and separate product source from non-product artifacts"
+      - "Create an immutable candidate commit and tag from an approved scope"
+      - "Configure the intended publication remote"
+    scope_out:
+      - "Discarding or overwriting user-owned worktree changes"
+    acceptance:
+      - "Candidate worktree is clean"
+      - "Candidate commit and tag are immutable and traceable"
+      - "Release evidence records the exact candidate SHA"
+    risk: high
+
+  - id: DIST-001
+    title: Produce a signed, notarized, and stapled macOS release
+    module: distribution
+    priority: P0
+    track: release
+    blocking: true
+    status: blocked
+    depends_on:
+      - CAND-001
+    failure_refs: []
+    blocked_reason: "Apple Developer ID credentials, notarization access, the release public key, and a full Xcode release environment are not available in this workspace."
+    scope_in:
+      - "Developer ID signing"
+      - "Apple notarization and stapling"
+      - "Gatekeeper verification on a clean account"
+      - "Signed checksum and release metadata"
+    scope_out:
+      - "Another unsigned public exception"
+    acceptance:
+      - "codesign and spctl accept the distributed app"
+      - "Notarization succeeds and the ticket is stapled"
+      - "The exact tagged DMG passes clean-account launch and upgrade checks"
+    risk: high
+
+  - id: RUNTIME-001
+    title: Add a production-like automatic-capture end-to-end release gate
+    module: tracking
+    priority: P0
+    track: feature
+    blocking: true
+    status: in_progress
+    depends_on:
+      - UX-001
+    failure_refs: []
+    scope_in:
+      - "Exercise Welcome through ActivityTracker, projection, Pending Review, completion, and Timeline"
+      - "Use a deterministic foreground-application event source without CHRONICLE_UI_TEST_MODE disabling runtime services"
+      - "Cover capture or projection failure without falsely claiming recording"
+      - "Run the journey from the release smoke entry point"
+    scope_out:
+      - "Live user activity or private window-title fixtures"
+      - "Bypassing production startup ordering"
+    acceptance:
+      - "A deterministic app switch persists Activity, creates a WorkBlock, and appears in Pending Review"
+      - "Completing the review persists to Timeline and survives relaunch"
+      - "Injected write or projection failure exposes recovery instead of a recording claim"
+      - "The journey is mandatory in release smoke/preflight"
+    verification:
+      - "Implemented locally with a shared production foreground-observation ingest, real runtime configuration, real RawEvents/SessionNormalizer/WorkBlock projection, review completion, and relaunch persistence"
+      - "Local Debug full-production typecheck, release preflight, release-guard mutations, and source-bound CLT runtime smoke must pass"
+      - "Authoritative English and Simplified Chinese 24 + 24 XCUI execution remains required before status can become done"
+    risk: high
+
+  - id: REC-001
+    title: Add actionable pre-defaults startup recovery
+    module: recovery
+    priority: P1
+    track: feature
+    blocking: false
+    status: in_progress
+    depends_on:
+      - UX-001
+    failure_refs: []
+    scope_in:
+      - "Explain archive-startup failure before AppState and Defaults are available"
+      - "Offer safe retry, diagnostics export, and portable-archive recovery paths"
+    scope_out:
+      - "Initializing local defaults before archive startup authorizes access"
+    acceptance:
+      - "A startup failure offers more than Retry and Quit"
+      - "Recovery does not access or mutate protected defaults early"
+      - "The flow has deterministic failure fixtures and UI coverage"
+      - "Startup diagnostics use a fixed allowlist, create a new owner-only file, and reject existing or linked destinations"
+      - "Portable recovery is offered only after fresh wipe and lifecycle-lock checks, and a successful install terminates the process"
+    verification:
+      - "The implementation and an independent P0/P1/P2 review are locally complete"
+      - "Final Debug typecheck, release guards, receipt-required preflight, and the source-bound CLT runtime smoke must pass"
+      - "Authoritative 465-test XCTest execution and English plus Simplified Chinese 24 + 24 XCUI execution remain required before status can become done"
+    risk: high
+
+  - id: ERASE-001
+    title: Drain archive-derived outputs before local-data deletion
+    module: privacy
+    priority: P1
+    track: safety
+    blocking: false
+    status: in_progress
+    depends_on:
+      - UX-001
+    failure_refs: []
+    scope_in:
+      - "Close new report, reviewed-Markdown, diagnostics, telemetry, and feedback-bundle output admission when wipe is accepted"
+      - "Drain every admitted output through its final commit, callback, or queued cancellation cleanup"
+      - "Promote archive wipe under the coordinator lock with no idle admission gap"
+    scope_out:
+      - "Deleting user-selected export files that were completed before wipe"
+      - "Claiming XCTest or UI execution from Command Line Tools evidence"
+    acceptance:
+      - "No archive-derived plaintext output can start after wipe acceptance"
+      - "Wipe waits for all admitted output leases and takes ownership atomically before any new output can enter"
+      - "Quit waits for the promoted wipe lease, duplicate wipe is rejected, and failed wipe permits only an idle wipe retry"
+      - "Canceled or stale feedback work cannot recreate local support output after wipe"
+    verification:
+      - "Production and test Swift parsing, the ERASE static guard, full release-guard mutations, a fresh 46/46 source-bound CLT runtime receipt, and receipt-required release preflight pass locally"
+      - "Three deterministic XCTest regressions are declared; existing persisted-wipe coverage also proves synchronous retry admission from the failure completion"
+      - "Authoritative 465-test XCTest execution and English plus Simplified Chinese 24 + 24 XCUI execution remain required before status can become done"
+    risk: high
+
+  - id: JOURNEY-001
+    title: Freeze Notes from Pending Review through Timeline and reviewed export
+    module: review
+    priority: P0
+    track: feature
+    blocking: true
+    status: in_progress
+    depends_on:
+      - UX-001
+    failure_refs: []
+    scope_in:
+      - "Include point and interval Notes in the fixed Pending Review preview and completion transaction"
+      - "Persist immutable reviewed Note copies for Timeline, revisions, and reviewed Markdown"
+      - "Allow optimistic live-Note editing and deletion while explaining and retaining saved-review copies"
+      - "Upgrade and inspect older local and portable archives without inventing legacy reviewed Notes"
+    scope_out:
+      - "Backfilling old review snapshots from mutable live Notes"
+      - "Rewriting a saved review when its live Note is edited or deleted"
+      - "Claiming XCTest or XCUI execution from Command Line Tools evidence"
+    acceptance:
+      - "Note-only work can be reviewed and advances the checkpoint without requiring a WorkBlock"
+      - "Adding, editing, ending, or deleting a Note after preview rejects stale completion atomically"
+      - "Saved reviews retain exact Note text and bounds after live edit, live deletion, revision, restart, and Markdown export"
+      - "Notes Library shows saved-review reference counts and gives truthful edit and delete consequences"
+      - "Legacy snapshots remain explicitly unknown while migration 13 and portable archives stay additive and fail closed when partially declared"
+    verification:
+      - "Production and test Swift parsing, bilingual localization parity, the JOURNEY static guard, release-guard mutations, a fresh 46/46 source-bound CLT runtime receipt, and receipt-required preflight pass locally"
+      - "Focused coverage is integrated into existing tests so the declared XCTest inventory remains exactly 465; the bilingual release plans remain 24 + 24"
+      - "Authoritative 465-test XCTest execution and English plus Simplified Chinese 24 + 24 XCUI execution remain required before status can become done"
+    risk: high
+
+  - id: UPD-001
+    title: Implement a truthful user-initiated version check
+    module: updates
+    priority: P1
+    track: feature
+    blocking: false
+    status: todo
+    depends_on:
+      - RUNTIME-001
+    failure_refs: []
+    scope_in:
+      - "Fetch and compare signed release metadata on explicit user request"
+      - "Report current, available, unavailable, and failed states in-app"
+    scope_out:
+      - "Silent background telemetry"
+      - "Unverified automatic installation"
+    acceptance:
+      - "Check for Updates reports whether the installed version is current"
+      - "Network and metadata failures have retryable in-app explanations"
+      - "Download links are bound to verified release metadata"
     risk: medium

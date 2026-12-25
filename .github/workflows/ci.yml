@@ -46,6 +46,9 @@ jobs:
         with:
           xcode-version: "26.2"
 
+      - name: Test CSV analysis output
+        run: python3 -m unittest discover -s scripts/csv-analysis -p 'test_*.py'
+
       - name: Run release guard fixture tests
         run: script/test_release_guards.sh
 
@@ -62,6 +65,34 @@ jobs:
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
             clean build
+
+      - name: Run source-bound CLT runtime smoke
+        id: clt_runtime_smoke
+        env:
+          CLT_RUNTIME_SMOKE_SQLCIPHER_FRAMEWORK: ${{ github.workspace }}/build/Build/Products/Debug/SQLCipher.framework
+        run: script/run_clt_runtime_smoke.sh
+
+      - name: Upload successful CLT runtime evidence
+        if: ${{ !cancelled() && steps.clt_runtime_smoke.outcome == 'success' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: chronicle-ci-clt-runtime-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/clt-runtime-smoke/chronicle-clt-runtime-smoke.log
+            build/clt-runtime-smoke/chronicle-clt-runtime-smoke.receipt.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload failed CLT runtime diagnostics
+        if: ${{ !cancelled() && steps.clt_runtime_smoke.outcome == 'failure' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: chronicle-ci-clt-runtime-failed-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/clt-runtime-smoke/chronicle-clt-runtime-smoke.log
+            build/clt-runtime-smoke/chronicle-clt-runtime-smoke.receipt.json
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Run Unit Tests
         id: unit_tests

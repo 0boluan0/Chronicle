@@ -5,8 +5,117 @@
 //  Created by Chronicle on 2026/1/13.
 //
 
+import CryptoKit
 import Foundation
 import SQLCipher
+
+nonisolated struct DatabaseInitializationOutcome: Equatable, Sendable {
+    /// Opaque recovery transaction IDs are used only to make the explanatory
+    /// notice acknowledgeable without exposing database paths or content.
+    let recoveredPreviousArchiveTransactionIDs: [String]
+
+    var recoveredPreviousArchive: Bool {
+        !recoveredPreviousArchiveTransactionIDs.isEmpty
+    }
+}
+
+/// Isolated test/UI storage already supplies a stable in-memory key provider.
+/// This adapter intentionally supports only reuse of that valid key; tests for
+/// missing/invalid Keychain recovery inject a transactional key manager.
+private final class ProviderPortableRestoreKeyManager: PortableRestoreKeyManaging {
+    private let provider: (_ createIfMissing: Bool) throws -> Data
+
+    init(provider: @escaping (_ createIfMissing: Bool) throws -> Data) {
+        self.provider = provider
+    }
+
+    func planPortableRestoreKey(transactionID: UUID) throws -> PortableRestoreKeyTransaction {
+        let key = try provider(false)
+        guard key.count == 32 else {
+            throw DatabaseKeyStoreError.invalidKeyLength(key.count)
+        }
+        let identifier = transactionID.uuidString
+        let digest = SHA256.hash(data: key).map { String(format: "%02x", $0) }.joined()
+        let transaction = PortableRestoreKeyTransaction(
+            descriptor: PortableRestoreKeyDescriptor(
+                transactionID: identifier,
+                mode: .reusePrimary,
+                targetKeySHA256: digest,
+                observedPrimaryKeySHA256: digest,
+                observedPrimaryKeyLength: key.count,
+                pendingAccount: nil,
+                previousAccount: nil
+            ),
+            targetKey: key
+        )
+        try DatabaseKeyStore.validatePortableRestoreKeyDescriptor(transaction.descriptor)
+        return transaction
+    }
+
+    func persistPlannedPortableRestoreKey(
+        _ transaction: PortableRestoreKeyTransaction
+    ) throws {
+        try requireReusableProviderKey(
+            descriptor: transaction.descriptor,
+            expectedKey: transaction.targetKey
+        )
+    }
+
+    func activatePortableRestoreKey(_ transaction: PortableRestoreKeyTransaction) throws {
+        try requireReusableProviderKey(
+            descriptor: transaction.descriptor,
+            expectedKey: transaction.targetKey
+        )
+    }
+
+    func resumePortableRestoreKey(_ descriptor: PortableRestoreKeyDescriptor) throws -> Data {
+        try currentReusableProviderKey(descriptor)
+    }
+
+    func finalizePortableRestoreKey(_ descriptor: PortableRestoreKeyDescriptor) throws {
+        _ = try currentReusableProviderKey(descriptor)
+    }
+
+    func cancelStagedPortableRestoreKey(
+        _ descriptor: PortableRestoreKeyDescriptor
+    ) throws {
+        _ = try currentReusableProviderKey(descriptor)
+    }
+
+    private func requireReusableProviderKey(
+        descriptor: PortableRestoreKeyDescriptor,
+        expectedKey: Data
+    ) throws {
+        try DatabaseKeyStore.validatePortableRestoreKeyDescriptor(descriptor)
+        let currentKey = try provider(false)
+        let digest = SHA256.hash(data: expectedKey).map { String(format: "%02x", $0) }.joined()
+        guard descriptor.mode == .reusePrimary,
+              expectedKey.count == 32,
+              currentKey == expectedKey,
+              digest == descriptor.targetKeySHA256 else {
+            throw DatabaseKeyStoreError.portableRestoreStateChanged
+        }
+    }
+
+    private func currentReusableProviderKey(
+        _ descriptor: PortableRestoreKeyDescriptor
+    ) throws -> Data {
+        try DatabaseKeyStore.validatePortableRestoreKeyDescriptor(descriptor)
+        let key = try provider(false)
+        let digest = SHA256.hash(data: key).map { String(format: "%02x", $0) }.joined()
+        guard descriptor.mode == .reusePrimary,
+              key.count == 32,
+              digest == descriptor.targetKeySHA256 else {
+            throw DatabaseKeyStoreError.portableRestoreKeyMismatch
+        }
+        return key
+    }
+}
+
+nonisolated enum ArchiveStartupPreparationResult: Equatable {
+    case ready
+    case interruptedWipeCompleted
+}
 
 final class DatabaseService {
     static let shared = DatabaseService()
@@ -14,6 +123,7 @@ final class DatabaseService {
 
     static let epochMillisThreshold: Int64 = 1_000_000_000_000
     nonisolated static let busyTimeoutMillis: Int32 = 200
+    nonisolated static let defaultCaptureWriteBusyTimeoutMillis: Int32 = 5_000
     static let defaultTags: [(name: String, color: String)] = [
         ("Coding", "#4A90E2"),
         ("Study/Research", "#50E3C2"),
@@ -66,25 +176,56 @@ final class DatabaseService {
 
     let context: DatabaseContext
     let databaseKeyProvider: (_ createIfMissing: Bool) throws -> Data
+    let portableRestoreKeyManager: PortableRestoreKeyManaging
     let databaseKeyDeleter: () throws -> Void
+    let archiveWipeControlStore: ArchiveWipeControlStoring
+    let archiveCriticalOperationCoordinator: ArchiveCriticalOperationCoordinator
     let localStateWiper: () throws -> Void
+    let localStateWriteFreezer: () throws -> Void
     let wipeDatabaseURLs: [URL]
     let preOpenPreparation: () throws -> Void
+    /// Test seam at the last reversible boundary of a newly installed healthy
+    /// portable restore. Production uses a no-op; tests can prove that a
+    /// failure after schema/default repair still restores the prior archive.
+    let beforeCompletedPortableRestoreValidationCommit: () throws -> Void
+    /// Test seam after a first-run seed exists only at its hidden staging name.
+    /// Production uses a no-op; failures here must leave the canonical path absent.
+    let beforeInitialDatabaseCandidateSQLiteOpen: () throws -> Void
     let wipeBusyTimeoutMillis: Int32
+    let captureWriteBusyTimeoutMillis: Int32
     let databasePathScope: SQLCipherDatabase.TrustedPathScope
+    /// Test seam immediately after a new stable marker is durable but before
+    /// its identical local receipt is installed. Production uses a no-op.
+    let beforeArchiveWipeLocalIntentInstall: (() throws -> Void)?
     let wipeBeforeFirstRemoval: (() throws -> Void)?
+    private let injectedPortableArchiveReceiptStore: PortableArchiveBackupReceiptStore?
+    lazy var portableArchiveReceiptStore: PortableArchiveBackupReceiptStore =
+        injectedPortableArchiveReceiptStore ?? PortableArchiveBackupReceiptStore()
+    /// Queue-confined, DEBUG-configurable one-shot fault used to prove the real capture failure
+    /// path. Release builds and ordinary test instances always resolve this to zero.
+    private var remainingRawEventWriteFailures: Int
 
     private init(
         databaseURL: URL? = nil,
         appSupportURL: URL? = nil,
         databaseKeyProvider: ((_ createIfMissing: Bool) throws -> Data)? = nil,
+        portableRestoreKeyManager: PortableRestoreKeyManaging? = nil,
         databaseKeyDeleter: (() throws -> Void)? = nil,
+        archiveWipeControlStore: ArchiveWipeControlStoring? = nil,
+        archiveCriticalOperationCoordinator: ArchiveCriticalOperationCoordinator = .shared,
         localStateWiper: (() throws -> Void)? = nil,
+        localStateWriteFreezer: (() throws -> Void)? = nil,
         wipeDatabaseURLs: [URL]? = nil,
         preOpenPreparation: (() throws -> Void)? = nil,
+        beforeCompletedPortableRestoreValidationCommit: (() throws -> Void)? = nil,
+        beforeInitialDatabaseCandidateSQLiteOpen: (() throws -> Void)? = nil,
         databasePathScope: SQLCipherDatabase.TrustedPathScope? = nil,
+        portableArchiveReceiptStore: PortableArchiveBackupReceiptStore? = nil,
+        beforeArchiveWipeLocalIntentInstall: (() throws -> Void)? = nil,
         wipeBeforeFirstRemoval: (() throws -> Void)? = nil,
-        wipeBusyTimeoutMillis: Int32 = 5_000
+        wipeBusyTimeoutMillis: Int32 = 5_000,
+        captureWriteBusyTimeoutMillis: Int32 = DatabaseService.defaultCaptureWriteBusyTimeoutMillis,
+        rawEventWriteFailureCount: Int? = nil
     ) {
         let resolvedAppSupportURL: URL
         let resolvedDatabaseURL: URL
@@ -127,8 +268,15 @@ final class DatabaseService {
                 trustedRoots: [FileManager.default.temporaryDirectory]
             )
         } else if let appSupportOverride = AppRuntime.uiTestAppSupportDirectory {
+            #if DEBUG
+            let trustedRoot = AppRuntime.usesProductionLikeRuntimeFixture
+                ? FileManager.default.homeDirectoryForCurrentUser
+                : appSupportOverride.deletingLastPathComponent()
+            #else
+            let trustedRoot = appSupportOverride.deletingLastPathComponent()
+            #endif
             resolvedDatabasePathScope = SQLCipherDatabase.TrustedPathScope(
-                trustedRoots: [appSupportOverride.deletingLastPathComponent()]
+                trustedRoots: [trustedRoot]
             )
         } else {
             resolvedDatabasePathScope = SQLCipherDatabase.TrustedPathScope(
@@ -137,18 +285,38 @@ final class DatabaseService {
         }
         context = DatabaseContext(databaseURL: resolvedDatabaseURL, appSupportURL: resolvedAppSupportURL)
         self.databasePathScope = resolvedDatabasePathScope
+        self.injectedPortableArchiveReceiptStore = portableArchiveReceiptStore
 
+        let resolvedDatabaseKeyProvider: (_ createIfMissing: Bool) throws -> Data
         if let databaseKeyProvider {
-            self.databaseKeyProvider = databaseKeyProvider
+            resolvedDatabaseKeyProvider = databaseKeyProvider
         } else if let isolatedRuntimeKey {
             // UI and unit tests use isolated application-support directories and must never
             // read or mutate the user's production Keychain item. A stable test-only key also
             // lets UI tests relaunch against the same isolated archive without an auth prompt.
-            self.databaseKeyProvider = { _ in isolatedRuntimeKey }
+            resolvedDatabaseKeyProvider = { _ in isolatedRuntimeKey }
         } else {
-            self.databaseKeyProvider = {
+            resolvedDatabaseKeyProvider = {
                 try DatabaseKeyStore.shared.databaseKey(createIfMissing: $0)
             }
+        }
+        self.databaseKeyProvider = resolvedDatabaseKeyProvider
+        if let archiveWipeControlStore {
+            self.archiveWipeControlStore = archiveWipeControlStore
+        } else if productionAppName != nil {
+            self.archiveWipeControlStore = KeychainArchiveWipeControlStore.shared
+        } else {
+            self.archiveWipeControlStore = InMemoryArchiveWipeControlStore()
+        }
+        self.archiveCriticalOperationCoordinator = archiveCriticalOperationCoordinator
+        if let portableRestoreKeyManager {
+            self.portableRestoreKeyManager = portableRestoreKeyManager
+        } else if productionAppName != nil, databaseKeyProvider == nil {
+            self.portableRestoreKeyManager = DatabaseKeyStore.shared
+        } else {
+            self.portableRestoreKeyManager = ProviderPortableRestoreKeyManager(
+                provider: resolvedDatabaseKeyProvider
+            )
         }
         if let databaseKeyDeleter {
             self.databaseKeyDeleter = databaseKeyDeleter
@@ -176,6 +344,15 @@ final class DatabaseService {
         } else {
             self.localStateWiper = {}
         }
+        if let localStateWriteFreezer {
+            self.localStateWriteFreezer = localStateWriteFreezer
+        } else if productionAppName != nil || AppRuntime.isUITestMode {
+            self.localStateWriteFreezer = {
+                try AppRuntime.freezeConfiguredLocalStateWrites()
+            }
+        } else {
+            self.localStateWriteFreezer = {}
+        }
         if let wipeDatabaseURLs {
             self.wipeDatabaseURLs = wipeDatabaseURLs
         } else if let productionAppName {
@@ -187,6 +364,30 @@ final class DatabaseService {
             self.preOpenPreparation = preOpenPreparation
         } else if let productionAppName {
             self.preOpenPreparation = {
+                let fileManager = FileManager.default
+                let currentSupportURL = AppRuntime.currentAppSupportDirectory(
+                    appName: productionAppName
+                )
+                if let legacySupportURL = AppRuntime.legacyAppSupportDirectory(
+                    appName: productionAppName
+                ) {
+                    do {
+                        try AppRuntime.copyLegacySupportData(
+                            from: legacySupportURL,
+                            to: currentSupportURL,
+                            legacyDatabase: legacySupportURL.appendingPathComponent(
+                                "activity.sqlite"
+                            ),
+                            fileManager: fileManager,
+                            databasePathScope: resolvedDatabasePathScope
+                        )
+                    } catch {
+                        AppLogger.log(
+                            "Legacy support-data copy failed: \(error.localizedDescription)",
+                            category: "db"
+                        )
+                    }
+                }
                 try AppRuntime.prepareDatabaseForOpen(
                     appName: productionAppName,
                     databaseURL: resolvedDatabaseURL,
@@ -196,8 +397,22 @@ final class DatabaseService {
         } else {
             self.preOpenPreparation = {}
         }
+        self.beforeCompletedPortableRestoreValidationCommit =
+            beforeCompletedPortableRestoreValidationCommit ?? {}
+        self.beforeInitialDatabaseCandidateSQLiteOpen =
+            beforeInitialDatabaseCandidateSQLiteOpen ?? {}
+        self.beforeArchiveWipeLocalIntentInstall = beforeArchiveWipeLocalIntentInstall
         self.wipeBeforeFirstRemoval = wipeBeforeFirstRemoval
         self.wipeBusyTimeoutMillis = wipeBusyTimeoutMillis
+        self.captureWriteBusyTimeoutMillis = max(0, captureWriteBusyTimeoutMillis)
+        #if DEBUG
+        let configuredRawEventWriteFailureCount = rawEventWriteFailureCount
+            ?? AppRuntime.uiTestRuntimeFixture?.rawEventWriteFailureCount
+            ?? 0
+        #else
+        let configuredRawEventWriteFailureCount = 0
+        #endif
+        self.remainingRawEventWriteFailures = max(0, configuredRawEventWriteFailureCount)
     }
 
     nonisolated deinit {}
@@ -207,26 +422,48 @@ final class DatabaseService {
         databaseURL: URL,
         encryptionKey: Data = Data(repeating: 0xA5, count: 32),
         databaseKeyProvider: ((_ createIfMissing: Bool) throws -> Data)? = nil,
+        portableRestoreKeyManager: PortableRestoreKeyManaging? = nil,
         wipeDatabaseURLs: [URL]? = nil,
         databaseKeyDeleter: @escaping () throws -> Void = {},
+        archiveWipeControlStore: ArchiveWipeControlStoring? = nil,
+        archiveCriticalOperationCoordinator: ArchiveCriticalOperationCoordinator = .init(),
         localStateWiper: @escaping () throws -> Void = {},
+        localStateWriteFreezer: @escaping () throws -> Void = {},
         preOpenPreparation: @escaping () throws -> Void = {},
+        beforeCompletedPortableRestoreValidationCommit: @escaping () throws -> Void = {},
+        beforeInitialDatabaseCandidateSQLiteOpen: @escaping () throws -> Void = {},
         databasePathScope: SQLCipherDatabase.TrustedPathScope = .init(
             trustedRoots: [FileManager.default.temporaryDirectory]
         ),
+        portableArchiveReceiptStore: PortableArchiveBackupReceiptStore? = nil,
+        beforeArchiveWipeLocalIntentInstall: (() throws -> Void)? = nil,
         wipeBeforeFirstRemoval: (() throws -> Void)? = nil,
-        wipeBusyTimeoutMillis: Int32 = 5_000
+        wipeBusyTimeoutMillis: Int32 = 5_000,
+        captureWriteBusyTimeoutMillis: Int32 = DatabaseService.defaultCaptureWriteBusyTimeoutMillis,
+        rawEventWriteFailureCount: Int = 0
     ) -> DatabaseService {
         DatabaseService(
             databaseURL: databaseURL,
             databaseKeyProvider: databaseKeyProvider ?? { _ in encryptionKey },
+            portableRestoreKeyManager: portableRestoreKeyManager,
             databaseKeyDeleter: databaseKeyDeleter,
+            archiveWipeControlStore: archiveWipeControlStore,
+            archiveCriticalOperationCoordinator: archiveCriticalOperationCoordinator,
             localStateWiper: localStateWiper,
+            localStateWriteFreezer: localStateWriteFreezer,
             wipeDatabaseURLs: wipeDatabaseURLs,
             preOpenPreparation: preOpenPreparation,
+            beforeCompletedPortableRestoreValidationCommit:
+                beforeCompletedPortableRestoreValidationCommit,
+            beforeInitialDatabaseCandidateSQLiteOpen:
+                beforeInitialDatabaseCandidateSQLiteOpen,
             databasePathScope: databasePathScope,
+            portableArchiveReceiptStore: portableArchiveReceiptStore,
+            beforeArchiveWipeLocalIntentInstall: beforeArchiveWipeLocalIntentInstall,
             wipeBeforeFirstRemoval: wipeBeforeFirstRemoval,
-            wipeBusyTimeoutMillis: wipeBusyTimeoutMillis
+            wipeBusyTimeoutMillis: wipeBusyTimeoutMillis,
+            captureWriteBusyTimeoutMillis: captureWriteBusyTimeoutMillis,
+            rawEventWriteFailureCount: rawEventWriteFailureCount
         )
     }
     #endif
@@ -243,6 +480,9 @@ final class DatabaseService {
     var isInitialized: Bool {
         get { context.isInitialized }
         set { context.isInitialized = newValue }
+    }
+    var completedInterruptedWipe: Bool {
+        context.completedInterruptedWipe
     }
     var hasBundleIdColumn: Bool {
         get { context.hasBundleIdColumn }
@@ -288,12 +528,15 @@ final class DatabaseService {
     }
 
     func initializeIfNeeded(
-        completion: ((Result<Void, Error>) -> Void)? = nil
+        completion: ((Result<DatabaseInitializationOutcome, Error>) -> Void)? = nil
     ) {
         queue.async { [self] in
             do {
                 try self.openDatabaseIfNeeded()
-                completion?(.success(()))
+                completion?(.success(DatabaseInitializationOutcome(
+                    recoveredPreviousArchiveTransactionIDs:
+                        self.context.portableRestoreRollbackNoticeTransactionIDs.sorted()
+                )))
             } catch let error as DatabaseError {
                 AppLogger.log("Database init failed: \(error.logDescription)", category: "db")
                 completion?(.failure(error))
@@ -351,16 +594,32 @@ final class DatabaseService {
             AppLogger.log("Warning: insertRawEvent called on main thread", category: "db")
         }
 
+        let captureToken = RuntimePerformanceMonitor.shared.beginCaptureWrite()
         enqueueWrite(operation: "insert_raw_event") { [self] in
             do {
+                if self.remainingRawEventWriteFailures > 0 {
+                    self.remainingRawEventWriteFailures -= 1
+                    throw DatabaseError.unknown(
+                        "Deterministic UI-test raw-event write failure."
+                    )
+                }
                 try self.openDatabaseIfNeeded()
-                let rowId = try self.insertRawEventInternal(event)
+                let rowId = try self.withTemporaryBusyTimeout(
+                    self.captureWriteBusyTimeoutMillis
+                ) {
+                    try self.insertRawEventInternal(event)
+                }
+                RuntimePerformanceMonitor.shared.endCaptureWrite(captureToken, succeeded: true)
                 completion(.success(rowId))
             } catch let error as DatabaseError {
                 AppLogger.log("Insert raw event failed: \(error.logDescription)", category: "db")
+                RuntimePerformanceMonitor.shared.endCaptureWrite(captureToken, succeeded: false)
+                TelemetryService.shared.increment("capture_write_failure")
                 completion(.failure(error))
             } catch {
                 AppLogger.log("Insert raw event failed: \(error.localizedDescription)", category: "db")
+                RuntimePerformanceMonitor.shared.endCaptureWrite(captureToken, succeeded: false)
+                TelemetryService.shared.increment("capture_write_failure")
                 completion(.failure(error))
             }
         }
@@ -604,6 +863,45 @@ final class DatabaseService {
         }
     }
 
+    func extendActivityEndTimeForCheckpoint(
+        id: Int64,
+        endTime: Int64,
+        completion: @escaping (Result<(durableEnd: Int64, didAdvance: Bool), Error>) -> Void
+    ) {
+        enqueueWrite(operation: "extend_activity_end_time_for_checkpoint") { [self] in
+            do {
+                try openDatabaseIfNeeded()
+                validateEpochSeconds(endTime, label: "checkpoint_end_time")
+                let bounds = try extendActivityEndTimeForCheckpointInternal(
+                    id: id,
+                    endTime: endTime
+                )
+                if bounds.didAdvance {
+                    AggregationService.shared.recordDatabaseChange(
+                        rangeStart: bounds.start,
+                        rangeEnd: bounds.end == Int64.max ? bounds.end : bounds.end + 1
+                    )
+                }
+                completion(.success((
+                    durableEnd: bounds.end,
+                    didAdvance: bounds.didAdvance
+                )))
+            } catch let error as DatabaseError {
+                AppLogger.log(
+                    "Checkpoint end_time update failed: \(error.logDescription)",
+                    category: "db"
+                )
+                completion(.failure(error))
+            } catch {
+                AppLogger.log(
+                    "Checkpoint end_time update failed: \(error.localizedDescription)",
+                    category: "db"
+                )
+                completion(.failure(error))
+            }
+        }
+    }
+
     func fetchActivitiesForDay(
         dayStart: Int64,
         dayEnd: Int64,
@@ -708,6 +1006,61 @@ final class DatabaseService {
         }
     }
 
+    /// Updates only the live Notes Library row. Completed review snapshots retain the
+    /// exact text and timestamp the user confirmed when that review was saved.
+    func updatePointNote(
+        id: Int64,
+        expectedTimestamp: Int64,
+        expectedText: String,
+        newTimestamp: Int64,
+        newText: String,
+        completion: @escaping (Result<Void, Error>) -> Void
+    ) {
+        if Thread.isMainThread {
+            AppLogger.log("Warning: updatePointNote called on main thread", category: "db")
+        }
+
+        let trimmedText = newText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isValid = id > 0
+            && expectedTimestamp >= 0
+            && expectedTimestamp < Self.epochMillisThreshold
+            && newTimestamp >= 0
+            && newTimestamp < Self.epochMillisThreshold
+            && !trimmedText.isEmpty
+
+        queue.async { [self] in
+            do {
+                guard isValid else { throw NoteUpdateError.invalidContent }
+                try self.openDatabaseIfNeeded()
+                self.validateEpochSeconds(newTimestamp, label: "new_timestamp")
+                try self.updatePointNoteInternal(
+                    id: id,
+                    expectedTimestamp: expectedTimestamp,
+                    expectedText: expectedText,
+                    newTimestamp: newTimestamp,
+                    newText: trimmedText
+                )
+                let rangeStart = min(expectedTimestamp, newTimestamp)
+                let rangeEnd = max(expectedTimestamp, newTimestamp) + 1
+                AppLogger.log(
+                    "Update point note success op=update_point_note id=\(id) timestamp=\(newTimestamp)",
+                    category: "db"
+                )
+                AggregationService.shared.recordDatabaseChange(
+                    rangeStart: rangeStart,
+                    rangeEnd: rangeEnd
+                )
+                completion(.success(()))
+            } catch let error as DatabaseError {
+                AppLogger.log("Update point note failed: \(error.logDescription)", category: "db")
+                completion(.failure(error))
+            } catch {
+                AppLogger.log("Update point note failed: \(error.localizedDescription)", category: "db")
+                completion(.failure(error))
+            }
+        }
+    }
+
     func deleteMarker(
         id: Int64,
         completion: @escaping (Result<Void, Error>) -> Void
@@ -770,6 +1123,76 @@ final class DatabaseService {
                 completion(.failure(error))
             } catch {
                 AppLogger.log("Delete marker span failed: \(error.localizedDescription)", category: "db")
+                completion(.failure(error))
+            }
+        }
+    }
+
+    /// Optimistically updates a live interval Note. A stale editor cannot overwrite a
+    /// newer value, and immutable ReviewSnapshotNotes are intentionally untouched.
+    func updateIntervalNote(
+        id: Int64,
+        expectedStartTime: Int64,
+        expectedEndTime: Int64?,
+        expectedText: String,
+        newStartTime: Int64,
+        newEndTime: Int64?,
+        newText: String,
+        completion: @escaping (Result<Void, Error>) -> Void
+    ) {
+        if Thread.isMainThread {
+            AppLogger.log("Warning: updateIntervalNote called on main thread", category: "db")
+        }
+
+        let trimmedText = newText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasValidExpectedEnd = expectedEndTime.map {
+            $0 > expectedStartTime && $0 < Self.epochMillisThreshold
+        } ?? true
+        let hasValidEnd = newEndTime.map { $0 > newStartTime && $0 < Self.epochMillisThreshold } ?? true
+        let isValid = id > 0
+            && expectedStartTime >= 0
+            && expectedStartTime < Self.epochMillisThreshold
+            && hasValidExpectedEnd
+            && newStartTime >= 0
+            && newStartTime < Self.epochMillisThreshold
+            && hasValidEnd
+            && !trimmedText.isEmpty
+
+        queue.async { [self] in
+            do {
+                guard isValid else { throw NoteUpdateError.invalidContent }
+                try self.openDatabaseIfNeeded()
+                self.validateEpochSeconds(newStartTime, label: "new_start_time")
+                if let newEndTime {
+                    self.validateEpochSeconds(newEndTime, label: "new_end_time")
+                }
+                try self.updateIntervalNoteInternal(
+                    id: id,
+                    expectedStartTime: expectedStartTime,
+                    expectedEndTime: expectedEndTime,
+                    expectedText: expectedText,
+                    newStartTime: newStartTime,
+                    newEndTime: newEndTime,
+                    newText: trimmedText
+                )
+                let rangeStart = min(expectedStartTime, newStartTime)
+                let expectedRangeEnd = expectedEndTime ?? (expectedStartTime + 1)
+                let newRangeEnd = newEndTime ?? (newStartTime + 1)
+                let rangeEnd = max(rangeStart + 1, expectedRangeEnd, newRangeEnd)
+                AppLogger.log(
+                    "Update interval note success op=update_interval_note id=\(id) start_time=\(newStartTime) has_end=\(newEndTime != nil)",
+                    category: "db"
+                )
+                AggregationService.shared.recordDatabaseChange(
+                    rangeStart: rangeStart,
+                    rangeEnd: rangeEnd
+                )
+                completion(.success(()))
+            } catch let error as DatabaseError {
+                AppLogger.log("Update interval note failed: \(error.logDescription)", category: "db")
+                completion(.failure(error))
+            } catch {
+                AppLogger.log("Update interval note failed: \(error.localizedDescription)", category: "db")
                 completion(.failure(error))
             }
         }
@@ -1430,6 +1853,36 @@ final class DatabaseService {
         }
     }
 
+    func updateAppMappingClassification(
+        id: Int64,
+        tagId: Int64?,
+        mode: AppTaggingMode,
+        completion: @escaping (Result<Void, Error>) -> Void
+    ) {
+        if Thread.isMainThread {
+            AppLogger.log("Warning: updateAppMappingClassification called on main thread", category: "db")
+        }
+
+        queue.async { [self] in
+            do {
+                try self.openDatabaseIfNeeded()
+                try self.updateAppMappingClassificationInternal(id: id, tagId: tagId, mode: mode)
+                AppLogger.log(
+                    "Update app mapping classification success id=\(id) mode=\(mode.rawValue)",
+                    category: "db"
+                )
+                MaintenanceService.shared.suggestRecomputeTags()
+                completion(.success(()))
+            } catch let error as DatabaseError {
+                AppLogger.log("Update app mapping classification failed: \(error.logDescription)", category: "db")
+                completion(.failure(error))
+            } catch {
+                AppLogger.log("Update app mapping classification failed: \(error.localizedDescription)", category: "db")
+                completion(.failure(error))
+            }
+        }
+    }
+
     func applyTagToActivities(
         bundleId: String,
         appName: String,
@@ -1876,131 +2329,273 @@ final class DatabaseService {
         }
     }
 
-    func wipeDatabase(completion: @escaping (Result<Void, Error>) -> Void) {
-        enqueueWrite(operation: "wipe_database") { [self] in
-            do {
-                // This gate is intentionally terminal even if a deletion step fails. Runtime
-                // services and ordinary archive access stay disabled, while this wipe method
-                // remains retryable because every deletion step is idempotent.
-                context.archiveAccessDisabledAfterWipe = true
+    func wipeDatabase(
+        terminateOnSuccess: Bool = false,
+        completion: @escaping (Result<Void, Error>) -> Void
+    ) {
+        let requestAccepted = archiveCriticalOperationCoordinator
+            .requestArchiveWipeWhenIdle { [self] criticalOperation in
+                enqueueWrite(operation: "wipe_database") { [self] in
+                    do {
+                        try performPersistedDatabaseWipe()
 
-                if let connection = db {
-                    let closeResult = sqlite3_close(connection)
-                    guard closeResult == SQLITE_OK else {
-                        throw DatabaseError.openFailed(
-                            "Could not close the encrypted archive before wiping it: \(sqliteErrorMessage(connection))"
+                        AppLogger.log(
+                            "Database files, sensitive local state, support packages, and encryption key wiped",
+                            category: "db"
                         )
-                    }
-                    db = nil
-                }
-                context.resetSchemaState()
-
-                let currentPath = databaseURL.standardizedFileURL.path
-                var seenLifecyclePaths = Set<String>()
-                let lifecycleTargets = (wipeDatabaseURLs + [databaseURL])
-                    .map(\.standardizedFileURL)
-                    .filter { seenLifecyclePaths.insert($0.path).inserted }
-                    .sorted { $0.path < $1.path }
-
-                if context.archiveLifecycleLock?.mode != .exclusive {
-                    // Dropping our shared holder before the nonblocking exclusive acquisition
-                    // creates only a safe race: a concurrent opener may win a shared lock, in
-                    // which case wipe fails before deleting any archive, local state, or key.
-                    context.archiveLifecycleLock = nil
-                }
-                var secondaryLifecycleLocks: [(url: URL, lock: ArchiveLifecycleLock)] = []
-                defer { secondaryLifecycleLocks.removeAll() }
-                for target in lifecycleTargets {
-                    if target.path == currentPath, context.archiveLifecycleLock?.mode == .exclusive {
-                        continue
-                    }
-                    let lock = try SQLCipherDatabase.acquireArchiveLifecycleLock(
-                        for: target,
-                        mode: .exclusive,
-                        trustedRoots: databasePathScope
-                    )
-                    if target.path == currentPath {
-                        context.archiveLifecycleLock = lock
-                    } else {
-                        secondaryLifecycleLocks.append((target, lock))
-                    }
-                }
-
-                func validateLifecycleLocks() throws {
-                    guard let currentLock = context.archiveLifecycleLock,
-                          currentLock.mode == .exclusive else {
-                        throw DatabaseError.openFailed(
-                            "The exclusive archive lifecycle lock was not retained for wipe."
+                        criticalOperation.finish(
+                            requiresUnconditionalTermination: terminateOnSuccess
                         )
-                    }
-                    try SQLCipherDatabase.validateArchiveLifecycleLock(
-                        currentLock,
-                        for: databaseURL,
-                        trustedRoots: databasePathScope
-                    )
-                    for held in secondaryLifecycleLocks {
-                        try SQLCipherDatabase.validateArchiveLifecycleLock(
-                            held.lock,
-                            for: held.url,
-                            trustedRoots: databasePathScope
+                        completion(.success(()))
+                    } catch {
+                        AppLogger.log(
+                            "Database wipe failed: \(error.localizedDescription)",
+                            category: "db"
                         )
+                        // A failed wipe is idempotently retryable. Retire this
+                        // attempt before invoking user code so a synchronous
+                        // retry from the failure completion can be admitted.
+                        criticalOperation.finish()
+                        completion(.failure(error))
                     }
                 }
-                try validateLifecycleLocks()
+            }
+        guard requestAccepted else {
+            completion(.failure(PortableArchiveError.applicationTerminationInProgress))
+            return
+        }
+    }
 
-                var wipeEncryptionKey: Data?
-                for wipeURL in wipeDatabaseURLs {
-                    let state = try SQLCipherDatabase.inspectPathState(
-                        at: wipeURL,
-                        trustedRoots: databasePathScope
-                    )
-                    if try SQLCipherDatabase.requiresEncryptedSQLiteLock(
-                        state,
-                        at: wipeURL,
-                        trustedRoots: databasePathScope
-                    ) {
-                        do {
-                            wipeEncryptionKey = try databaseKeyProvider(false)
-                        } catch {
-                            throw DatabaseError.keyManagementFailed(error.localizedDescription)
-                        }
-                        break
-                    }
-                }
-                try validateLifecycleLocks()
+    /// Idempotently completes a user-authorized wipe. The durable intent is
+    /// installed before the first destructive step and removed only after all
+    /// archive files, local state, and the Keychain key are gone.
+    func performPersistedDatabaseWipe(stableMarkerData suppliedMarkerData: Data? = nil) throws {
+        // This gate is intentionally terminal even if a deletion step fails. Runtime
+        // services and ordinary archive access stay disabled, while this method remains
+        // retryable because every deletion step is idempotent.
+        context.archiveAccessDisabledAfterWipe = true
 
-                try SQLCipherDatabase.wipeDatabaseFiles(
-                    at: wipeDatabaseURLs,
-                    encryptionKey: wipeEncryptionKey,
-                    busyTimeoutMillis: wipeBusyTimeoutMillis,
-                    beforeFirstRemoval: { [self] in
-                        try wipeBeforeFirstRemoval?()
-                        try validateLifecycleLocks()
-                    },
-                    beforeFinalResidualValidation: { [self] in
-                        try validateLifecycleLocks()
-                        try localStateWiper()
-                        try validateLifecycleLocks()
-                    },
-                    afterFinalResidualValidation: { [self] in
-                        try validateLifecycleLocks()
-                        // This is deliberately the last throwing callback. Any archive/support or
-                        // local-state failure preserves the key needed to recover what remains.
-                        try databaseKeyDeleter()
-                    },
-                    trustedRoots: databasePathScope
+        if let connection = db {
+            let closeResult = sqlite3_close(connection)
+            guard closeResult == SQLITE_OK else {
+                throw DatabaseError.openFailed(
+                    "Could not close the encrypted archive before wiping it: \(sqliteErrorMessage(connection))"
                 )
+            }
+            db = nil
+        }
+        context.resetSchemaState()
 
-                AppLogger.log(
-                    "Database files, sensitive local state, support packages, and encryption key wiped",
-                    category: "db"
-                )
-                completion(.success(()))
-            } catch {
-                AppLogger.log("Database wipe failed: \(error.localizedDescription)", category: "db")
-                completion(.failure(error))
+        let currentPath = databaseURL.standardizedFileURL.path
+        var seenLifecyclePaths = Set<String>()
+        let lifecycleTargets = (wipeDatabaseURLs + [databaseURL])
+            .map(\.standardizedFileURL)
+            .filter { seenLifecyclePaths.insert($0.path).inserted }
+            .sorted { $0.path < $1.path }
+        let storedMarkerData = try archiveWipeControlStore.loadArchiveWipeMarker()
+        if let suppliedMarkerData, storedMarkerData != suppliedMarkerData {
+            throw ArchiveWipeControlStoreError.stateChanged
+        }
+        let markerData = suppliedMarkerData ?? storedMarkerData
+        let wipePlan: SQLCipherDatabase.ArchiveWipeIntentPlan
+        if let markerData {
+            // Resume authority comes only from the stable marker. Loading this plan
+            // performs a read-only fresh-path validation and pins its exact parent
+            // descriptors before a lifecycle-lock leaf can be opened with O_CREAT.
+            wipePlan = try SQLCipherDatabase.loadArchiveWipeResumePlan(
+                markerData: markerData,
+                for: databaseURL,
+                databaseURLs: lifecycleTargets,
+                trustedRoots: databasePathScope
+            )
+        } else {
+            wipePlan = try SQLCipherDatabase.makeArchiveWipeIntentPlan(
+                for: databaseURL,
+                databaseURLs: lifecycleTargets,
+                trustedRoots: databasePathScope
+            )
+        }
+        let targetBindings = wipePlan.targetBindings
+        let presentLifecycleTargets = targetBindings
+            .filter(\.parentWasPresent)
+            .map(\.databaseURL)
+
+        // Validate old authority while the ordinary process still retains its shared lease. Once
+        // this terminal request is accepted, close and drain local-state persistence before
+        // dropping that lease: if two processes race for exclusive ownership, even the loser is
+        // then incapable of writing cleared preferences back after the winner succeeds.
+        try SQLCipherDatabase.validateArchiveWipeTargetBindings(
+            targetBindings,
+            trustedRoots: databasePathScope
+        )
+        try SQLCipherDatabase.validateExistingArchiveWipeIntentIfPresent(
+            for: databaseURL,
+            plan: wipePlan,
+            trustedRoots: databasePathScope
+        )
+        try localStateWriteFreezer()
+
+        if context.archiveLifecycleLock?.mode != .exclusive {
+            // Every compliant process freezes its settings writers before releasing shared
+            // ownership, so a concurrent winner cannot be followed by a preferences writeback.
+            context.archiveLifecycleLock = nil
+        }
+        var secondaryLifecycleLocks: [(url: URL, lock: ArchiveLifecycleLock)] = []
+        defer { secondaryLifecycleLocks.removeAll() }
+        for target in presentLifecycleTargets {
+            if target.path == currentPath, context.archiveLifecycleLock?.mode == .exclusive {
+                continue
+            }
+            let lock = try SQLCipherDatabase.acquireArchiveLifecycleLock(
+                for: target,
+                mode: .exclusive,
+                trustedRoots: databasePathScope
+            )
+            if target.path == currentPath {
+                context.archiveLifecycleLock = lock
+            } else {
+                secondaryLifecycleLocks.append((target, lock))
             }
         }
+
+        func validateLifecycleLocks() throws {
+            guard let currentLock = context.archiveLifecycleLock,
+                  currentLock.mode == .exclusive else {
+                throw DatabaseError.openFailed(
+                    "The exclusive archive lifecycle lock was not retained for wipe."
+                )
+            }
+            try SQLCipherDatabase.validateArchiveLifecycleLock(
+                currentLock,
+                for: databaseURL,
+                trustedRoots: databasePathScope
+            )
+            for held in secondaryLifecycleLocks {
+                try SQLCipherDatabase.validateArchiveLifecycleLock(
+                    held.lock,
+                    for: held.url,
+                    trustedRoots: databasePathScope
+                )
+            }
+        }
+        func validateStableMarker() throws {
+            guard try archiveWipeControlStore.loadArchiveWipeMarker()
+                == wipePlan.markerData else {
+                throw ArchiveWipeControlStoreError.stateChanged
+            }
+        }
+        try validateLifecycleLocks()
+        try SQLCipherDatabase.validateArchiveWipeTargetBindings(
+            targetBindings,
+            trustedRoots: databasePathScope
+        )
+
+        var wipeEncryptionKey: Data?
+        for wipeURL in presentLifecycleTargets {
+            let state = try SQLCipherDatabase.inspectPathState(
+                at: wipeURL,
+                trustedRoots: databasePathScope
+            )
+            if try SQLCipherDatabase.requiresEncryptedSQLiteLock(
+                state,
+                at: wipeURL,
+                trustedRoots: databasePathScope
+            ) {
+                do {
+                    wipeEncryptionKey = try databaseKeyProvider(false)
+                } catch {
+                    throw DatabaseError.keyManagementFailed(error.localizedDescription)
+                }
+                break
+            }
+        }
+        try validateLifecycleLocks()
+        try SQLCipherDatabase.validateArchiveWipeTargetBindings(
+            targetBindings,
+            trustedRoots: databasePathScope
+        )
+        if markerData == nil {
+            try archiveWipeControlStore.installArchiveWipeMarker(wipePlan.markerData)
+            try validateStableMarker()
+            try beforeArchiveWipeLocalIntentInstall?()
+        }
+        try validateStableMarker()
+        try SQLCipherDatabase.ensureArchiveWipeIntent(
+            for: databaseURL,
+            plan: wipePlan,
+            trustedRoots: databasePathScope
+        )
+        try validateStableMarker()
+        try validateLifecycleLocks()
+        try SQLCipherDatabase.validateArchiveWipeTargetBindings(
+            targetBindings,
+            trustedRoots: databasePathScope
+        )
+
+        try SQLCipherDatabase.wipeDatabaseFiles(
+            at: presentLifecycleTargets,
+            encryptionKey: wipeEncryptionKey,
+            busyTimeoutMillis: wipeBusyTimeoutMillis,
+            beforeFirstRemoval: { [self] in
+                try wipeBeforeFirstRemoval?()
+                try validateLifecycleLocks()
+                try SQLCipherDatabase.validateArchiveWipeTargetBindings(
+                    targetBindings,
+                    trustedRoots: databasePathScope
+                )
+                try validateStableMarker()
+            },
+            beforeFinalResidualValidation: { [self] in
+                try validateStableMarker()
+                try validateLifecycleLocks()
+                try SQLCipherDatabase.validateArchiveWipeTargetBindings(
+                    targetBindings,
+                    trustedRoots: databasePathScope
+                )
+                try localStateWiper()
+                try validateLifecycleLocks()
+                try SQLCipherDatabase.validateArchiveWipeTargetBindings(
+                    targetBindings,
+                    trustedRoots: databasePathScope
+                )
+                try validateStableMarker()
+            },
+            afterFinalResidualValidation: { [self] in
+                try validateStableMarker()
+                try validateLifecycleLocks()
+                try SQLCipherDatabase.validateArchiveWipeTargetBindings(
+                    targetBindings,
+                    trustedRoots: databasePathScope
+                )
+                // This is deliberately the last throwing callback before intent cleanup. Any
+                // archive/support or local-state failure preserves the key needed to recover.
+                try databaseKeyDeleter()
+                try validateStableMarker()
+            },
+            trustedRoots: databasePathScope
+        )
+        try validateStableMarker()
+        try validateLifecycleLocks()
+        try SQLCipherDatabase.validateArchiveWipeTargetBindings(
+            targetBindings,
+            trustedRoots: databasePathScope
+        )
+        try SQLCipherDatabase.removeArchiveWipeIntent(
+            for: databaseURL,
+            plan: wipePlan,
+            trustedRoots: databasePathScope
+        )
+        try validateStableMarker()
+        try validateLifecycleLocks()
+        try SQLCipherDatabase.validateArchiveWipeTargetBindings(
+            targetBindings,
+            trustedRoots: databasePathScope
+        )
+        // The stable discovery anchor is deliberately the final throwing step.
+        // Once this exact marker is gone there is no remaining wipe work to resume.
+        try archiveWipeControlStore.removeArchiveWipeMarker(
+            expecting: wipePlan.markerData
+        )
     }
 
 }
