@@ -44,7 +44,7 @@ struct TimeActivityList: View {
                     .font(DesignSystem.Typography.caption.monospacedDigit())
                     .foregroundStyle(DesignSystem.Colors.secondaryText)
                 }
-                .buttonStyle(SubtleButtonStyle())
+                .buttonStyle(SubtleButtonStyle(horizontalInset: 6))
                 .modifier(TimeEmphasisSource(filter: .deep, available: data.deep > 0))
                 .help("time.deep.help")
                 .accessibilityIdentifier("time.deep")
@@ -79,7 +79,7 @@ struct TimeActivityList: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(SubtleButtonStyle())
+        .buttonStyle(SubtleButtonStyle(horizontalInset: 6))
         .help(L("time.evidence.all"))
         .accessibilityLabel("\(L("time.observed")), \(TimeText.duration(data.observed))")
         .accessibilityIdentifier("time.observed")
@@ -100,7 +100,7 @@ struct TimeActivityList: View {
                     .font(.system(size: compact ? 13 : 14))
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(SubtleButtonStyle())
+                .buttonStyle(SubtleButtonStyle(horizontalInset: 6))
                 .modifier(TimeEmphasisSource(filter: .kind(item.kind)))
                 .accessibilityIdentifier("time.kind.\(item.kind.rawValue)")
             }
@@ -149,7 +149,7 @@ struct TimeSubjectList: View {
         return Button { open(item.subject) } label: {
             SubjectMeasure(item: item, total: data.invested, durationColumn: durationWidth)
         }
-        .buttonStyle(SubtleButtonStyle())
+        .buttonStyle(SubtleButtonStyle(horizontalInset: 6))
         .help(Text(verbatim: help))
         .accessibilityHint(Text(verbatim: detail))
         .accessibilityIdentifier("time.subject")

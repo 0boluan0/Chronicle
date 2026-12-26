@@ -175,7 +175,7 @@ struct TimeTrend: View {
             .accessibilityIdentifier("time.report")
         }
         .font(DesignSystem.Typography.smallLabel)
-        .buttonStyle(SubtleButtonStyle())
+        .buttonStyle(SubtleButtonStyle(horizontalInset: 6))
         .foregroundStyle(DesignSystem.Colors.accentSkyBlue)
         .fixedSize()
     }
@@ -189,7 +189,7 @@ struct TimeTrend: View {
             .font(DesignSystem.Typography.caption.monospacedDigit())
             .lineLimit(1)
         }
-        .buttonStyle(SubtleButtonStyle())
+        .buttonStyle(SubtleButtonStyle(horizontalInset: 6))
         .modifier(TimeEmphasisSource(filter: filter, available: seconds > 0))
         .fixedSize()
     }

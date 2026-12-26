@@ -251,7 +251,7 @@ struct TimeBreakdown: View {
                 DurationLabel(seconds: data.learning, size: size, unitColor: DesignSystem.Colors.primaryText)
             }
         }
-        .buttonStyle(SubtleButtonStyle())
+        .buttonStyle(SubtleButtonStyle(horizontalInset: 6))
         .modifier(TimeEmphasisSource(filter: .learning, available: data.learning > 0))
         .accessibilityLabel("\(L("time.learning")), \(TimeText.duration(data.learning))")
         .accessibilityIdentifier("time.learning")
@@ -284,7 +284,7 @@ struct TimeBreakdown: View {
             }
             .fixedSize()
         }
-        .buttonStyle(SubtleButtonStyle())
+        .buttonStyle(SubtleButtonStyle(horizontalInset: 6))
         .modifier(TimeEmphasisSource(filter: filter, available: seconds > 0))
         .help(L(title))
         .accessibilityLabel("\(L(title)), \(TimeText.duration(seconds, compact: true))")

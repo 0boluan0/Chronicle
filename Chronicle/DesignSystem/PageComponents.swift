@@ -280,47 +280,47 @@ struct SummaryGrid: Layout {
 
 struct SubtleButtonStyle: ButtonStyle {
     var tint = DesignSystem.Colors.accentSkyBlue
+    var horizontalInset: CGFloat = 2
 
     func makeBody(configuration: Configuration) -> some View {
-        HoverLabel(label: configuration.label, pressed: configuration.isPressed, tint: tint)
-    }
-
-    /// Extend the ink, not the view. Negative padding on the background made
-    /// the accessible button frame grow when the pointer entered the label.
-    private struct HoverWash: Shape {
-        func path(in rect: CGRect) -> Path {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .path(in: rect.insetBy(dx: -6, dy: -3))
-        }
+        HoverLabel(label: configuration.label, pressed: configuration.isPressed, tint: tint,
+                   horizontalInset: horizontalInset)
     }
 
     private struct HoverLabel: View {
         let label: ButtonStyleConfiguration.Label
         let pressed: Bool
         let tint: Color
+        let horizontalInset: CGFloat
         @State private var hovering = false
         @Environment(\.isEnabled) private var enabled
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @Environment(\.colorSchemeContrast) private var contrast
 
         var body: some View {
+            // Keep the ink inside the hit target even while the tint animates.
+            // The outer spacing lets labels align with the surrounding type.
             label
-                .contentShape(Rectangle())
+                .padding(.horizontal, horizontalInset)
+                .padding(.vertical, 3)
                 .background {
                     let visible = enabled && (pressed || hovering)
-                    let shape = HoverWash()
+                    let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
                     shape.fill(tint.opacity(visible ? (pressed ? 0.16 : 0.085) : 0))
                         .overlay {
                             if visible && contrast == .increased {
-                                shape.stroke(tint, lineWidth: 1)
+                                shape.strokeBorder(tint, lineWidth: 1)
                             }
                         }
                         .animation(reduceMotion || pressed ? nil : .easeOut(duration: 0.12), value: visible)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
+                .contentShape([.interaction, .accessibility], Rectangle())
                 .opacity(enabled ? 1 : 0.5)
                 .onHover { hovering = $0 }
+                .padding(.horizontal, -horizontalInset)
+                .padding(.vertical, -3)
         }
     }
 }
