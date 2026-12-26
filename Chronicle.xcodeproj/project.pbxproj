@@ -13,7 +13,6 @@
 		1CDB00000000000000000005 /* SQLCipher in Frameworks */ = {isa = PBXBuildFile; productRef = 1CDB00000000000000000002 /* SQLCipher */; };
 		0BA8F5350114997C95817A15 /* ChronicleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1203C189604D52C40C167A2E /* ChronicleTests.swift */; };
 		1DB9E2F23518C6880CE09CBC /* cross_midnight.json in Resources */ = {isa = PBXBuildFile; fileRef = 0B8F4AEC54EDB2BCA1EB4DC5 /* cross_midnight.json */; };
-		2F8300482F1646EC0023E02F /* Product Requirements Document_ Offline Timeline Activity Tracker (macOS).pdf in Resources */ = {isa = PBXBuildFile; fileRef = 2F8300472F1646EC0023E02F /* Product Requirements Document_ Offline Timeline Activity Tracker (macOS).pdf */; };
 		4329AC6E31872759F4CBD4D7 /* ChronicleUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2182C5CC07BA4C12BFE3730B /* ChronicleUITests.swift */; };
 		429915FE166D04B9523EED2A /* idle_enter_exit.json in Resources */ = {isa = PBXBuildFile; fileRef = 5A593DB17CCAAB03B384A93A /* idle_enter_exit.json */; };
 		4F7369213AC3237B1203D336 /* rapid_switching.json in Resources */ = {isa = PBXBuildFile; fileRef = CB4DF8501218326A0C1CA3D0 /* rapid_switching.json */; };
@@ -288,7 +287,6 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				2F8300482F1646EC0023E02F /* Product Requirements Document_ Offline Timeline Activity Tracker (macOS).pdf in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
