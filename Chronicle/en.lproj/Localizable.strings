@@ -2953,6 +2953,7 @@
 "time.basis.unclear" = "No category matched";
 "time.basis.idle" = "No recent input";
 "time.learning" = "Study & practice";
+"time.combined.short" = "Combined";
 "time.invested" = "Study + projects";
 "time.deep" = "Deep work";
 "time.active" = "Active";

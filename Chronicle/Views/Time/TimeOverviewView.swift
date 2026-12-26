@@ -73,8 +73,8 @@ struct TimeOverviewView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             TimeOverviewHeader(mode: $mode, date: $date, loading: loader.loading) { load(checkpoint: true) }
-                .frame(maxWidth: 1000)
-                .padding(.trailing, 6)
+                .frame(maxWidth: 1_048)
+                .padding(.horizontal, 24)
                 .frame(maxWidth: .infinity)
             Group {
                 if let error = loader.error {
@@ -92,7 +92,8 @@ struct TimeOverviewView: View {
                                         showRecords(data, filter: $0)
                                     }, openReport: {
                                         selectedSheet = .report(data, mode.displaySubtitle(for: date), mode)
-                                    }, drill: drill, compactHeight: viewport.size.height < 605)
+                                    }, drill: drill, compactHeight: viewport.size.height < 610,
+                                       edge: viewport.size.width < 1_097 ? .window : .page)
                                 } else {
                                     empty
                                 }
@@ -101,11 +102,11 @@ struct TimeOverviewView: View {
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 5)
                             }
-                            .frame(maxWidth: 1000, alignment: .leading)
+                            .frame(maxWidth: 1_048, alignment: .leading)
+                            .padding(.horizontal, 24)
                             .padding(.bottom, 16)
                             .frame(maxWidth: .infinity)
                         }
-                        .contentMargins(.trailing, 6, for: .scrollContent)
                         .id("\(mode.rawValue)-\(data.start)")
                     }
                 } else {
@@ -114,8 +115,6 @@ struct TimeOverviewView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(.leading, 22)
-        .padding(.trailing, 16)
         .padding(.top, 18)
         .background(DesignSystem.Colors.paper)
         .accessibilityElement(children: .contain)
@@ -156,14 +155,17 @@ struct TimeOverviewView: View {
             HStack(spacing: 0) {
                 emptyCopy
                     .frame(minWidth: 220, idealWidth: 260, maxWidth: 360, alignment: .leading)
-                    .padding(.leading, 26)
+                    .padding(.leading, 6)
                     .padding(.vertical, 20)
-                LakeScene().frame(minWidth: 244, idealWidth: 252).frame(height: 170)
+                LakeScene(panorama: true, softEdge: true)
+                    .frame(minWidth: 178, idealWidth: 230).frame(height: 203)
             }
-            emptyCopy.padding(20).frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 6) {
+                LakeScene(panorama: true, softEdge: true).frame(height: 125)
+                emptyCopy.padding(.horizontal, 6)
+            }
         }
-        .background(LakeScene.sky)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(.vertical, 12)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("time.empty")
     }
@@ -241,7 +243,7 @@ struct TimeOverviewView: View {
             }
         }
         .padding(.horizontal, 7)
-        .padding(.top, 18)
+        .padding(.vertical, 18)
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .top) {
             Rectangle().fill(DesignSystem.Colors.hairline).frame(height: 1).padding(.horizontal, 7)

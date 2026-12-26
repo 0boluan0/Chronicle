@@ -2952,6 +2952,7 @@
 "time.basis.unclear" = "无法确定类别";
 "time.basis.idle" = "未检测到操作";
 "time.learning" = "学习与练习";
+"time.combined.short" = "合计";
 "time.invested" = "学习与项目合计";
 "time.deep" = "深度工作";
 "time.active" = "活跃";

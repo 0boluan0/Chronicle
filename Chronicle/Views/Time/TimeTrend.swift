@@ -89,7 +89,7 @@ struct TimeTrend: View {
             HStack(alignment: .top, spacing: 10) {
                 GeometryReader { proxy in
                     let step = proxy.size.width / CGFloat(max(buckets.count, 1))
-                    let width = max(1, min(mode == .week ? 46 : 32, step * (mode == .day ? 0.58 : 0.59)))
+                    let width = max(1, min(mode == .week ? 46 : 32, step * (mode == .day ? 0.62 : 0.59)))
                     ZStack(alignment: .topLeading) {
                         grid
                         HStack(alignment: .bottom, spacing: 0) {
@@ -168,7 +168,7 @@ struct TimeTrend: View {
             .accessibilityIdentifier("time.report")
         }
         .font(DesignSystem.Typography.smallLabel)
-        .buttonStyle(.borderless)
+        .buttonStyle(SubtleButtonStyle())
         .foregroundStyle(DesignSystem.Colors.accentSkyBlue)
         .fixedSize()
     }
@@ -194,8 +194,8 @@ struct TimeTrend: View {
                 var line = Path()
                 line.move(to: CGPoint(x: 0, y: y))
                 line.addLine(to: CGPoint(x: size.width, y: y))
-                context.stroke(line, with: .color(baseline ? DesignSystem.Colors.separator : DesignSystem.Colors.hairline),
-                               style: StrokeStyle(lineWidth: 1, dash: baseline ? [] : [3, 3]))
+                context.stroke(line, with: .color(baseline ? DesignSystem.Colors.separator : DesignSystem.Colors.separator.opacity(0.85)),
+                               style: StrokeStyle(lineWidth: 1, dash: baseline ? [] : [2, 4]))
             }
         }
         .frame(height: plotHeight)
@@ -211,7 +211,7 @@ struct TimeTrend: View {
             Circle().fill(kind?.chartEdge ?? DesignSystem.Colors.secondaryText)
                 .frame(width: 5, height: 5)
         case .bar(let height):
-            let radius = min(4, width / 4, height / 2)
+            let radius = min(5, width / 3, height / 2)
             VStack(spacing: 0) {
                 layers(in: bucket)
             }
@@ -246,7 +246,7 @@ struct TimeTrend: View {
                     .overlay(alignment: .bottom) {
                         if showLabel(index, step: step) {
                             Text(axis[index])
-                                .font(.system(size: 11, weight: isHovered ? .semibold : .regular))
+                                .font(.system(size: 11.5, weight: isHovered ? .semibold : .regular))
                                 .monospacedDigit()
                                 .foregroundStyle(isHovered ? DesignSystem.Colors.accentSkyBlue : DesignSystem.Colors.mutedText)
                                 .lineLimit(1)

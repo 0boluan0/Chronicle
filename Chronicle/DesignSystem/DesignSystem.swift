@@ -25,17 +25,17 @@ enum DesignSystem {
             })
         }
 
-        static let background = adaptive(0xF5F6F9, 0x17191F)
-        static let paper = adaptive(0xFFFFFF, 0x1C1F26)
-        static let cardBackground = adaptive(0xFFFFFF, 0x22252E)
-        static let inset = adaptive(0xF4F6FA, 0x2B303B)
-        static let separator = adaptive(0xD5DAE4, 0x454C59)
-        static let hairline = adaptive(0xE4E7EF, 0x343A46)
-        static let primaryText = adaptive(0x192237, 0xF1F4FB)
-        static let secondaryText = adaptive(0x566178, 0xB6BECE)
-        static let mutedText = adaptive(0x636E82, 0xA2AEC2)
-        static let accentSkyBlue = adaptive(0x335CC8, 0x90B2FF)
-        static let accentWash = adaptive(0xEBF1FF, 0x263554)
+        static let background = adaptive(0xF6F5F1, 0x0F1521)
+        static let paper = adaptive(0xFFFDF9, 0x101928)
+        static let cardBackground = adaptive(0xFFFFFF, 0x182335)
+        static let inset = adaptive(0xF4F4F2, 0x223046)
+        static let separator = adaptive(0xD4D7DA, 0x445168)
+        static let hairline = adaptive(0xE7E6E2, 0x2B3A50)
+        static let primaryText = adaptive(0x142239, 0xF0F5FF)
+        static let secondaryText = adaptive(0x535F74, 0xB8C6DC)
+        static let mutedText = adaptive(0x606B7D, 0xA1B2CB)
+        static let accentSkyBlue = adaptive(0x285EB4, 0x94BBFF)
+        static let accentWash = adaptive(0xE9F1FF, 0x213858)
         static let positive = adaptive(0x146F54, 0x78DAB4)
         static let caution = adaptive(0x91500D, 0xFFC372)
         static let danger = adaptive(0xB22B3A, 0xFF979B)
@@ -49,7 +49,7 @@ enum DesignSystem {
         static let body = Font.body
         static let caption = Font.system(size: 12)
         static let smallLabel = Font.system(size: 12, weight: .medium)
-        static let panelTitle = Font.system(size: 16, weight: .semibold)
+        static let panelTitle = Font.system(size: 17, weight: .semibold)
     }
 
     enum Spacing {
