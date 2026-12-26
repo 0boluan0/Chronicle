@@ -215,6 +215,7 @@ struct PreferencesView: View {
             .navigationSplitViewColumnWidth(min: 176, ideal: 206, max: 266)
         } detail: {
             detailView
+                .navigationTitle(Text("preferences.title"))
                 .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(

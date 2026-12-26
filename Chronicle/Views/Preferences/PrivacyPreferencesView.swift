@@ -1648,7 +1648,7 @@ private struct PortableArchiveRestoreSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: DesignSystem.Spacing.lg) {
+                VStack(alignment: .leading, spacing: 12) {
                     header
                     selectedArchive
 
@@ -1665,7 +1665,7 @@ private struct PortableArchiveRestoreSheet: View {
                     )
                     .accessibilityFocused($accessibilityFocus, equals: .validation)
                 }
-                .padding(DesignSystem.Spacing.xl)
+                .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(maxHeight: 620)
@@ -1704,15 +1704,21 @@ private struct PortableArchiveRestoreSheet: View {
             )
 
             VStack(alignment: .leading, spacing: 5) {
-                Text(
-                    inspection == nil
-                        ? "privacy.portable_archive.restore_flow.unlock.title"
-                        : "privacy.portable_archive.restore_flow.review.title"
-                )
-                .font(DesignSystem.Typography.title)
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("privacy.portableArchive.restoreFlow.header")
-
+                AdaptiveRow(leadingWidth: 300, spacing: 6) {
+                    Text(
+                        inspection == nil
+                            ? "privacy.portable_archive.restore_flow.unlock.title"
+                            : "privacy.portable_archive.restore_flow.review.title"
+                    )
+                    .font(DesignSystem.Typography.title)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("privacy.portableArchive.restoreFlow.header")
+                    Text(progressText)
+                        .font(DesignSystem.Typography.caption.monospacedDigit())
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
+                        .accessibilityIdentifier("privacy.portableArchive.restoreFlow.progress")
+                }
                 Text(
                     inspection == nil
                         ? "privacy.portable_archive.restore_flow.unlock.detail"
@@ -1720,15 +1726,8 @@ private struct PortableArchiveRestoreSheet: View {
                 )
                 .font(DesignSystem.Typography.caption)
                 .foregroundStyle(DesignSystem.Colors.secondaryText)
-                .accessibilityIdentifier("privacy.portableArchive.restoreFlow.detail")
                 .fixedSize(horizontal: false, vertical: true)
-
-                StatusPill(
-                    progressText,
-                    systemImage: inspection == nil ? "lock.open" : "checkmark.circle.fill",
-                    tone: inspection == nil ? .info : .success
-                )
-                .accessibilityIdentifier("privacy.portableArchive.restoreFlow.progress")
+                .accessibilityIdentifier("privacy.portableArchive.restoreFlow.detail")
             }
         }
     }
@@ -1807,7 +1806,7 @@ private struct PortableArchiveRestoreSheet: View {
     }
 
     private func verifiedSummary(_ inspection: PortableArchiveInspection) -> some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
+        VStack(alignment: .leading, spacing: 9) {
             HStack {
                 StatusPill(
                     L("privacy.portable_archive.restore_flow.verified"),
@@ -1837,13 +1836,7 @@ private struct PortableArchiveRestoreSheet: View {
                 identifier: "privacy.portableArchive.restoreFlow.summary.history"
             )
 
-            LazyVGrid(
-                columns: [
-                    GridItem(.flexible(), spacing: DesignSystem.Spacing.md),
-                    GridItem(.flexible(), spacing: DesignSystem.Spacing.md),
-                ],
-                spacing: DesignSystem.Spacing.md
-            ) {
+            SummaryGrid(minimum: 118, spacing: 10) {
                 MetricValueView(
                     title: "privacy.portable_archive.restore_flow.summary.activities",
                     value: formattedCount(inspection.content.activityRecordCount),
@@ -1864,7 +1857,7 @@ private struct PortableArchiveRestoreSheet: View {
                     title: "privacy.portable_archive.restore_flow.summary.reviews",
                     value: formattedCount(inspection.content.completedReviewCount),
                     systemImage: "checkmark.circle",
-                    tone: .success
+                    tone: .info
                 )
                 .accessibilityIdentifier("privacy.portableArchive.restoreFlow.summary.reviews")
 
@@ -1872,27 +1865,20 @@ private struct PortableArchiveRestoreSheet: View {
                     title: "privacy.portable_archive.restore_flow.summary.notes",
                     value: formattedCount(inspection.content.noteCount),
                     systemImage: "note.text",
-                    tone: .warning
+                    tone: .neutral
                 )
                 .accessibilityIdentifier("privacy.portableArchive.restoreFlow.summary.notes")
             }
         }
-        .padding(DesignSystem.Spacing.lg)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.lg)
-                .fill(DesignSystem.StatusTone.success.color.opacity(0.06))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.lg)
-                .stroke(DesignSystem.StatusTone.success.color.opacity(0.18), lineWidth: 1)
-        )
+        .padding(12)
+        .background(DesignSystem.Colors.inset, in: RoundedRectangle(cornerRadius: 12))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("privacy.portableArchive.restoreFlow.summary")
         .accessibilityFocused($accessibilityFocus, equals: .summary)
     }
 
     private var replacementImpact: some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
+        VStack(alignment: .leading, spacing: 9) {
             Label(
                 "privacy.portable_archive.restore_flow.impact.title",
                 systemImage: "exclamationmark.triangle.fill"
@@ -1917,7 +1903,7 @@ private struct PortableArchiveRestoreSheet: View {
                     "privacy.portableArchive.restoreFlow.acknowledgement"
                 )
         }
-        .padding(DesignSystem.Spacing.lg)
+        .padding(12)
         .background(
             RoundedRectangle(cornerRadius: DesignSystem.Radius.lg)
                 .fill(DesignSystem.StatusTone.warning.color.opacity(0.06))

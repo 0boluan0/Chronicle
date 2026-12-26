@@ -2522,19 +2522,18 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["privacy.guardrails"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["privacy.guardrails.mode"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["privacy.guardrails.export"].waitForExistence(timeout: 5))
-        preferencesScroll.scroll(byDeltaX: 0, deltaY: -160)
         XCTAssertTrue(
             app.descendants(matching: .any)["privacy.guardrails.support"]
                 .waitForExistence(timeout: 5)
         )
         let windowTitleSearch = app.textFields["privacy.windowTitles.search"]
-        XCTAssertTrue(scroll(preferencesScroll, to: windowTitleSearch, deltaY: -160))
+        XCTAssertTrue(revealControl(windowTitleSearch, in: preferencesScroll))
         XCTAssertTrue(app.descendants(matching: .any)["privacy.capture.header"].exists)
         XCTAssertTrue(app.descendants(matching: .any)["privacy.windowTitles.editor"].exists)
-        XCTAssertTrue(scroll(
-            preferencesScroll,
-            to: app.descendants(matching: .any)["privacy.windowTitles.add"]
-        ))
+        let addTitleApp = app.buttons["privacy.windowTitles.add"]
+        XCTAssertTrue(revealControl(addTitleApp, in: preferencesScroll), addTitleApp.debugDescription)
+        XCTAssertTrue(addTitleApp.isEnabled)
+        XCTAssertTrue(windowTitleSearch.isHittable)
         replaceText("Safari", in: windowTitleSearch, app: app)
         let clearWindowTitleSearch = app.buttons["privacy.windowTitles.clearSearch"]
         XCTAssertTrue(clearWindowTitleSearch.waitForExistence(timeout: 5))
@@ -2648,9 +2647,12 @@ final class ChronicleUITests: XCTestCase {
         let restoreAcknowledgement = app.checkBoxes[
             "privacy.portableArchive.restoreFlow.acknowledgement"
         ]
-        XCTAssertTrue(scroll(previewScroll, to: restoreAcknowledgement, deltaY: -200))
+        XCTAssertTrue(revealControl(restoreAcknowledgement, in: previewScroll),
+                      "The acknowledgement must be reachable above the fixed footer.")
+        XCTAssertFalse(controlIsOn(restoreAcknowledgement))
+        recordWindow(app, "39-restore")
         clickElement(restoreAcknowledgement, in: app)
-        XCTAssertTrue(waitUntil(timeout: 5) { commitRestore.isEnabled })
+        XCTAssertTrue(waitUntil(timeout: 5) { controlIsOn(restoreAcknowledgement) && commitRestore.isEnabled })
         XCTAssertEqual(
             commitRestore.label,
             surfaceLabel(
@@ -3826,6 +3828,25 @@ final class ChronicleUITests: XCTestCase {
 
     private func hasKeyboardFocus(_ element: XCUIElement) -> Bool {
         element.value(forKey: "hasKeyboardFocus") as? Bool == true
+    }
+
+    // On macOS an offscreen control behind a sheet's fixed footer may report
+    // isHittable. Keep its center in the actual viewport before interacting.
+    private func revealControl(_ element: XCUIElement, in scrollView: XCUIElement) -> Bool {
+        for _ in 0..<8 {
+            guard element.exists else {
+                scrollView.scroll(byDeltaX: 0, deltaY: -150)
+                continue
+            }
+            let viewport = scrollView.frame.insetBy(dx: 2, dy: 12)
+            let frame = element.frame
+            if !frame.isEmpty && viewport.contains(CGPoint(x: frame.midX, y: frame.midY)) {
+                // Wait for hit testing to settle without scrolling a visible row away.
+                return waitUntil(timeout: 6) { element.isHittable }
+            }
+            scrollView.scroll(byDeltaX: 0, deltaY: frame.midY < viewport.midY ? 150 : -150)
+        }
+        return false
     }
 
     private func scroll(

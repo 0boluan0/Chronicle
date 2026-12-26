@@ -69,36 +69,21 @@ struct StatusBannerView: View {
     var body: some View {
         Group {
             if let status {
-                RowSurface(tone: tone(for: status), isHovering: false) {
-                    HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-                        IconWell(
-                            systemImage: iconName(for: status),
-                            tone: tone(for: status),
-                            accessibilityLabel: L(titleKey(for: status))
-                        )
-                        .frame(width: 34, height: 34)
-
-                        VStack(alignment: .leading, spacing: 3) {
-                            StatusPill(
-                                L(titleKey(for: status)),
-                                systemImage: iconName(for: status),
-                                tone: tone(for: status)
-                            )
-
-                            Text(status.text)
-                                .font(DesignSystem.Typography.caption)
-                                .foregroundColor(DesignSystem.Colors.secondaryText)
-                                .lineLimit(messageLineLimit(for: status))
-                                .fixedSize(horizontal: false, vertical: true)
-                                .textSelection(.enabled)
-                                .help(status.text)
-                        }
+                let color = tone(for: status).color
+                HStack(alignment: .firstTextBaseline, spacing: 9) {
+                    Image(systemName: iconName(for: status))
+                        .foregroundStyle(color)
+                        .accessibilityHidden(true)
+                    Text(status.text)
+                        .font(.body)
+                        .foregroundStyle(status.isError ? DesignSystem.Colors.primaryText : color)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
-
-                        Spacer(minLength: 0)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(color.opacity(0.075), in: RoundedRectangle(cornerRadius: 10))
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("\(L(titleKey(for: status))). \(status.text)")
                 .accessibilityIdentifier(accessibilityIdentifier ?? "")
@@ -130,10 +115,6 @@ struct StatusBannerView: View {
         case .progress: .info
         case .error: .critical
         }
-    }
-
-    private func messageLineLimit(for status: StatusMessage) -> Int {
-        status.isError ? 5 : 3
     }
 
     private func announce(_ status: StatusMessage?) {

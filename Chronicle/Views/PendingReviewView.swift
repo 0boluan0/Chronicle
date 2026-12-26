@@ -2211,6 +2211,11 @@ private struct PendingReviewBlockRow: View {
         _tagID = State(initialValue: block.tagId)
     }
 
+    private var sourceLabel: String {
+        guard block.source == .manual else { return L("pending_review.source.automatic") }
+        return L(block.evidenceCount == 0 ? "pending_review.evidence.manual" : "pending_review.source.manual")
+    }
+
     var body: some View {
         SectionCard {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
@@ -2247,9 +2252,7 @@ private struct PendingReviewBlockRow: View {
 
                             HStack(spacing: 8) {
                                 Label(
-                                    block.source == .manual
-                                        ? L("pending_review.source.manual")
-                                        : L("pending_review.source.automatic"),
+                                    sourceLabel,
                                     systemImage: block.source == .manual ? "person.fill" : "sparkles"
                                 )
                                 .font(DesignSystem.Typography.caption)
@@ -2276,7 +2279,8 @@ private struct PendingReviewBlockRow: View {
                                 Text(tag.name).tag(Optional(tag.id))
                             }
                         }
-                        .frame(width: 170)
+                        .labelsHidden()
+                        .frame(width: 156)
                         .disabled(isSaving || semanticEditingDisabled)
                         .accessibilityIdentifier("workBlock.\(block.id).tag")
 
@@ -2342,10 +2346,6 @@ private struct PendingReviewBlockRow: View {
                         block: block,
                         evidenceRevision: evidenceRevision
                     )
-                } else {
-                    Label("pending_review.evidence.manual", systemImage: "person.crop.circle")
-                        .font(DesignSystem.Typography.caption)
-                        .foregroundStyle(DesignSystem.Colors.secondaryText)
                 }
             }
         }
