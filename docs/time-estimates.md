@@ -52,6 +52,8 @@ If a readable title recurs, **Remember this app and window title** saves a local
 
 ## Weekly report notes
 
+Overview and Weekly notes use the first day of the week configured on your Mac. Weekly Summary in Export uses Monday through Sunday. Compare the dates on the two previews before comparing totals.
+
 Choose **Week → Weekly notes**. The preview groups recorded time by subject and day. A day with just email still has a routine work total. Enable **Include leisure, idle and unclassified time** for a personal log. Both formats omit raw titles and journal notes. Course, project and app names can still be sensitive. Review the preview before copying it to the system clipboard. Add your own outcomes and decisions before sharing it.
 
 The separate journal can include manual or offline work. Completing a review freezes its work blocks and notes. The overview continues to count retained Mac records only. Deleting source records removes their time from this estimate, even when a reviewed snapshot survives.

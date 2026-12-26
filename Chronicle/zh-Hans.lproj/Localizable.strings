@@ -1893,7 +1893,7 @@
 "reports.weekly.generate_this" = "保存本周";
 "reports.weekly.copy_selected" = "复制 Markdown";
 "reports.weekly.actions.title" = "保存每周总结";
-"reports.weekly.actions.detail" = "预览和复制使用所选周。“保存本周”只保存当前周的总结。";
+"reports.weekly.actions.detail" = "每周总结从周一算到周日。预览和复制使用所选周，点“保存本周”则使用当前周。";
 "reports.weekly.actions.status" = "所选周：%@";
 "reports.reselect_folder" = "重新选择…";
 "reports.reselect_hint" = "%@（如需请重新选择文件夹）";
@@ -2040,7 +2040,7 @@
 "apps.filter.uncategorized" = "未分类";
 "apps.filter.untagged" = "未指定";
 "apps.visible_count" = "显示 %d / %d";
-"apps.list.title" = "全部应用";
+"apps.list.title" = "应用列表";
 "apps.load_more.title" = "还有更多应用";
 "apps.load_more.detail" = "已载入 %d 个应用，可以继续载入下一批。";
 "apps.loading.title" = "正在读取应用分类…";

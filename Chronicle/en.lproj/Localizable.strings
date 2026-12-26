@@ -1893,7 +1893,7 @@
 "reports.weekly.generate_this" = "Save This Week";
 "reports.weekly.copy_selected" = "Copy Markdown";
 "reports.weekly.actions.title" = "Save weekly summary";
-"reports.weekly.actions.detail" = "Preview and copy use the selected week. Save This Week always uses the current week.";
+"reports.weekly.actions.detail" = "Summaries run Monday through Sunday. Preview and Copy use the selected week. Save This Week uses the current week.";
 "reports.weekly.actions.status" = "Week: %@";
 "reports.reselect_folder" = "Choose Again…";
 "reports.reselect_hint" = "%@ (re-select folder if needed)";

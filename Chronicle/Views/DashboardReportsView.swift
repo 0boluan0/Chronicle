@@ -10,6 +10,22 @@ import SwiftUI
 
 private let reportsReadableContentWidth: CGFloat = 980
 
+extension ReportKind {
+    /// The saved report uses ISO weeks. Keep its Monday boundary without
+    /// forcing an ISO date format on the reader or changing the Markdown.
+    func periodLabel(for date: Date, timeZone: TimeZone = .autoupdatingCurrent, locale: Locale? = nil) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        if self == .weekly {
+            let iso = Calendar(identifier: .iso8601)
+            calendar.firstWeekday = iso.firstWeekday
+            calendar.minimumDaysInFirstWeek = iso.minimumDaysInFirstWeek
+        }
+        let mode: DateRangeMode = self == .weekly ? .week : .day
+        return mode.displaySubtitle(for: date, calendar: calendar, locale: locale)
+    }
+}
+
 enum ReportsWorkspaceMode: Equatable {
     case formatsAndTemplates
     case reviewReminder
@@ -1379,14 +1395,6 @@ struct ReportsWorkspaceView: View {
         ActionButtonLabel(title, systemImage: systemImage, fillsWidth: false)
     }
 
-    private static var previewDateFormatter: DateFormatter {
-        let formatter = AppLanguageManager.shared.makeDateFormatter()
-        formatter.calendar = .current
-        formatter.timeZone = .current
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter
-    }
-
     private static let blockTimeFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm"
@@ -1566,7 +1574,7 @@ struct ReportsWorkspaceView: View {
     }
 
     private func previewDaily(date: Date) {
-        let day = Self.previewDateFormatter.string(from: date)
+        let day = ReportKind.daily.periodLabel(for: date)
         let requestGeneration = beginPreview(
             kind: .daily,
             date: date,
@@ -1580,7 +1588,7 @@ struct ReportsWorkspaceView: View {
     }
 
     private func previewWeekly(date: Date) {
-        let week = ReportService.weekRangeText(for: date)
+        let week = ReportKind.weekly.periodLabel(for: date)
         let requestGeneration = beginPreview(
             kind: .weekly,
             date: date,
@@ -2451,11 +2459,11 @@ struct ReportsWorkspaceView: View {
     }
 
     private var selectedReportDayText: String {
-        Self.previewDateFormatter.string(from: appState.selectedDate)
+        ReportKind.daily.periodLabel(for: appState.selectedDate)
     }
 
     private var selectedWeeklyReportRangeText: String {
-        ReportService.weekRangeText(for: appState.selectedDate)
+        ReportKind.weekly.periodLabel(for: appState.selectedDate)
     }
 
     private var csvRangeSummary: String {
@@ -2471,8 +2479,8 @@ struct ReportsWorkspaceView: View {
             formatter.setLocalizedDateFormatFromTemplate("yMMMM")
             return formatter.string(from: appState.selectedDate)
         case .custom:
-            let start = Self.previewDateFormatter.string(from: min(customStartDate, customEndDate))
-            let end = Self.previewDateFormatter.string(from: max(customStartDate, customEndDate))
+            let start = ReportKind.daily.periodLabel(for: min(customStartDate, customEndDate))
+            let end = ReportKind.daily.periodLabel(for: max(customStartDate, customEndDate))
             return String(format: L("reports.plan.custom_range"), start, end)
         }
     }

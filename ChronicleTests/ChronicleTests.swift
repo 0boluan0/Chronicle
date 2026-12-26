@@ -1136,6 +1136,21 @@ final class ChronicleTests: XCTestCase {
                 let week = DateRangeMode.week.displaySubtitle(for: date, calendar: calendar, locale: locale)
                 let month = language == "en" ? "Dec" : "12月"
                 XCTAssertTrue(week.contains(month), week)
+                let reportWeek = ReportKind.weekly.periodLabel(for: date, timeZone: calendar.timeZone, locale: locale)
+                XCTAssertTrue(reportWeek.contains(month), reportWeek)
+                let weekNumbers = reportWeek.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+                XCTAssertTrue(weekNumbers.contains(14) && weekNumbers.contains(20), reportWeek)
+                let reportDay = ReportKind.daily.periodLabel(for: date, timeZone: calendar.timeZone, locale: locale)
+                XCTAssertTrue(reportDay.contains(month) && reportDay.contains("16"), reportDay)
+
+                // Sunday still belongs to the ISO week that started in December.
+                let sunday = try XCTUnwrap(calendar.date(from: DateComponents(year: 2027, month: 1, day: 3)))
+                let crossing = ReportKind.weekly.periodLabel(for: sunday, timeZone: calendar.timeZone, locale: locale)
+                XCTAssertTrue(crossing.contains("2026") && crossing.contains("2027"), crossing)
+                let boundaryNumbers = crossing.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+                XCTAssertTrue(crossing.contains(month), crossing)
+                XCTAssertTrue(boundaryNumbers.contains(28) && boundaryNumbers.contains(3), crossing)
+
                 let formatter = AppLanguageLocale.activityIntervalFormatter(locale: locale)
                 formatter.timeZone = calendar.timeZone
                 let range = formatter.string(from: date, to: date.addingTimeInterval(3600))

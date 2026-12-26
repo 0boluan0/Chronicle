@@ -54,6 +54,8 @@ In the main window, press **⌘0** for Overview. Select a total, bar or subject 
 2. **Choose what to record.** App names and timing are enough to start. To tell two courses in the same browser apart, add trusted apps in **Settings → Privacy**. Enable **Record window titles for selected apps**, choose **Full title** and grant Accessibility access. Titles can contain private text. **Fingerprint** lets Chronicle recognize a title it has seen before, but it can’t read a new course name.
 3. **Check your time when you like.** Click the Chronicle icon in the menu bar for today’s study total. Open **Overview** to explore a day, week, month or year. **Week → Weekly notes** gives you a breakdown by subject and day. It leaves out raw window titles and personal notes. Check course, project and app names before sharing.
 
+**Which week?** Overview follows your Mac’s first day of the week. A Weekly Summary in Export always covers Monday through Sunday. Check the dates above the preview when comparing them.
+
 **Stepping away?** By default the first five minutes without input can still count toward the current app. Media playback and keep-active rules may extend that time. Lock your Mac or pause recording to end the interval immediately. A short pause followed by a return to the same study document can count as reading. You can turn this off under **How the totals work**.
 
 **Working offline?** Use **Add Offline Time** and organize those sessions with your notes in **Pending Review**. The automatic totals in Overview count only recorded Mac activity. Gaps stay blank.

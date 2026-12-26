@@ -205,7 +205,7 @@ final class ChronicleUITests: XCTestCase {
 
         XCTAssertTrue(app.staticTexts[surfaceLabel(english: "App defaults", simplifiedChinese: "应用的默认分类")].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts[surfaceLabel(english: "No apps awaiting a category", simplifiedChinese: "当前没有待分类的应用")].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts[surfaceLabel(english: "App list", simplifiedChinese: "全部应用")].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts[surfaceLabel(english: "App list", simplifiedChinese: "应用列表")].waitForExistence(timeout: 5))
         XCTAssertFalse(app.descendants(matching: .any)["appMappings.path"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["appMappings.impactStrip"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["appMappings.impact.future"].exists)
@@ -2208,7 +2208,18 @@ final class ChronicleUITests: XCTestCase {
             XCTAssertTrue(save.isHittable && app.buttons["reports.preview.copy"].isHittable)
             let period = app.staticTexts["reports.preview.period"]
             XCTAssertTrue(period.waitForExistence(timeout: 5))
-            XCTAssertEqual(accessibilityText(period).contains(" ~ "), kind == "weekly")
+            // Compare the localized period with the actual ISO dates from the template.
+            let datePattern = try NSRegularExpression(pattern: #"\b\d{4}-\d{2}-\d{2}\b"#)
+            let ranges = datePattern.matches(in: renderedHeading, range: NSRange(renderedHeading.startIndex..., in: renderedHeading))
+            let dates = Set(ranges.compactMap { Range($0.range, in: renderedHeading).map { String(renderedHeading[$0]) } })
+            XCTAssertEqual(dates.count, kind == "weekly" ? 2 : 1, renderedHeading)
+            let periodText = accessibilityText(period)
+            let numbers = Set(periodText.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) })
+            for date in dates {
+                XCTAssertTrue(numbers.contains(try XCTUnwrap(Int(date.prefix(4)))), periodText)
+                XCTAssertTrue(numbers.contains(try XCTUnwrap(Int(date.suffix(2)))), periodText)
+            }
+            XCTAssertFalse(periodText.contains(" ~ "), periodText)
             recordWindow(app, kind == "daily" ? "43-log-preview" : "44-week-preview")
             clickElement(app.buttons["reports.preview.close"], in: app)
             XCTAssertTrue(waitUntil(timeout: 5) { !document.exists })
