@@ -1,16 +1,111 @@
 import SwiftUI
 
 extension TimeKind {
+    // Idle stays pale to separate it from unclassified activity. Its edge
+    // remains legible on paper even without Increase Contrast.
+    @MainActor var chartEdge: Color { self == .idle ? DesignSystem.Colors.mutedText : tint }
+
     @MainActor var tint: Color {
         switch self {
         case .study: return DesignSystem.Colors.adaptive(0x416ADB, 0x86A8FF)
         case .project: return DesignSystem.Colors.adaptive(0x248D84, 0x58C3B6)
         case .practice: return DesignSystem.Colors.adaptive(0x876BC2, 0xB89BEF)
-        case .light: return DesignSystem.Colors.adaptive(0xD58B36, 0xF0AF5D)
+        case .light: return DesignSystem.Colors.adaptive(0xC67B27, 0xF0AF5D)
         case .leisure: return DesignSystem.Colors.adaptive(0xD27266, 0xF18C82)
         case .other: return DesignSystem.Colors.adaptive(0x8492A9, 0x8997AC)
-        case .idle: return DesignSystem.Colors.adaptive(0xCDD4DF, 0x596278)
+        case .idle: return DesignSystem.Colors.adaptive(0xC4CEDD, 0x636E86)
         }
+    }
+}
+
+/// Use the same marks in the chart, subject bars, record list and legend.
+/// The macOS setting keeps the regular appearance clean for everyone else.
+struct TimeKindFill: View {
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
+    @Environment(\.colorSchemeContrast) private var contrast
+    let kind: TimeKind
+
+    var body: some View {
+        Rectangle().fill(kind.tint)
+            .overlay {
+                if differentiate { TimeKindPattern(kind: kind) }
+                if contrast == .increased || differentiate {
+                    Rectangle().strokeBorder(DesignSystem.Colors.primaryText.opacity(0.7), lineWidth: 1)
+                } else if kind == .idle {
+                    Rectangle().strokeBorder(kind.chartEdge, lineWidth: 1)
+                }
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+struct TimeKindMark: View {
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
+    @Environment(\.colorSchemeContrast) private var contrast
+    let kind: TimeKind
+
+    var body: some View {
+        let width: CGFloat = differentiate ? 17 : 9
+        let height: CGFloat = differentiate ? 14 : 9
+        let shape = RoundedRectangle(cornerRadius: differentiate ? 3 : 5)
+        TimeKindFill(kind: kind)
+            .frame(width: width, height: height)
+            .clipShape(shape)
+            .overlay {
+                if contrast == .increased || differentiate {
+                    shape.strokeBorder(DesignSystem.Colors.primaryText, lineWidth: 1)
+                } else if kind == .idle {
+                    shape.strokeBorder(kind.chartEdge, lineWidth: 1)
+                }
+            }
+    }
+}
+
+struct TimeKindPattern: View {
+    @Environment(\.colorScheme) private var scheme
+    let kind: TimeKind
+
+    var body: some View {
+        Canvas { context, size in
+            guard kind != .study, size.width > 0, size.height > 0 else { return }
+            let ink: Color = scheme == .dark || kind == .idle ? .black : .white
+            let pitch: CGFloat = 6
+            var marks = Path()
+            switch kind {
+            case .study:
+                break // Solid
+            case .practice:
+                for y in stride(from: 2.5, to: size.height, by: pitch) {
+                    for x in stride(from: 2.5, to: size.width, by: pitch) {
+                        marks.addEllipse(in: CGRect(x: x - 1.1, y: y - 1.1, width: 2.2, height: 2.2))
+                    }
+                }
+                context.fill(marks, with: .color(ink.opacity(0.9)))
+                return
+            case .light, .leisure, .other:
+                if kind != .leisure {
+                    for x in stride(from: 3, to: size.width, by: pitch) {
+                        marks.move(to: CGPoint(x: x, y: 0))
+                        marks.addLine(to: CGPoint(x: x, y: size.height))
+                    }
+                }
+                if kind != .light {
+                    for y in stride(from: 3, to: size.height, by: pitch) {
+                        marks.move(to: CGPoint(x: 0, y: y))
+                        marks.addLine(to: CGPoint(x: size.width, y: y))
+                    }
+                }
+            case .project, .idle:
+                let rising = kind == .project
+                for x in stride(from: -size.height, to: size.width, by: pitch) {
+                    marks.move(to: CGPoint(x: x, y: rising ? size.height : 0))
+                    marks.addLine(to: CGPoint(x: x + size.height, y: rising ? 0 : size.height))
+                }
+            }
+            context.stroke(marks, with: .color(ink.opacity(0.8)), lineWidth: 1.3)
+        }
+        .clipped()
+        .allowsHitTesting(false)
     }
 }
 

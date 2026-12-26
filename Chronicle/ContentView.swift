@@ -896,14 +896,10 @@ struct ContentView: View {
 
     private func formattedDuration(_ rawSeconds: Int64) -> String {
         switch PopoverDurationPresentation.resolve(rawSeconds) {
-        case .zero:
-            return String(format: L("popover.controller.duration.minutes"), 0)
         case .lessThanMinute:
             return L("popover.controller.duration.less_than_minute")
-        case .minutes(let minutes):
-            return String(format: L("popover.controller.duration.minutes"), minutes)
-        case .hoursMinutes:
-            return TimeText.duration(rawSeconds, compact: true)
+        case .zero, .minutes, .hoursMinutes:
+            return TimeText.duration(max(0, rawSeconds), compact: true)
         }
     }
 

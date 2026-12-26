@@ -523,7 +523,8 @@ struct TaggingSetupWizardView: View {
             self.suggestions = self.buildSuggestions(mappings: mappings, activities: activities)
             self.loadedRange = requestedRange
             self.loadErrorMessage = nil
-            self.statusMessage = String(format: L("wizard.loaded"), self.suggestions.count)
+            // The list has its own empty state. Avoid announcing a second success for zero items.
+            self.statusMessage = self.suggestions.isEmpty ? nil : String(format: L("wizard.loaded"), self.suggestions.count)
             self.statusIsError = false
         }
     }

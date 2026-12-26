@@ -84,7 +84,7 @@ struct TagsPreferencesView: View {
         PreferencesPageLayout(
             titleKey: "preferences.tags",
             descriptionKey: "preferences.tags.description",
-            statusText: L(setupStage.statusKey),
+            statusText: setupStage == .ready ? nil : L(setupStage.statusKey),
             statusSystemImage: setupStage.statusIcon,
             tone: setupStage.tone
         ) {

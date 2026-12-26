@@ -220,17 +220,26 @@ struct TagsManagementView: View {
                     HStack(spacing: 7) {
                         Circle().fill(item.color).frame(width: 9, height: 9)
                             .overlay { Circle().strokeBorder(.primary.opacity(0.12), lineWidth: 0.5) }
-                        Text(item.name)
-                            .font(.body)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .foregroundStyle(DesignSystem.Colors.primaryText)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(item.displayName)
+                                .font(.body)
+                                .foregroundStyle(DesignSystem.Colors.primaryText)
+                            if item.displayName != item.name {
+                                Text(item.name)
+                                    .font(DesignSystem.Typography.caption)
+                                    .foregroundStyle(DesignSystem.Colors.secondaryText)
+                            }
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
                         if !item.isReady {
                             Image(systemName: "plus.circle")
                                 .foregroundStyle(DesignSystem.Colors.caution)
                         }
                     }
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(item.accessibilityLabel)
+                    .accessibilityLabel(item.displayName == item.name
+                        ? item.accessibilityLabel
+                        : "\(item.displayName), \(item.accessibilityLabel)")
                 }
             }
             .accessibilityElement(children: .contain)
@@ -726,6 +735,24 @@ private struct StarterCategoryPreviewItem: Identifiable {
         name.lowercased()
     }
 
+    // The English preset name is also the identifier used in existing logs and rules.
+    var displayName: String {
+        switch name {
+        case "Coding": L("tags.preset.coding")
+        case "Study/Research": L("tags.preset.study")
+        case "Communication": L("tags.preset.communication")
+        case "Meetings": L("tags.preset.meetings")
+        case "Writing": L("tags.preset.writing")
+        case "Reading": L("tags.preset.reading")
+        case "Entertainment": L("tags.preset.entertainment")
+        case "Finance": L("tags.preset.finance")
+        case "Utilities": L("tags.preset.utilities")
+        case "System": L("tags.preset.system")
+        case "Uncategorized": L("tags.preset.uncategorized")
+        default: name
+        }
+    }
+
     var color: Color {
         Color(hex: colorHex) ?? DesignSystem.StatusTone.neutral.color
     }
@@ -793,33 +820,35 @@ struct RulesManagementView: View {
 
     private var rulesReviewCard: some View {
         SectionCard(title: "rules.review.title") {
-            SummaryGrid(minimum: 110, spacing: 12) {
-                MetricValueView(
-                    title: "rules.summary.active",
-                    value: "\(enabledRuleCount)",
-                    systemImage: "bolt.fill",
-                    tone: enabledRuleCount == 0 ? .neutral : .info
-                )
-                MetricValueView(
-                    title: "rules.summary.paused",
-                    value: "\(disabledRuleCount)",
-                    systemImage: "pause.circle",
-                    tone: disabledRuleCount == 0 ? .neutral : .warning
-                )
-                MetricValueView(
-                    title: "rules.summary.suggestions",
-                    value: "\(ruleSuggestions.count)",
-                    systemImage: "sparkles",
-                    tone: ruleSuggestions.isEmpty ? .neutral : .info
-                )
-                MetricValueView(
-                    title: "rules.summary.scoped",
-                    value: "\(scopedRuleCount)",
-                    systemImage: "app.connected.to.app.below.fill",
-                    tone: scopedRuleCount == 0 ? .neutral : .info
-                )
+            if rulesReviewState != .empty {
+                SummaryGrid(minimum: 110, spacing: 12) {
+                    MetricValueView(
+                        title: "rules.summary.active",
+                        value: "\(enabledRuleCount)",
+                        systemImage: "bolt.fill",
+                        tone: enabledRuleCount == 0 ? .neutral : .info
+                    )
+                    MetricValueView(
+                        title: "rules.summary.paused",
+                        value: "\(disabledRuleCount)",
+                        systemImage: "pause.circle",
+                        tone: disabledRuleCount == 0 ? .neutral : .warning
+                    )
+                    MetricValueView(
+                        title: "rules.summary.suggestions",
+                        value: "\(ruleSuggestions.count)",
+                        systemImage: "sparkles",
+                        tone: ruleSuggestions.isEmpty ? .neutral : .info
+                    )
+                    MetricValueView(
+                        title: "rules.summary.scoped",
+                        value: "\(scopedRuleCount)",
+                        systemImage: "app.connected.to.app.below.fill",
+                        tone: scopedRuleCount == 0 ? .neutral : .info
+                    )
+                }
+                Divider()
             }
-            Divider()
             PreferenceLabel(icon: rulesReviewIconName, title: LocalizedStringKey(rulesReviewHeadlineKey),
                             detail: LocalizedStringKey(rulesReviewDetailKey), tone: rulesReviewTone)
             rulesReviewActions
@@ -827,9 +856,15 @@ struct RulesManagementView: View {
     }
 
     private var rulesReviewActions: some View {
-        ActionButtonGrid(minimumItemWidth: 150) {
-            primaryRulesReviewAction
-            secondaryRulesReviewActions
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                primaryRulesReviewAction
+                secondaryRulesReviewActions
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                primaryRulesReviewAction
+                secondaryRulesReviewActions
+            }
         }
     }
 
@@ -845,7 +880,6 @@ struct RulesManagementView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(DesignSystem.Colors.accentSkyBlue)
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .disabled(isCreatingSuggestedRule)
                 .accessibilityIdentifier("rules.review.acceptTopSuggestion")
             }
@@ -857,7 +891,6 @@ struct RulesManagementView: View {
             }
             .buttonStyle(.borderedProminent)
             .tint(DesignSystem.Colors.accentSkyBlue)
-            .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("rules.review.createFirst")
         case .paused:
             Button {
@@ -867,7 +900,6 @@ struct RulesManagementView: View {
             }
             .buttonStyle(.borderedProminent)
             .tint(DesignSystem.Colors.accentSkyBlue)
-            .frame(maxWidth: .infinity, alignment: .leading)
             .disabled(isRecomputingTags)
             .accessibilityIdentifier("rules.review.recompute")
         case .ready:
@@ -878,7 +910,6 @@ struct RulesManagementView: View {
             }
             .buttonStyle(.borderedProminent)
             .tint(DesignSystem.Colors.accentSkyBlue)
-            .frame(maxWidth: .infinity, alignment: .leading)
             .disabled(isRecomputingTags)
             .accessibilityIdentifier("rules.review.applyNow")
         }
@@ -893,7 +924,6 @@ struct RulesManagementView: View {
                 tagsRulesActionLabel(L("rules.review.create_custom"), systemImage: "plus")
             }
             .buttonStyle(.bordered)
-            .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("rules.review.createCustom")
         }
 
@@ -905,7 +935,6 @@ struct RulesManagementView: View {
             }
             .buttonStyle(.bordered)
             .disabled(isLoadingSuggestions)
-            .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("rules.review.refresh")
         }
     }
@@ -1010,7 +1039,7 @@ struct RulesManagementView: View {
     }
 
     private var rulesList: some View {
-        SectionCard(title: "rules.library.title") {
+        SectionCard(title: rules.isEmpty ? "rules.library.order" : "rules.library.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
                 HStack(alignment: .center, spacing: DesignSystem.Spacing.md) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -1033,14 +1062,7 @@ struct RulesManagementView: View {
                     .disabled(isRecomputingTags)
                 }
 
-                if rules.isEmpty {
-                    EmptyStateView(
-                        title: L("rules.empty.title"),
-                        subtitle: L("rules.empty.subtitle"),
-                        systemImage: "wand.and.stars",
-                        tone: .info
-                    )
-                } else {
+                if !rules.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
                         ForEach(rules) { rule in
                             RuleEditorRow(
@@ -1359,7 +1381,9 @@ struct RulesManagementView: View {
     private var suggestedRulesSection: some View {
         SectionCard(title: "rules.suggestions.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                suggestedRulesHeader
+                if !ruleSuggestions.isEmpty {
+                    suggestedRulesHeader
+                }
 
                 if isLoadingSuggestions {
                     HStack(spacing: 8) {
@@ -1500,32 +1524,17 @@ struct RulesManagementView: View {
     }
 
     private var ruleSuggestionsEmptyState: some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-            EmptyStateView(
-                title: L("rules.suggestions.empty"),
-                subtitle: L("rules.suggestions.empty_hint"),
-                systemImage: "sparkles",
-                tone: .info
-            )
-
+        AdaptiveRow(leadingWidth: 200) {
+            PreferenceLabel(icon: "sparkles", title: "rules.suggestions.empty", detail: "rules.suggestions.empty_hint")
             Button {
                 AppWindowRouter.shared.open(.settings(.tagWizard))
             } label: {
                 tagsRulesActionLabel(L("rules.suggestions.empty.review_apps"), systemImage: "rectangle.grid.1x2")
             }
-            .buttonStyle(.borderedProminent)
-            .tint(DesignSystem.Colors.accentSkyBlue)
+            .buttonStyle(.bordered)
             .accessibilityIdentifier("rules.suggestions.empty.reviewApps")
         }
-        .padding(DesignSystem.Spacing.md)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .fill(DesignSystem.StatusTone.info.color.opacity(0.05))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .stroke(DesignSystem.StatusTone.info.color.opacity(0.12), lineWidth: 1)
-        )
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("rules.suggestions.emptyState")
     }
 

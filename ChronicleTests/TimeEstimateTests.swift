@@ -278,6 +278,87 @@ extension TimeEstimateTests {
 extension TimeEstimateTests {
     /// Render the real overview without ordering a window on screen or sending input.
     @MainActor
+    func testChartDescriptionsAccountForEveryVisibleSegmentAndDistinguishMissingTime() throws {
+        let language = AppLanguageManager.shared
+        let saved = language.currentLanguage
+        defer { language.currentLanguage = saved }
+        let date = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 4, day: 14)))
+        let start = DateRangeMode.day.bounds(for: date).start
+        let data = TimeEstimate.calculate(activities: [
+            row(1, start, start + 1_200, "Mail"),
+            row(2, start + 1_200, start + 1_800, "Idle", idle: true),
+            row(3, start + 3_600, start + 4_800, "Safari", "ST447"),
+            row(4, start + 4_800, start + 5_700, "Mail")
+        ], tags: [], start: start, end: start + 3 * 3_600)
+        for id in ["en", "zh-Hans"] {
+            language.currentLanguage = id
+            let chart = TimeTrend(data: data, mode: .day, plotHeight: 98, drill: { _ in })
+            let observed = L("time.observed")
+            let invested = L("time.invested")
+            let routine = chart.tooltip(0)
+            let routineRecorded = "\(observed) \(TimeText.duration(1_800, compact: true))"
+            XCTAssertTrue(routine.split(separator: "\n").first?.contains(routineRecorded) == true, routine)
+            XCTAssertTrue(routine.contains(TimeText.kind(.light)))
+            XCTAssertTrue(routine.contains(TimeText.kind(.idle)))
+            XCTAssertFalse(routine.contains(invested))
+            let mixed = chart.tooltip(1)
+            let mixedRecorded = "\(observed) \(TimeText.duration(2_100, compact: true))"
+            XCTAssertTrue(mixed.split(separator: "\n").first?.contains(mixedRecorded) == true, mixed)
+            XCTAssertTrue(mixed.contains("\(invested) \(TimeText.duration(1_200, compact: true))"), mixed)
+            XCTAssertTrue(chart.tooltip(2).contains(L("time.range.noData")))
+        }
+    }
+
+    @MainActor
+    func testLabelsAndChartMarksRemainLegibleInBothAppearances() throws {
+        typealias Colors = DesignSystem.Colors
+        func luminance(_ color: Color) -> CGFloat {
+            guard let rgb = NSColor(color).usingColorSpace(.sRGB) else {
+                XCTFail("Expected a resolved sRGB color")
+                return 0
+            }
+            func linear(_ component: CGFloat) -> CGFloat {
+                component <= 0.04045 ? component / 12.92 : pow((component + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear(rgb.redComponent) + 0.7152 * linear(rgb.greenComponent)
+                + 0.0722 * linear(rgb.blueComponent)
+        }
+        func contrast(_ a: Color, _ b: Color) -> CGFloat {
+            let x = luminance(a), y = luminance(b)
+            return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+        }
+        for dark in [false, true] {
+            let appearance = try XCTUnwrap(NSAppearance(named: dark ? .darkAqua : .aqua))
+            appearance.performAsCurrentDrawingAppearance {
+                for surface in [Colors.paper, Colors.inset, Colors.background, Colors.cardBackground, Colors.accentWash] {
+                    for label in [Colors.primaryText, Colors.secondaryText, Colors.mutedText, Colors.accentSkyBlue,
+                                  Colors.positive, Colors.caution, Colors.danger] {
+                        XCTAssertGreaterThanOrEqual(contrast(label, surface), 4.5, "\(label) on \(surface)")
+                    }
+                }
+                for kind in TimeKind.allCases {
+                    XCTAssertGreaterThanOrEqual(contrast(kind.chartEdge, Colors.paper), 3, kind.rawValue)
+                }
+            }
+            let key = HStack(spacing: 10) {
+                ForEach(TimeKind.allCases) { kind in
+                    VStack {
+                        kind.tint.overlay { TimeKindPattern(kind: kind) }
+                            .frame(width: 44, height: 50)
+                        Text(kind.rawValue).font(DesignSystem.Typography.caption)
+                            .foregroundStyle(Colors.primaryText)
+                    }
+                    .frame(width: 68)
+                }
+            }
+            .padding(10)
+            .background(Colors.paper)
+            .environment(\.colorScheme, dark ? .dark : .light)
+            try capture(key, name: dark ? "key-dark" : "key-light", dark: dark, width: 556, heights: 80...120)
+        }
+    }
+
+    @MainActor
     func testTimeOverviewFitsNarrowAndWideWindowsInBothLanguages() throws {
         let language = AppLanguageManager.shared
         let saved = language.currentLanguage

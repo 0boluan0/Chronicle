@@ -92,8 +92,7 @@ struct TimeTrend: View {
                 VStack(spacing: 0) {
                     ForEach(TimeKind.allCases.reversed()) { kind in
                         if let seconds = bucket.byKind[kind], seconds > 0 {
-                            Rectangle()
-                                .fill(kind.tint)
+                            TimeKindFill(kind: kind)
                                 .frame(height: plotHeight * CGFloat(seconds) / CGFloat(peak))
                         }
                     }
@@ -126,7 +125,7 @@ struct TimeTrend: View {
         .onHover { inside in
             if inside { hovered = bucket.date } else if hovered == bucket.date { hovered = nil }
         }
-        .accessibilityLabel(label(index))
+        .accessibilityLabel(tooltip(index))
         .accessibilityIdentifier("time.bucket.\(index)")
         .help(tooltip(index))
     }
@@ -150,15 +149,19 @@ struct TimeTrend: View {
     private func label(_ index: Int) -> String {
         let value = buckets[index]
         let text = value.observed > 0
-            ? "\(L("time.invested")) \(TimeText.duration(value.invested, compact: true))"
+            ? "\(L("time.observed")) \(TimeText.duration(value.observed, compact: true))"
             : L("time.range.noData")
         return "\(fullLabels[index])  ·  \(text)"
     }
 
-    private func tooltip(_ index: Int) -> String {
+    func tooltip(_ index: Int) -> String {
+        let bucket = buckets[index]
         var lines = [label(index)]
+        if bucket.invested > 0 && bucket.invested < bucket.observed {
+            lines.append("\(L("time.invested")) \(TimeText.duration(bucket.invested, compact: true))")
+        }
         for kind in TimeKind.allCases {
-            if let seconds = buckets[index].byKind[kind], seconds > 0 {
+            if let seconds = bucket.byKind[kind], seconds > 0 {
                 lines.append("\(TimeText.kind(kind))   \(TimeText.duration(seconds, compact: true))")
             }
         }

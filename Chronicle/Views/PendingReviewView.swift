@@ -689,18 +689,20 @@ struct PendingReviewView: View {
                     .disabled(reviewEditingDisabled || hasUncommittedBlockEdits)
                     .accessibilityIdentifier("pendingReview.refresh")
 
-                    Button {
-                        presentManualBlockSheet()
-                    } label: {
-                        Label("pending_review.manual.add", systemImage: "plus")
+                    if inbox?.isEmpty != true {
+                        Button {
+                            presentManualBlockSheet()
+                        } label: {
+                            Label("pending_review.manual.add", systemImage: "plus")
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(
+                            reviewEditingDisabled
+                                || isRepairingPendingOverlap
+                                || hasUncommittedBlockEdits
+                        )
+                        .accessibilityIdentifier("pendingReview.addManualBlock")
                     }
-                    .buttonStyle(.bordered)
-                    .disabled(
-                        reviewEditingDisabled
-                            || isRepairingPendingOverlap
-                            || hasUncommittedBlockEdits
-                    )
-                    .accessibilityIdentifier("pendingReview.addManualBlock")
                 }
             }
 
@@ -1083,7 +1085,9 @@ struct PendingReviewView: View {
                 Text(group.title)
                     .font(DesignSystem.Typography.panelTitle)
                     .accessibilityAddTraits(.isHeader)
-                Text(String(format: L("pending_review.day.block_count"), group.blocks.count))
+                Text(String(format: L(group.blocks.count == 1
+                    ? "pending_review.day.single_block"
+                    : "pending_review.day.block_count"), group.blocks.count))
                     .font(DesignSystem.Typography.caption)
                     .foregroundStyle(DesignSystem.Colors.secondaryText)
                 Spacer()

@@ -279,7 +279,7 @@ final class ChronicleUITests: XCTestCase {
             deltaY: -160
         ))
         XCTAssertTrue(app.buttons["quickMarker.starter.question"].exists)
-        XCTAssertTrue(app.staticTexts[surfaceLabel(english: "No recent entries", simplifiedChinese: "还没有最近记录")].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts[surfaceLabel(english: "No recent entries", simplifiedChinese: "暂时没有记录")].waitForExistence(timeout: 5))
         XCTAssertFalse(app.descendants(matching: .any)["quickMarker.recentEmpty.path"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["quickMarker.headerProgress"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["quickMarker.headerStatus"].exists)
@@ -336,7 +336,7 @@ final class ChronicleUITests: XCTestCase {
         let statusMessage = app.descendants(matching: .any)["quickMarker.status.message"]
         XCTAssertTrue(statusMessage.waitForExistence(timeout: 5))
         XCTAssertTrue(statusMessage.isHittable, "Capture feedback must remain visible at the minimum window size.")
-        let savedTitle = surfaceLabel(english: "Captured", simplifiedChinese: "已记录")
+        let savedTitle = surfaceLabel(english: "Saved", simplifiedChinese: "已记录")
         XCTAssertEqual(
             statusMessage.label.components(separatedBy: savedTitle).count - 1,
             1,
@@ -391,7 +391,7 @@ final class ChronicleUITests: XCTestCase {
         recordWindow(app, "10-menu")
         XCTAssertTrue(quickNote.isHittable, "Quick Note must remain on the standard popover first screen")
         XCTAssertTrue(manualWork.isHittable, "Manual Work must remain on the standard popover first screen")
-        let expectedZeroDuration = surfaceLabel(english: "0 min", simplifiedChinese: "0 分钟")
+        let expectedZeroDuration = surfaceLabel(english: "0m", simplifiedChinese: "0 分")
         let activeDuration = app.descendants(matching: .any)["popover.todaySummary.active"]
         let idleDuration = app.descendants(matching: .any)["popover.todaySummary.idle"]
         XCTAssertTrue(activeDuration.waitForExistence(timeout: 5))
@@ -1003,7 +1003,8 @@ final class ChronicleUITests: XCTestCase {
         )
         XCTAssertTrue(app.staticTexts[surfaceLabel(english: "Pending Review", simplifiedChinese: "待复盘")].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["pendingReview.refresh"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["pendingReview.addManualBlock"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["pendingReview.empty.addManualBlock"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["pendingReview.addManualBlock"].exists)
         recordWindow(app, "13-review")
         let resumeTracking = app.buttons["pendingReview.empty.resumeTracking"]
         XCTAssertTrue(resumeTracking.waitForExistence(timeout: 5))
@@ -1049,6 +1050,9 @@ final class ChronicleUITests: XCTestCase {
             "A repeated save gesture must create exactly one manual work block"
         )
 
+        XCTAssertTrue(app.buttons["pendingReview.addManualBlock"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["pendingReview.empty.addManualBlock"].exists)
+        XCTAssertTrue(app.staticTexts[surfaceLabel(english: "1 session", simplifiedChinese: "1 段")].exists)
         recordWindow(app, "22-review-edit")
         let completeReview = app.buttons["review.complete"]
         XCTAssertTrue(completeReview.waitForExistence(timeout: 5))
@@ -2152,6 +2156,8 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(reportsScroll.waitForExistence(timeout: 5))
         XCTAssertTrue(scroll(reportsScroll, to: csvReplacementPolicy, attempts: 16, deltaY: -220))
         XCTAssertTrue(csvReplacementPolicy.isEnabled)
+        XCTAssertFalse(app.descendants(matching: .any)["reports.csvLastRun"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["reports.timesheetStatus"].exists)
         recordWindow(app, "35-csv")
         let replacementTitle = surfaceLabel(
             english: "Update unedited Chronicle exports",

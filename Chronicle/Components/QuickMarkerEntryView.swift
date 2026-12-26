@@ -466,21 +466,22 @@ struct QuickMarkerEntryView: View {
     @ViewBuilder
     private var statusFeedbackView: some View {
         if let statusMessage, !statusMessage.isEmpty {
-            RowSurface(tone: statusFeedbackTone, isHovering: false) {
-                statusFeedbackContent(statusMessage)
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("quickMarker.status")
+            statusFeedbackContent(statusMessage)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(statusFeedbackTone.color.opacity(0.065), in: RoundedRectangle(cornerRadius: 10))
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("quickMarker.status")
         }
     }
 
     private func statusFeedbackContent(_ message: String) -> some View {
         ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
+            HStack(alignment: .center, spacing: 10) {
                 statusFeedbackLabel(message)
 
                 statusFeedbackAction
-                    .frame(width: 176, alignment: .topLeading)
+                    .frame(width: 145, alignment: .leading)
             }
 
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
@@ -525,10 +526,8 @@ struct QuickMarkerEntryView: View {
                 Text(message)
                     .font(DesignSystem.Typography.caption)
                     .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(4)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
-                    .help(message)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -560,7 +559,7 @@ struct QuickMarkerEntryView: View {
             quickMarkerActionLabel(L("quick_marker.status.open_health"), systemImage: "stethoscope")
         }
         .buttonStyle(.bordered)
-        .controlSize(.mini)
+        .controlSize(.small)
         .frame(maxWidth: .infinity)
         .accessibilityIdentifier("quickMarker.openHealth")
     }
@@ -573,7 +572,7 @@ struct QuickMarkerEntryView: View {
             quickMarkerActionLabel(L("quick_marker.status.open_notes"), systemImage: "note.text")
         }
         .buttonStyle(.bordered)
-        .controlSize(.mini)
+        .controlSize(.small)
         .frame(maxWidth: .infinity)
         .accessibilityIdentifier("quickMarker.openNotes")
     }
@@ -585,7 +584,7 @@ struct QuickMarkerEntryView: View {
             quickMarkerActionLabel(L(quickMarkerDailyLogActionTitleKey), systemImage: quickMarkerDailyLogActionIconName)
         }
         .buttonStyle(.bordered)
-        .controlSize(.mini)
+        .controlSize(.small)
         .frame(maxWidth: .infinity)
         .accessibilityIdentifier(quickMarkerDailyLogActionAccessibilityIdentifier)
     }

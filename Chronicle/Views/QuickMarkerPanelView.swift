@@ -213,11 +213,7 @@ struct QuickMarkerPanelView: View {
     }
 
     private var contextStrip: some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 150), spacing: DesignSystem.Spacing.sm, alignment: .leading)],
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.sm
-        ) {
+        SummaryGrid(minimum: 145, spacing: 12) {
             contextItem(
                 titleKey: "quick_marker.context.local_title",
                 detail: L("quick_marker.context.local_detail"),
@@ -252,11 +248,7 @@ struct QuickMarkerPanelView: View {
     }
 
     private var captureRouteStrip: some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 154), spacing: DesignSystem.Spacing.sm)],
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.sm
-        ) {
+        SummaryGrid(minimum: 135, spacing: 12) {
             captureRouteItem(
                 titleKey: "quick_marker.route.capture_title",
                 detailKey: "quick_marker.route.capture_detail",
@@ -334,37 +326,24 @@ struct QuickMarkerPanelView: View {
     }
 
     private var unsavedRouteWarning: some View {
-        RowSurface(tone: .warning) {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
-                    Image(systemName: "pencil.and.outline")
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(DesignSystem.StatusTone.warning.color)
-                        .frame(width: 16, height: 18)
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("quick_marker.route.unsaved.warning_title")
-                            .font(.caption.weight(.semibold))
-                            .foregroundColor(DesignSystem.Colors.primaryText)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-
-                        Text("quick_marker.route.unsaved.warning_detail")
-                            .font(DesignSystem.Typography.caption)
-                            .foregroundColor(DesignSystem.Colors.secondaryText)
-                            .lineLimit(3)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-
-                StatusPill(
-                    L("quick_marker.route.unsaved.status"),
-                    systemImage: "pencil",
-                    tone: .warning
-                )
+        Label {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("quick_marker.route.unsaved.warning_title")
+                    .font(DesignSystem.Typography.smallLabel)
+                    .foregroundStyle(DesignSystem.Colors.primaryText)
+                Text("quick_marker.route.unsaved.warning_detail")
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        } icon: {
+            Image(systemName: "pencil.and.outline")
+                .foregroundStyle(DesignSystem.Colors.caution)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(DesignSystem.Colors.caution.opacity(0.08), in: RoundedRectangle(cornerRadius: 9))
+        .accessibilityElement(children: .combine)
         .accessibilityIdentifier("quickMarker.route.unsavedWarning")
     }
 
@@ -392,7 +371,6 @@ struct QuickMarkerPanelView: View {
                 Text(detailKey)
                     .font(DesignSystem.Typography.caption)
                     .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
 

@@ -21,7 +21,7 @@ struct TimeActivityList: View {
                 let seconds = data.seconds(kind)
                 Button { inspect(.kind(kind)) } label: {
                     HStack(spacing: 10) {
-                        Circle().fill(kind.tint).frame(width: 9, height: 9)
+                        TimeKindMark(kind: kind)
                         Text(TimeText.kind(kind)).lineLimit(1).minimumScaleFactor(0.8)
                         Spacer(minLength: 5)
                         Text(TimeText.duration(seconds, compact: true)).font(.system(size: 13, weight: .medium)).monospacedDigit()
@@ -71,7 +71,7 @@ struct TimeSubjectList: View {
                                         HStack(spacing: 0) {
                                             ForEach(TimeKind.allCases.filter(\.isInvested)) { kind in
                                                 let seconds = item.byKind[kind, default: 0]
-                                                Rectangle().fill(kind.tint)
+                                                TimeKindFill(kind: kind)
                                                     .frame(width: geo.size.width * CGFloat(seconds) / CGFloat(max(data.invested, 1)))
                                             }
                                         }

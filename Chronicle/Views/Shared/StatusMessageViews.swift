@@ -252,11 +252,9 @@ struct ExportStatusLine: View {
 
                     Text(status.text)
                         .font(DesignSystem.Typography.caption)
-                        .foregroundColor(DesignSystem.Colors.secondaryText)
-                        .lineLimit(status.isError ? 5 : 3)
+                        .foregroundStyle(status.isError ? DesignSystem.Colors.caution : DesignSystem.Colors.secondaryText)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
-                        .help(status.text)
                         .accessibilityIdentifier(accessibilityIdentifier ?? "")
 
                     Spacer(minLength: 0)
@@ -264,14 +262,8 @@ struct ExportStatusLine: View {
                 .padding(.horizontal, DesignSystem.Spacing.sm)
                 .padding(.vertical, 7)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                        .fill(tone(for: status).color.opacity(0.06))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                        .stroke(tone(for: status).color.opacity(0.16), lineWidth: 1)
-                )
+                .background(tone(for: status).color.opacity(status.isError ? 0.08 : 0.035),
+                            in: RoundedRectangle(cornerRadius: 8))
                 .accessibilityElement(children: .combine)
             }
         }

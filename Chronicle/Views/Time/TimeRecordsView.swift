@@ -126,7 +126,7 @@ struct TimeRecordsView: View {
         let recorded = formatter.string(from: Date(timeIntervalSince1970: TimeInterval(item.start)),
                                          to: Date(timeIntervalSince1970: TimeInterval(item.end)))
         return HStack(alignment: .top, spacing: 12) {
-            Circle().fill(kind.tint).frame(width: 9, height: 9).padding(.top, 4)
+            TimeKindMark(kind: kind).padding(.top, 4)
             VStack(alignment: .leading, spacing: 4) {
                 Text(kind == .idle ? TimeText.kind(kind) : TimeText.subject(item.label.subject))
                     .font(DesignSystem.Typography.sectionHeader).lineLimit(1)

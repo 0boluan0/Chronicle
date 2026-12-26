@@ -431,7 +431,7 @@ struct ReportsWorkspaceView: View {
                         .truncationMode(.middle)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("reports.readiness.\(identifier)")
-                    if hasExportHistory(for: kind) {
+                    if let lastRun {
                         Text(lastRun.text)
                             .font(DesignSystem.Typography.caption)
                             .foregroundStyle(lastRun.isError ? DesignSystem.Colors.danger : DesignSystem.Colors.secondaryText)
@@ -460,14 +460,6 @@ struct ReportsWorkspaceView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(name))
-    }
-
-    private func hasExportHistory(for kind: ReportFolderKind) -> Bool {
-        switch kind {
-        case .daily: settings.lastDailyExportAt > 0
-        case .weekly: settings.lastWeeklyExportAt > 0
-        case .csv: settings.lastCsvExportAt > 0
-        }
     }
 
     private var csvSection: some View {
@@ -1146,7 +1138,7 @@ struct ReportsWorkspaceView: View {
                 systemImage: "doc.badge.plus"
             )
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(.bordered)
         .disabled(dailyReportIsGenerating)
         .accessibilityIdentifier("reports.generateDailyTodayBottom")
     }
@@ -1356,7 +1348,7 @@ struct ReportsWorkspaceView: View {
                 systemImage: "calendar.badge.plus"
             )
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(.bordered)
         .disabled(weeklyReportIsGenerating)
         .accessibilityIdentifier("reports.generateWeeklyCurrent")
     }
@@ -1564,7 +1556,7 @@ struct ReportsWorkspaceView: View {
     private func reportStatusStack(
         status: StatusMessage?,
         statusIdentifier: String,
-        lastRun: StatusMessage,
+        lastRun: StatusMessage?,
         lastRunIdentifier: String
     ) -> some View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
@@ -2906,7 +2898,7 @@ struct ReportsWorkspaceView: View {
         }
     }
 
-    private func lastRunLine(for kind: ReportFolderKind) -> StatusMessage {
+    private func lastRunLine(for kind: ReportFolderKind) -> StatusMessage? {
         let (timestamp, fileName, isError): (Double, String?, Bool) = {
             switch kind {
             case .daily:
@@ -2918,9 +2910,7 @@ struct ReportsWorkspaceView: View {
             }
         }()
 
-        guard timestamp > 0 else {
-            return StatusMessage(text: L("reports.status.not_run"), isError: false)
-        }
+        guard timestamp > 0 else { return nil }
         let date = Date(timeIntervalSince1970: timestamp)
         let formatted = Self.statusDateFormatter.string(from: date)
         let resultText: String
@@ -2935,12 +2925,10 @@ struct ReportsWorkspaceView: View {
         return StatusMessage(text: line, isError: isError)
     }
 
-    private var lastTimesheetRunLine: StatusMessage {
+    private var lastTimesheetRunLine: StatusMessage? {
         let timestamp = settings.lastTimesheetExportAt
         let isError = settings.lastTimesheetExportIsError
-        guard timestamp > 0 else {
-            return StatusMessage(text: L("reports.status.not_run"), isError: false)
-        }
+        guard timestamp > 0 else { return nil }
         let formatted = Self.statusDateFormatter.string(
             from: Date(timeIntervalSince1970: timestamp)
         )
@@ -3354,8 +3342,7 @@ private extension ReportsWorkspaceView {
 
     static var statusDateFormatter: DateFormatter {
         let formatter = AppLanguageManager.shared.makeDateFormatter()
-        formatter.dateStyle = .short
-        formatter.timeStyle = .short
+        formatter.setLocalizedDateFormatFromTemplate("yMMMdjm")
         formatter.timeZone = TimeZone.current
         return formatter
     }
