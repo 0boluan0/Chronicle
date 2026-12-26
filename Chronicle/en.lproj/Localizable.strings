@@ -401,7 +401,7 @@
 "self_check.details.evidence.data_quality_ready" = "No issues found with recent session times or their order.";
 "self_check.details.evidence.data_quality_attention" = "Some entries on the timeline may affect the accuracy of your reviews.";
 "popover.daily_snapshot.title" = "Today";
-"popover.daily_snapshot.unavailable" = "Today's summary is temporarily unavailable.";
+"popover.daily_snapshot.unavailable" = "Today’s summary is temporarily unavailable.";
 "popover.daily_snapshot.active" = "Active";
 "popover.daily_snapshot.idle" = "Idle";
 "popover.daily_snapshot.sessions" = "Activity blocks";
@@ -1292,7 +1292,7 @@
 "privacy.storage.folder.heading" = "Data folder";
 "privacy.storage.folder.detail" = "A folder copy needs the key in this Mac’s Keychain. To move to another Mac, create a portable archive.";
 "privacy.portable_archive.heading" = "Portable encrypted archive";
-"privacy.portable_archive.detail" = "Save an encrypted copy of history, reviews, notes, categories and rules to restore on another Mac. Settings and exported files are separate.";
+"privacy.portable_archive.detail" = "Restore your activity, reviews, notes, categories and rules on another Mac. Settings and exported files aren’t included.";
 "privacy.portable_archive.create" = "Create Portable Archive…";
 "privacy.portable_archive.create_updated" = "Create Updated Archive…";
 "privacy.portable_archive.restore" = "Restore Archive…";
@@ -1304,7 +1304,7 @@
 "privacy.portable_archive.freshness.checking.title" = "Checking backup status";
 "privacy.portable_archive.freshness.checking.detail" = "Comparing local activity with the last verified backup.";
 "privacy.portable_archive.freshness.unrecorded.title" = "No verified backup yet";
-"privacy.portable_archive.freshness.unrecorded.detail" = "Create a portable archive so you can restore your history on another Mac.";
+"privacy.portable_archive.freshness.unrecorded.detail" = "Keep the passphrase separate from the archive. You’ll need both to restore your data.";
 "privacy.portable_archive.freshness.current.title" = "No newer Chronicle data";
 "privacy.portable_archive.freshness.current.detail" = "Last verified on %@. Chronicle doesn’t check whether the file still exists.";
 "privacy.portable_archive.freshness.changed.title" = "New data since the last backup";
@@ -2847,7 +2847,7 @@
 "popover.tracking.archive_preparing" = "Opening archive";
 "menu.status.capture_failed" = "Some activity wasn’t saved · Open App Health";
 "popover.tracking.capture_failed" = "Some activity was not saved";
-"popover.tracking.capture_failed_detail" = "Some activity hasn’t been saved since launch. Check App Health for gaps in the timeline.";
+"popover.tracking.capture_failed_detail" = "Your timeline may have gaps since Chronicle opened.";
 "popover.tracking.failure_action" = "Some activity was not saved. Open App Health";
 "popover.tracking.open_health" = "Open App Health";
 "archive.preparing.detail" = "Opening the encrypted archive. Recording can start once the archive is ready and setup is complete.";

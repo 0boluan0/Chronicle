@@ -583,6 +583,14 @@ final class ChronicleUITests: XCTestCase {
         ), 0)
         let openCaptureHealth = app.buttons["popover.captureHealth"]
         XCTAssertTrue(openCaptureHealth.waitForExistence(timeout: 5))
+        let failureDetail = app.staticTexts["popover.captureSaveFailure.detail"]
+        XCTAssertTrue(failureDetail.waitForExistence(timeout: 5))
+        XCTAssertEqual(displayedText(failureDetail), surfaceLabel(
+            english: "Your timeline may have gaps since Chronicle opened.",
+            simplifiedChinese: "本次打开 Chronicle 后，时间线里可能缺少记录。"
+        ))
+        XCTAssertTrue(openCaptureHealth.isHittable)
+        recordWindow(app, "50-save-failure")
         clickElement(openCaptureHealth, in: app)
         XCTAssertTrue(app.descendants(matching: .any)["selfCheck.page"].waitForExistence(timeout: 10))
         app.terminate()
@@ -798,6 +806,7 @@ final class ChronicleUITests: XCTestCase {
 
         XCTAssertTrue(app.descendants(matching: .any)["popover.archiveUnavailable"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["popover.retryArchive"].waitForExistence(timeout: 5))
+        recordWindow(app, "51-archive-unavailable")
         let popoverRestore = app.buttons["popover.restorePortableArchive"]
         XCTAssertTrue(popoverRestore.waitForExistence(timeout: 5))
         XCTAssertEqual(
@@ -2512,6 +2521,9 @@ final class ChronicleUITests: XCTestCase {
                 english: fixture.english,
                 simplifiedChinese: fixture.chinese
             )
+            if fixture.rawValue == "overdue" {
+                recordWindow(app, "49-outdated-archive")
+            }
             let freshnessText = accessibilityText(freshness)
             XCTAssertTrue(freshnessText.contains(expectedTitle))
             XCTAssertFalse(freshnessText.localizedCaseInsensitiveContains("chroniclearchive"))
@@ -2607,6 +2619,13 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(scroll(preferencesScroll, to: createPortableArchive))
         XCTAssertTrue(app.descendants(matching: .any)["privacy.storage.header"].exists)
         XCTAssertTrue(app.descendants(matching: .any)["privacy.portableArchive.row"].exists)
+        recordWindow(app, "48-backup-coverage")
+        let archiveCoverage = app.descendants(matching: .any)["privacy.portableArchive.coverage"]
+        XCTAssertTrue(archiveCoverage.waitForExistence(timeout: 5))
+        XCTAssertTrue(accessibilityText(archiveCoverage).contains(surfaceLabel(
+            english: "Settings and exported files aren’t included",
+            simplifiedChinese: "不包括设置和已导出的文件"
+        )))
         XCTAssertTrue(app.buttons["privacy.portableArchive.restore"].waitForExistence(timeout: 5))
         clickElement(createPortableArchive, in: app)
         XCTAssertTrue(app.secureTextFields["privacy.portableArchive.passphrase"].waitForExistence(timeout: 5))

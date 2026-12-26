@@ -401,7 +401,7 @@
 "self_check.details.evidence.data_quality_ready" = "近期时段的起止时间和顺序未发现异常。";
 "self_check.details.evidence.data_quality_attention" = "部分时间线记录需要核对，可能影响复盘。";
 "popover.daily_snapshot.title" = "今日概况";
-"popover.daily_snapshot.unavailable" = "今日摘要暂时不可用。";
+"popover.daily_snapshot.unavailable" = "暂时无法读取今日概况。";
 "popover.daily_snapshot.active" = "活跃";
 "popover.daily_snapshot.idle" = "空闲";
 "popover.daily_snapshot.sessions" = "活动段";
@@ -1292,7 +1292,7 @@
 "privacy.storage.folder.heading" = "数据文件夹";
 "privacy.storage.folder.detail" = "恢复文件夹副本需要这台 Mac 钥匙串里的密钥。要换 Mac，请创建便携式档案。";
 "privacy.portable_archive.heading" = "便携式加密档案";
-"privacy.portable_archive.detail" = "加密备份会保留活动历史、复盘、笔记、分类和规则，可在另一台 Mac 上恢复。设置和已导出的文件不包含在内。";
+"privacy.portable_archive.detail" = "可在另一台 Mac 上恢复活动记录、复盘、笔记、分类和规则。备份不包括设置和已导出的文件。";
 "privacy.portable_archive.create" = "创建便携式档案…";
 "privacy.portable_archive.create_updated" = "创建更新后的档案…";
 "privacy.portable_archive.restore" = "恢复档案…";
@@ -1304,7 +1304,7 @@
 "privacy.portable_archive.freshness.checking.title" = "正在检查备份状态";
 "privacy.portable_archive.freshness.checking.detail" = "正在比较本机数据与上次验证的备份。";
 "privacy.portable_archive.freshness.unrecorded.title" = "尚无已验证的备份";
-"privacy.portable_archive.freshness.unrecorded.detail" = "创建便携式档案，就能在另一台 Mac 上恢复历史记录。";
+"privacy.portable_archive.freshness.unrecorded.detail" = "请将档案和口令分开保存，恢复时两者都需要。";
 "privacy.portable_archive.freshness.current.title" = "没有更新的 Chronicle 数据";
 "privacy.portable_archive.freshness.current.detail" = "上次验证于 %@。Chronicle 不会检查备份文件是否还在。";
 "privacy.portable_archive.freshness.changed.title" = "上次备份后已有新数据";
@@ -2846,7 +2846,7 @@
 "popover.tracking.archive_preparing" = "正在打开档案";
 "menu.status.capture_failed" = "部分活动未能保存 · 打开运行状况";
 "popover.tracking.capture_failed" = "部分活动未能保存";
-"popover.tracking.capture_failed_detail" = "本次打开后有活动未能保存。请先查看运行状况，时间线里可能缺少记录。";
+"popover.tracking.capture_failed_detail" = "本次打开 Chronicle 后，时间线里可能缺少记录。";
 "popover.tracking.failure_action" = "部分活动未能保存。打开运行状况";
 "popover.tracking.open_health" = "打开运行状况";
 "archive.preparing.detail" = "正在打开加密档案。档案就绪并完成首次设置后才会开始记录。";

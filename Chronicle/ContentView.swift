@@ -140,6 +140,9 @@ struct ContentView: View {
                 }
                 timeOverviewButton
                 trackingCard
+                if captureRuntimeState == .captureSaveFailed {
+                    captureFailureNotice
+                }
                 // Keep capture and review reachable even when media or a
                 // keep-active rule adds an explanation to the popover.
                 quickActions
@@ -281,7 +284,7 @@ struct ContentView: View {
                         Text(message)
                             .font(.caption.monospaced())
                             .foregroundStyle(DesignSystem.StatusTone.critical.color)
-                            .lineLimit(3)
+                            .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
                     }
                 }
@@ -338,31 +341,10 @@ struct ContentView: View {
                     .font(.body.weight(.semibold))
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    .help(currentAppName)
                     .accessibilityIdentifier("popover.currentApp")
-
-                if captureRuntimeState == .captureSaveFailed {
-                    Text("popover.tracking.capture_failed_detail")
-                        .font(DesignSystem.Typography.caption)
-                        .foregroundStyle(DesignSystem.StatusTone.critical.color)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("popover.captureSaveFailure.detail")
-                }
             }
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-
-            if captureRuntimeState == .captureSaveFailed {
-                Button(action: openCaptureHealth) {
-                    Label("popover.tracking.open_health", systemImage: "stethoscope")
-                        .labelStyle(.iconOnly)
-                        .frame(width: 18, height: 18)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(DesignSystem.StatusTone.critical.color)
-                .help(L("popover.tracking.open_health"))
-                .accessibilityLabel(L("popover.tracking.open_health"))
-                .accessibilityIdentifier("popover.captureHealth")
-            }
 
             Button {
                 toggleTracking()
@@ -382,6 +364,24 @@ struct ContentView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("popover.tracking")
+    }
+
+    private var captureFailureNotice: some View {
+        AdaptiveRow(leadingWidth: 154, spacing: 8, rowSpacing: 6) {
+            Text("popover.tracking.capture_failed_detail")
+                .font(DesignSystem.Typography.caption)
+                .foregroundStyle(DesignSystem.StatusTone.critical.color)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("popover.captureSaveFailure.detail")
+            Button(action: openCaptureHealth) {
+                Label("popover.tracking.open_health", systemImage: "stethoscope")
+            }
+            .controlSize(.small)
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("popover.captureHealth")
+        }
+        .padding(9)
+        .background(DesignSystem.StatusTone.critical.color.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
     }
 
     private var todaySummaryCard: some View {
@@ -670,7 +670,9 @@ struct ContentView: View {
                 Text(dailyLogDisplayedStatusText)
                     .font(DesignSystem.Typography.caption)
                     .foregroundStyle(dailyLogDisplayedStatusIsError ? DesignSystem.Colors.danger : DesignSystem.Colors.secondaryText)
-                    .lineLimit(2)
+                    .lineLimit(dailyLogDisplayedStatusIsError ? nil : 2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help(dailyLogDisplayedStatusText)
             }
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
 

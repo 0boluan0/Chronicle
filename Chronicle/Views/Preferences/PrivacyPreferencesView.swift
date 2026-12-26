@@ -313,24 +313,15 @@ struct PrivacyPreferencesView: View {
     }
 
     private var capturePermissionWarningRow: some View {
-        LazyVGrid(
-            columns: adaptiveColumns(minimum: 220, spacing: DesignSystem.Spacing.sm),
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.sm
-        ) {
-            capturePermissionWarningText
+        AdaptiveRow(leadingWidth: 210) {
+            Label("privacy.capture.permission_warning", systemImage: "hand.raised")
+                .font(DesignSystem.Typography.caption)
+                .foregroundColor(DesignSystem.Colors.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
             openAccessibilitySettingsButton
-                .frame(maxWidth: .infinity, alignment: .trailing)
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("privacy.capture.permissionWarning")
-    }
-
-    private var capturePermissionWarningText: some View {
-        Label("privacy.capture.permission_warning", systemImage: "hand.raised")
-            .font(DesignSystem.Typography.caption)
-            .foregroundColor(DesignSystem.Colors.secondaryText)
-            .lineLimit(2)
-            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var openAccessibilitySettingsButton: some View {
@@ -394,7 +385,7 @@ struct PrivacyPreferencesView: View {
                             .font(DesignSystem.Typography.caption.monospaced())
                             .foregroundColor(DesignSystem.Colors.secondaryText)
                             .textSelection(.enabled)
-                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.top, DesignSystem.Spacing.xs)
                 } label: {
@@ -435,46 +426,21 @@ struct PrivacyPreferencesView: View {
 
     private var portableArchiveRow: some View {
         RowSurface(tone: portableArchiveFreshnessTone) {
-            LazyVGrid(
-                columns: adaptiveColumns(minimum: 240, spacing: DesignSystem.Spacing.md),
-                alignment: .leading,
-                spacing: DesignSystem.Spacing.sm
-            ) {
-                HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-                    IconWell(
-                        systemImage: "externaldrive.badge.timemachine",
-                        tone: portableArchiveFreshnessTone
-                    )
+            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
+                PreferenceLabel(
+                    icon: "externaldrive.badge.timemachine",
+                    title: "privacy.portable_archive.heading",
+                    detail: "privacy.portable_archive.detail",
+                    tone: portableArchiveFreshnessTone
+                )
+                .accessibilityIdentifier("privacy.portableArchive.coverage")
 
-                    VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("privacy.portable_archive.heading")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundColor(DesignSystem.Colors.primaryText)
-                                .lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
-
-                            Text("privacy.portable_archive.detail")
-                                .font(DesignSystem.Typography.caption)
-                                .foregroundColor(DesignSystem.Colors.secondaryText)
-                                .lineLimit(3)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-
-                        portableArchiveFreshnessStatus
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: DesignSystem.Spacing.sm) {
-                        portableArchiveButtons
-                    }
+                AdaptiveRow(leadingWidth: 245) {
+                    portableArchiveFreshnessStatus
                     VStack(alignment: .trailing, spacing: DesignSystem.Spacing.sm) {
                         portableArchiveButtons
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
         .accessibilityIdentifier("privacy.portableArchive.row")
@@ -493,7 +459,6 @@ struct PrivacyPreferencesView: View {
             Text(portableArchiveFreshnessDetail)
                 .font(DesignSystem.Typography.caption)
                 .foregroundColor(DesignSystem.Colors.secondaryText)
-                .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("privacy.portableArchive.freshness.detail")
         }
@@ -849,7 +814,6 @@ struct PrivacyPreferencesView: View {
                 Text("privacy.docs.subtitle")
                     .font(DesignSystem.Typography.caption)
                     .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
 
                 LazyVGrid(
