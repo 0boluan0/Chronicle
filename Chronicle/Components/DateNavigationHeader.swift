@@ -260,8 +260,28 @@ struct DateNavigationHeader: View {
         .accessibilityIdentifier("\(accessibilityPrefix).next")
     }
 
+    // AppKit can echo a selection while ViewThatFits updates its alternate controls.
+    // Only publish actual user changes, after the current SwiftUI update has finished.
+    private var daySelection: Binding<Date> {
+        Binding(get: { selectedDate }, set: { day in
+            guard !Calendar.current.isDate(selectedDate, inSameDayAs: day) else { return }
+            DispatchQueue.main.async {
+                if !Calendar.current.isDate(selectedDate, inSameDayAs: day) { selectedDate = day }
+            }
+        })
+    }
+
+    private var rangeSelection: Binding<DateRangeMode> {
+        Binding(get: { dateRangeMode }, set: { mode in
+            guard mode != dateRangeMode else { return }
+            DispatchQueue.main.async {
+                if mode != dateRangeMode { dateRangeMode = mode }
+            }
+        })
+    }
+
     private var datePicker: some View {
-        DatePicker(L("date_navigation.pick_date"), selection: $selectedDate, in: ...Date(), displayedComponents: .date)
+        DatePicker(L("date_navigation.pick_date"), selection: daySelection, in: ...Date(), displayedComponents: .date)
             .labelsHidden()
             .datePickerStyle(.compact)
             .controlSize(.small)
@@ -323,7 +343,7 @@ struct DateNavigationHeader: View {
     }
 
     private var rangePicker: some View {
-        Picker("date_navigation.range", selection: $dateRangeMode) {
+        Picker("date_navigation.range", selection: rangeSelection) {
             ForEach(availableRangeModes) { range in
                 Text(range.titleKey).tag(range)
             }
