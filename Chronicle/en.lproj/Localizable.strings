@@ -1065,7 +1065,7 @@
 "preferences.advanced_tracking.idle_threshold.detail" = "Start the wait at your last input.";
 "preferences.advanced_tracking.idle_check_interval" = "Check interval";
 "preferences.advanced_tracking.idle_check_interval.detail" = "Shorter intervals respond faster and check more often.";
-"preferences.advanced_tracking.idle_grace.title" = "Avoid false starts";
+"preferences.advanced_tracking.idle_grace.title" = "Confirming idle time";
 "preferences.advanced_tracking.idle_grace.detail" = "Adjust how quickly Chronicle confirms inactivity and resumes checking.";
 "preferences.advanced_tracking.idle_confirm" = "Consecutive checks";
 "preferences.advanced_tracking.idle_confirm.detail" = "Once the wait ends, confirm inactivity this many times in a row.";

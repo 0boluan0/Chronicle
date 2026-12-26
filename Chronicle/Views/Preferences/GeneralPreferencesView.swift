@@ -20,7 +20,6 @@ struct GeneralPreferencesView: View {
     @State private var idleSettingsExpanded = false
     @State private var launchAtLoginStatus: LaunchAtLoginStatus = .disabled
     @State private var launchAtLoginMessage: String?
-    @State private var captureProfileStatus: StatusMessage?
     @State private var shortcutStatus: StatusMessage?
     @State private var isRecordingShortcut = false
 
@@ -455,7 +454,6 @@ struct GeneralPreferencesView: View {
                 }
                 Button {
                     appState.restoreRecommendedTrackingSettings()
-                    captureProfileStatus = nil
                 } label: {
                     generalActionLabel(L("preferences.advanced_tracking.restore"), systemImage: "arrow.counterclockwise")
                 }
@@ -469,7 +467,6 @@ struct GeneralPreferencesView: View {
                     captureProfileButton(profile)
                 }
             }
-            StatusBannerView(status: captureProfileStatus, accessibilityIdentifier: "preferences.captureProfiles.status")
             captureProfileImpact
         }
         .accessibilityElement(children: .contain)
@@ -483,7 +480,7 @@ struct GeneralPreferencesView: View {
         let state = L(isSelected ? "preferences.capture_profiles.applied" : "preferences.capture_profiles.apply")
 
         return Button {
-            applyCaptureProfile(profile)
+            appState.applyCaptureTuningProfile(profile)
         } label: {
             HStack(spacing: 12) {
                 PreferenceLabel(icon: captureProfileIconName(profile), title: LocalizedStringKey(title),
@@ -512,17 +509,6 @@ struct GeneralPreferencesView: View {
         .accessibilityHint(L(detail))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("preferences.captureProfiles.\(profile.rawValue)")
-    }
-
-    private func applyCaptureProfile(_ profile: CaptureTuningProfile) {
-        appState.applyCaptureTuningProfile(profile)
-        captureProfileStatus = StatusMessage(
-            text: String(
-                format: L("preferences.capture_profiles.status.applied_message"),
-                L(captureProfileShortTitleKey(profile))
-            ),
-            isError: false
-        )
     }
 
     private var captureProfileImpact: some View {
@@ -730,17 +716,6 @@ struct GeneralPreferencesView: View {
         }
     }
 
-    private func captureProfileShortTitleKey(_ profile: CaptureTuningProfile) -> String {
-        switch profile {
-        case .balanced:
-            return "preferences.capture_profiles.balanced.short"
-        case .batterySaver:
-            return "preferences.capture_profiles.battery.short"
-        case .detailedReview:
-            return "preferences.capture_profiles.detailed.short"
-        }
-    }
-
     private func captureProfileDetailKey(_ profile: CaptureTuningProfile) -> String {
         switch profile {
         case .balanced:
@@ -755,7 +730,7 @@ struct GeneralPreferencesView: View {
     private func captureProfileIconName(_ profile: CaptureTuningProfile) -> String {
         switch profile {
         case .balanced:
-            return "checkmark.seal.fill"
+            return "dial.medium"
         case .batterySaver:
             return "leaf.fill"
         case .detailedReview:
