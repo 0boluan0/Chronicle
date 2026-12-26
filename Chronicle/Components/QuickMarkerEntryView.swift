@@ -208,6 +208,7 @@ struct QuickMarkerEntryView: View {
             VStack(alignment: .leading, spacing: 10) { selectors }
         }
         .disabled(isSubmitting)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("quickMarker.captureControls")
     }
 
@@ -224,6 +225,7 @@ struct QuickMarkerEntryView: View {
             RowSurface(tone: .warning, isHovering: false) {
                 activeFocusReminderContent(openSpan)
             }
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("quickMarker.activeReminder")
         }
     }
@@ -648,8 +650,6 @@ struct QuickMarkerEntryView: View {
     @ViewBuilder
     private var recentMarkersSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            recentMarkersHeader
-
             if suggestions.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(L("quick_marker.recent_empty_title"))
@@ -664,6 +664,7 @@ struct QuickMarkerEntryView: View {
                 .padding(.vertical, 4)
                 .accessibilityIdentifier("quickMarker.recentEmpty")
             } else {
+                recentMarkersHeader
                 LazyVGrid(
                     columns: adaptiveColumns(minimum: 152, spacing: DesignSystem.Spacing.sm),
                     alignment: .leading,
@@ -675,6 +676,7 @@ struct QuickMarkerEntryView: View {
                 }
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("quickMarker.recent")
     }
 
@@ -753,6 +755,7 @@ struct QuickMarkerEntryView: View {
                     }
                 }
             }
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("quickMarker.starters")
         }
     }
@@ -772,6 +775,7 @@ struct QuickMarkerEntryView: View {
                 quickStarterCount(promptCount)
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("quickMarker.startersHeader")
     }
 

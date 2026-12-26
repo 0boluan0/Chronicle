@@ -1606,7 +1606,7 @@
 "quick_marker.capture.interval_prompt" = "任务名称";
 "quick_marker.capture.running_prompt" = "任务名称";
 "quick_marker.capture.local_hint" = "会本地保存到“笔记”页。";
-"quick_marker.capture.action_label" = "操作";
+"quick_marker.capture.action_label" = "记录方式";
 "quick_marker.capture.action_hint.toggle" = "同名时段正在进行就结束，否则开始。";
 "quick_marker.capture.action_hint.start" = "开始一个新的专注时段。";
 "quick_marker.capture.action_hint.stop" = "结束同名的专注时段。";

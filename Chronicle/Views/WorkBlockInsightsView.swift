@@ -78,6 +78,7 @@ struct WorkBlockInsightsView: View {
         .padding(DesignSystem.Spacing.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(DesignSystem.Colors.paper)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("insights.workBlocks.page")
         .onAppear { load() }
         .onChange(of: appState.selectedDate) { _, _ in loadPersistedSummary() }
@@ -189,6 +190,7 @@ struct WorkBlockInsightsView: View {
                 }
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("insights.workBlocks.focus.card")
     }
 
@@ -235,6 +237,7 @@ struct WorkBlockInsightsView: View {
                 }
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("insights.workBlocks.weeklyStructure.card")
     }
 
@@ -368,6 +371,7 @@ struct WorkBlockInsightsView: View {
                 }
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("insights.workBlocks.switching.card")
     }
 

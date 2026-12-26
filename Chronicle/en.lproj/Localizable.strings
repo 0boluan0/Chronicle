@@ -1606,7 +1606,7 @@
 "quick_marker.capture.interval_prompt" = "Session name";
 "quick_marker.capture.running_prompt" = "Session name";
 "quick_marker.capture.local_hint" = "Saved locally in Notes.";
-"quick_marker.capture.action_label" = "Action";
+"quick_marker.capture.action_label" = "How to record it";
 "quick_marker.capture.action_hint.toggle" = "Stop a matching session or start a new one.";
 "quick_marker.capture.action_hint.start" = "Start a new focus session.";
 "quick_marker.capture.action_hint.stop" = "End the session with this name.";

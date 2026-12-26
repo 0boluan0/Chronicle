@@ -216,23 +216,15 @@ struct WorkBlockTimelineView: View {
         let source = activeFocusRange?.source ?? .insights
         return RowSurface(tone: .info, isSelected: true) {
             HStack(alignment: .center, spacing: DesignSystem.Spacing.md) {
-                IconWell(
-                    systemImage: "scope",
-                    tone: .info,
-                    accessibilityLabel: L(source.titleLocalizationKey)
-                )
+                IconWell(systemImage: "scope", tone: .info)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(L(source.titleLocalizationKey))
                         .font(.subheadline.weight(.semibold))
                         .accessibilityIdentifier("timeline.workBlocks.focus.title")
                     if let activeFocusRange {
-                        Text(String(
-                            format: L(source.detailLocalizationKey),
-                            activeFocusRange.title,
-                            focusRangeText(activeFocusRange)
-                        ))
-                        .font(DesignSystem.Typography.caption)
-                        .foregroundStyle(DesignSystem.Colors.secondaryText)
+                        Text(focusDetail(activeFocusRange))
+                            .font(DesignSystem.Typography.caption)
+                            .foregroundStyle(DesignSystem.Colors.secondaryText)
                     }
                 }
                 Spacer(minLength: DesignSystem.Spacing.md)
@@ -507,6 +499,14 @@ struct WorkBlockTimelineView: View {
         rangeEnd = calendar.startOfDay(for: endDate)
         appState.clearTimelineFocusRange()
         return true
+    }
+
+    private func focusDetail(_ focus: TimelineFocusRange) -> String {
+        let range = focusRangeText(focus)
+        if focus.source == .savedReview && focus.title == L("pending_review.complete.focus_title") {
+            return range
+        }
+        return String(format: L(focus.source.detailLocalizationKey), focus.title, range)
     }
 
     private func focusRangeText(_ focus: TimelineFocusRange) -> String {

@@ -84,7 +84,7 @@ final class ChronicleUITests: XCTestCase {
         try runPublicBetaSmoke(
             language: "zh-Hans",
             appLanguageLabel: "应用语言",
-            finishLabel: "未检查，继续",
+            finishLabel: "跳过检查并继续",
             verifyLanguageSwitch: false
         )
     }
@@ -342,6 +342,7 @@ final class ChronicleUITests: XCTestCase {
             1,
             "The capture outcome title must be announced exactly once."
         )
+        recordWindow(app, "32-saved-note")
         let openNotes = app.buttons["quickMarker.openNotes"]
         XCTAssertTrue(openNotes.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["quickMarker.setLogFolder"].waitForExistence(timeout: 5))
@@ -350,6 +351,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["notes.page"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.descendants(matching: .any)["timeline.workBlocks.page"].exists)
         XCTAssertTrue(app.staticTexts[relabeledStarterText].waitForExistence(timeout: 5))
+        recordWindow(app, "33-note-in-library")
 
         app.terminate()
     }
@@ -3400,6 +3402,7 @@ final class ChronicleUITests: XCTestCase {
         let intervalField = intervalMarkerApp.textFields["quickMarker.text"]
         XCTAssertTrue(intervalField.waitForExistence(timeout: 10))
         replaceText("FocusBlock", in: intervalField, app: intervalMarkerApp)
+        recordWindow(intervalMarkerApp, "34-interval")
         let intervalSubmitButton = intervalMarkerApp.buttons["quickMarker.submit"]
         XCTAssertTrue(intervalSubmitButton.waitForExistence(timeout: 5))
         XCTAssertTrue(waitUntil(timeout: 5) { intervalSubmitButton.isEnabled })
