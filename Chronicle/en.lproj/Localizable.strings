@@ -2831,7 +2831,7 @@
 "integrations.history.open_failed" = "Couldn’t open the export folder. It may have been moved or deleted.";
 /* Encrypted archive availability */
 "archive.unavailable.title" = "Encrypted archive unavailable";
-"archive.unavailable.detail" = "Recording has stopped because Chronicle can’t open the encrypted archive. Your database hasn’t been replaced or reset.";
+"archive.unavailable.detail" = "Recording has stopped. Your database hasn’t been replaced or reset.";
 "archive.unavailable.retry" = "Retry Opening Archive";
 "archive.unavailable.restore_portable_archive" = "Restore from Portable Archive…";
 "archive.recovery_notice.title" = "Previous history restored";

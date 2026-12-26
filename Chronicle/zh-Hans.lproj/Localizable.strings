@@ -2830,7 +2830,7 @@
 "integrations.history.open_failed" = "无法打开导出文件夹，可能已被移动或删除。";
 /* 加密档案可用性 */
 "archive.unavailable.title" = "无法打开加密档案";
-"archive.unavailable.detail" = "暂时无法打开加密档案，已停止记录。现有数据库没有被替换或重置。";
+"archive.unavailable.detail" = "记录已停止。现有数据库未被替换或重置。";
 "archive.unavailable.retry" = "重试打开档案";
 "archive.unavailable.restore_portable_archive" = "从便携式档案恢复…";
 "archive.recovery_notice.title" = "已恢复之前可用的历史";

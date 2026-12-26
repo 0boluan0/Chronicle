@@ -443,6 +443,7 @@ struct PrivacyPreferencesView: View {
                 }
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("privacy.portableArchive.row")
         .id(PreferencesScrollTarget.portableArchive)
     }
