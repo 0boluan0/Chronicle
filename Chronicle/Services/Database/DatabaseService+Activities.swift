@@ -744,30 +744,19 @@ extension DatabaseService {
         return "id, start_time, end_time, app_name, \(bundleColumn), window_title, is_idle, tag_id, \(ruleColumn), \(userColumn), \(effectiveColumn)"
     }
 
-    var activitySummaryColumns: String {
-        let bundleColumn = hasBundleIdColumn ? "bundle_id" : "NULL AS bundle_id"
-        let effectiveColumn = hasEffectiveTagColumn ? "effective_tag_id" : "NULL AS effective_tag_id"
-        return "id, start_time, end_time, app_name, \(bundleColumn), tag_id, \(effectiveColumn), is_idle"
-    }
-
-    func readActivitySummary(statement: OpaquePointer) -> ActivitySummary {
-        let bundleId = sqlite3_column_text(statement, 4).flatMap { String(cString: $0) }
-        let tagId = sqlite3_column_type(statement, 5) == SQLITE_NULL ? nil : sqlite3_column_int64(statement, 5)
-        let effectiveTagId = sqlite3_column_type(statement, 6) == SQLITE_NULL ? nil : sqlite3_column_int64(statement, 6)
-        let isIdle = sqlite3_column_int(statement, 7) != 0
-        return ActivitySummary(
-            id: sqlite3_column_int64(statement, 0),
-            startTime: sqlite3_column_int64(statement, 1),
-            endTime: sqlite3_column_int64(statement, 2),
-            appName: String(cString: sqlite3_column_text(statement, 3)),
-            bundleId: bundleId,
-            tagId: effectiveTagId ?? tagId,
-            isIdle: isIdle
-        )
+    func fetchActivityByIDInternal(id: Int64) throws -> ActivityRow? {
+        let sql = "SELECT \(activitySelectColumns) FROM Activities WHERE id = ?;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw DatabaseError.prepareFailed(sqliteErrorMessage(db), sql: sql)
+        }
+        defer { sqlite3_finalize(statement) }
+        try bind(sql: sql, result: sqlite3_bind_int64(statement, 1, id), detail: "id")
+        return try readActivityRows(statement: statement, sql: sql).first
     }
 
     func activitySignatureMatches(
-        summary: ActivitySummary,
+        summary: ActivityRow,
         appName: String,
         bundleId: String?,
         tagId: Int64?,
@@ -780,13 +769,7 @@ extension DatabaseService {
         } else {
             bundleMatch = summary.appName == appName
         }
-        let tagMatch: Bool
-        if let lhs = summary.tagId, let rhs = tagId {
-            tagMatch = lhs == rhs
-        } else {
-            tagMatch = summary.tagId == nil && tagId == nil
-        }
-        return bundleMatch && tagMatch
+        return bundleMatch && (summary.effectiveTagId ?? summary.tagId) == tagId
     }
 
     func fetchActivitiesInternal(dayStart: Int64, dayEnd: Int64) throws -> [ActivityRow] {
@@ -925,20 +908,18 @@ extension DatabaseService {
         try execute(sql: "BEGIN IMMEDIATE TRANSACTION;")
         do {
             let checkpoint = try latestReviewCheckpointForMutationInternal()
-            if let checkpoint {
-                let persistedStart = try fetchActivityBoundsInternal(id: activityId)?.start ?? startTime
-                if persistedStart < checkpoint {
-                    AppLogger.log(
-                        "Skipped protected mutation op=merge_short_activity activity_id=\(activityId) activity_start=\(persistedStart) checkpoint=\(checkpoint)",
-                        category: "db"
-                    )
-                    try execute(sql: "COMMIT;")
-                    return ShortSessionOutcome(mergedCount: 0, droppedCount: 0)
-                }
+            // The queued cleanup can arrive after a correction, review, or further
+            // checkpoint. Never discard the replacement row or merge away its label.
+            guard let source = try fetchActivityByIDInternal(id: activityId),
+                  source.startTime == startTime, source.endTime == endTime,
+                  source.userTagOverrideId == nil,
+                  checkpoint.map({ source.startTime >= $0 }) ?? true else {
+                try execute(sql: "COMMIT;")
+                return ShortSessionOutcome(mergedCount: 0, droppedCount: 0)
             }
 
             let previousCandidate = try fetchPreviousActivity(endBefore: startTime, excludingId: activityId)
-            let previous: ActivitySummary?
+            let previous: ActivityRow?
             if let checkpoint {
                 previous = previousCandidate.flatMap { $0.startTime >= checkpoint ? $0 : nil }
             } else {
@@ -949,7 +930,8 @@ extension DatabaseService {
             var droppedCount = 0
 
             let matchesPrevious = try previous.map {
-                guard activitySignatureMatches(
+                guard $0.windowTitle == source.windowTitle, $0.ruleTagId == source.ruleTagId,
+                      $0.userTagOverrideId == nil, activitySignatureMatches(
                     summary: $0,
                     appName: appName,
                     bundleId: bundleId,
@@ -965,7 +947,8 @@ extension DatabaseService {
             } ?? false
 
             let matchesNext = try next.map {
-                guard activitySignatureMatches(
+                guard $0.windowTitle == source.windowTitle, $0.ruleTagId == source.ruleTagId,
+                      $0.userTagOverrideId == nil, activitySignatureMatches(
                     summary: $0,
                     appName: appName,
                     bundleId: bundleId,
@@ -1069,7 +1052,7 @@ extension DatabaseService {
                 let segment = working[index]
                 let duration = max(Int64(0), segment.end - segment.start)
 
-                if clampedMinDuration > 0 && duration < clampedMinDuration {
+                if clampedMinDuration > 0 && duration < clampedMinDuration && segment.userTagOverrideId == nil {
                     var mergedIntoNext = false
                     if index + 1 < working.count {
                         var next = working[index + 1]
@@ -1241,9 +1224,9 @@ extension DatabaseService {
         return false
     }
 
-    func fetchPreviousActivity(endBefore: Int64, excludingId: Int64) throws -> ActivitySummary? {
+    func fetchPreviousActivity(endBefore: Int64, excludingId: Int64) throws -> ActivityRow? {
         let sql = """
-        SELECT \(activitySummaryColumns)
+        SELECT \(activitySelectColumns)
         FROM Activities
         WHERE end_time <= ? AND id != ?
         ORDER BY end_time DESC, id DESC
@@ -1261,16 +1244,12 @@ extension DatabaseService {
         try bind(sql: sql, result: sqlite3_bind_int64(statement, 1, endBefore), detail: "endBefore")
         try bind(sql: sql, result: sqlite3_bind_int64(statement, 2, excludingId), detail: "excludingId")
 
-        if sqlite3_step(statement) == SQLITE_ROW, let statement {
-            return readActivitySummary(statement: statement)
-        }
-
-        return nil
+        return try readActivityRows(statement: statement, sql: sql).first
     }
 
-    func fetchNextActivity(startAfter: Int64, excludingId: Int64) throws -> ActivitySummary? {
+    func fetchNextActivity(startAfter: Int64, excludingId: Int64) throws -> ActivityRow? {
         let sql = """
-        SELECT \(activitySummaryColumns)
+        SELECT \(activitySelectColumns)
         FROM Activities
         WHERE start_time >= ? AND id != ?
         ORDER BY start_time ASC, id ASC
@@ -1288,11 +1267,7 @@ extension DatabaseService {
         try bind(sql: sql, result: sqlite3_bind_int64(statement, 1, startAfter), detail: "startAfter")
         try bind(sql: sql, result: sqlite3_bind_int64(statement, 2, excludingId), detail: "excludingId")
 
-        if sqlite3_step(statement) == SQLITE_ROW, let statement {
-            return readActivitySummary(statement: statement)
-        }
-
-        return nil
+        return try readActivityRows(statement: statement, sql: sql).first
     }
 
     func readActivityRows(statement: OpaquePointer?, sql: String) throws -> [ActivityRow] {

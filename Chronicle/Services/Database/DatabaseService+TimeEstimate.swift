@@ -52,7 +52,7 @@ extension DatabaseService {
                     if let cutoff = try latestReviewCheckpointForMutationInternal(), source.startTime < cutoff {
                         throw TimeCorrectionError.frozen
                     }
-                    guard try currentTimeSource(id: source.id) == source else { throw TimeCorrectionError.stale }
+                    guard try fetchActivityByIDInternal(id: source.id) == source else { throw TimeCorrectionError.stale }
                     switch edit {
                     case .automatic:
                         try restoreAutomaticTimeTag(source)
@@ -76,17 +76,6 @@ extension DatabaseService {
                 completion(.success(()))
             } catch { completion(.failure(error)) }
         }
-    }
-
-    private func currentTimeSource(id: Int64) throws -> ActivityRow? {
-        let sql = "SELECT \(activitySelectColumns) FROM Activities WHERE id = ?;"
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-            throw DatabaseError.prepareFailed(sqliteErrorMessage(db), sql: sql)
-        }
-        defer { sqlite3_finalize(statement) }
-        try bind(sql: sql, result: sqlite3_bind_int64(statement, 1, id), detail: "id")
-        return try readActivityRows(statement: statement, sql: sql).first
     }
 
     private func restoreAutomaticTimeTag(_ row: ActivityRow) throws {

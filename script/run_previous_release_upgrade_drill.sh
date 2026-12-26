@@ -34,7 +34,8 @@ OLD_SUPPORT="${ISOLATED_HOME}/Library/Application Support/${OLD_PRODUCT_NAME}"
 OLD_DATABASE="${OLD_SUPPORT}/activity.sqlite"
 OLD_PID=""
 CANDIDATE_PID=""
-PACKAGE_ARGS=()
+# An empty array is unbound under set -u on the system Bash 3.2.
+PACKAGE_ARGS=(-onlyUsePackageVersionsFromResolvedFile)
 LOG_TEE_PID=""
 DRILL_SUCCEEDED=0
 OLD_EXECUTABLE_SHA256=""

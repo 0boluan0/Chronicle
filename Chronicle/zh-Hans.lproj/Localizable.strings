@@ -3016,7 +3016,7 @@
 "time.report.day" = "每日投入";
 "time.report.month" = "每月投入";
 "time.report.header" = "基于保留的 Mac 活动记录估算";
-"time.report.context" = "含 %@ 相关工具使用时间";
+"time.report.context" = "含上下文归类 %@";
 "time.report.reading" = "含 %@ 推测阅读时间";
 "time.report.only" = "学习、练习与项目工作";
 "time.range.hour" = "小时分布";
@@ -3028,7 +3028,7 @@
 "time.strict" = "计入推测阅读时间";
 "time.method" = "估算方式";
 "time.method.explain" = "只统计这台 Mac 实际记录的时间。深度工作包含课程、研究与项目，学习合计另含练习。邮件等事务、休闲、空闲和未分类时段单列。";
-"time.method.context" = "在同一课程或项目前后，最长 3 分钟的辅助工具操作可归入该任务。记录中断、暂停、锁屏和睡眠都会切断关联。";
+"time.method.context" = "同一课程的两段记录之间，最长 12 分钟的未命名课件可归入该课。辅助工具最多计入 3 分钟。记录中断、暂停、锁屏和睡眠会切断关联。";
 "time.method.reading" = "同一份学习资料连续活跃至少 1 分钟，无操作后回到同一窗口，期间最多 16 分钟可算作阅读。没有返回记录的时段仍算空闲。";
 "time.method.limit" = "类别表示活动类型，无法衡量实际专注程度。已删除的记录和手动补录的活动不计入此处。";
 "time.notice.titles" = "识别课程和项目";

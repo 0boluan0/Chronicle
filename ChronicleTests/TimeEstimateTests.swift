@@ -299,3 +299,25 @@ extension TimeEstimateTests {
         }
     }
 }
+
+extension TimeEstimateTests {
+    func testGenericCourseMaterialUsesOnlyConsistentNearbyCourseNames() {
+        let material = [
+            row(1, 0, 460, "Safari", "IC447 · Moodle"),
+            row(2, 460, 980, "Preview", "Lecture 2 • Part 1.pdf"),
+            row(3, 980, 1_010, "Calculator")
+        ]
+        func estimate(_ next: String, boundary: [Int64] = []) -> TimeEstimate {
+            TimeEstimate.calculate(activities: material + [row(4, 1_010, 1_200, "Safari", next)],
+                                   tags: [], start: 0, end: 1_200, boundaries: boundary)
+        }
+        let same = estimate("IC447 · problem set")
+        XCTAssertEqual(same.subjects.first?.seconds, 1_200)
+        XCTAssertEqual(same.contextual, 550)
+        XCTAssertEqual(estimate("ST445 · problem set").contextual, 0)
+        XCTAssertEqual(estimate("IC447 · problem set", boundary: [700]).contextual, 0)
+        XCTAssertEqual(estimate("Unrelated page").contextual, 0)
+        let interrupted = material.prefix(2) + [row(3, 980, 1_010, "Mail"), row(4, 1_010, 1_200, "Safari", "IC447")]
+        XCTAssertEqual(TimeEstimate.calculate(activities: Array(interrupted), tags: [], start: 0, end: 1_200).contextual, 0)
+    }
+}

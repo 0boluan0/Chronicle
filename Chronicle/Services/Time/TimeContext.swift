@@ -5,6 +5,7 @@ import Foundation
 nonisolated enum TimeContext {
     private static let readingLimit: Int64 = 16 * 60
     private static let toolLimit: Int64 = 3 * 60
+    private static let materialLimit: Int64 = 12 * 60
 
     static func resolve(_ pieces: inout [TimeSlice], boundaries: [Int64], includeReading: Bool) {
         guard pieces.count >= 3 else { return }
@@ -29,7 +30,18 @@ nonisolated enum TimeContext {
             if includeReading, between.count == 1, duration <= readingLimit,
                pieces[previous + 1].source.isIdle, isReading(before, current) {
                 pieces[previous + 1].label = TimeLabel(kind: .study, subject: current.label.subject, basis: .reading)
-            } else if duration <= toolLimit, between.allSatisfy({ isSupportingTool(pieces[$0]) }) {
+            } else if duration <= materialLimit {
+                var tools: Int64 = 0
+                var valid = true
+                for i in between {
+                    if isSupportingTool(pieces[i]) {
+                        tools += pieces[i].seconds
+                    } else if !isGenericMaterial(pieces[i]) || current.label.kind != .study {
+                        valid = false
+                        break
+                    }
+                }
+                guard valid, tools <= toolLimit else { continue }
                 for i in between {
                     pieces[i].label = TimeLabel(kind: current.label.kind, subject: current.label.subject, basis: .context)
                 }
@@ -39,7 +51,11 @@ nonisolated enum TimeContext {
 
     private static func isAnchor(_ piece: TimeSlice) -> Bool {
         let label = piece.label
-        return label.kind.isInvested && (label.basis == .title || label.basis == .tag)
+        return label.kind.isInvested && !isGenericMaterial(piece) && (label.basis == .title || label.basis == .tag)
+    }
+
+    private static func isGenericMaterial(_ piece: TimeSlice) -> Bool {
+        piece.label.basis == .title && piece.label.subject == .topic(.course)
     }
 
     private static func isReading(_ left: TimeSlice, _ right: TimeSlice) -> Bool {

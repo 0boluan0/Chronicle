@@ -3017,7 +3017,7 @@
 "time.report.day" = "Daily totals";
 "time.report.month" = "Monthly totals";
 "time.report.header" = "Estimated time from retained Mac records";
-"time.report.context" = "Includes %@ of related tool use";
+"time.report.context" = "Includes %@ matched from nearby records";
 "time.report.reading" = "Includes %@ of likely reading";
 "time.report.only" = "Study, practice and project work";
 "time.range.hour" = "By hour";
@@ -3029,7 +3029,7 @@
 "time.strict" = "Include likely reading";
 "time.method" = "How time is estimated";
 "time.method.explain" = "Only time recorded on this Mac counts. Deep work combines study, research and project work. Practice also counts towards study. Email, leisure, idle time and unclassified intervals stay separate.";
-"time.method.context" = "A switch of up to 3 minutes to a supporting tool can belong to the matching course or project on either side. Recording gaps, pauses, screen locks and sleep break this link.";
+"time.method.context" = "Between matching study records, up to 12 minutes of unnamed course material can inherit the subject. Related tool use is capped at 3 minutes. A gap, pause, lock or sleep breaks the link.";
 "time.method.reading" = "An idle interval up to 16 minutes can count as reading if the same study document is visible before and after it, following at least one minute of activity. An open-ended absence stays idle.";
 "time.method.limit" = "A category estimates the kind of activity. It cannot measure concentration. Deleted records and manual entries are outside these totals.";
 "time.notice.titles" = "Identify courses and projects";

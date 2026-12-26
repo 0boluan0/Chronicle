@@ -54,16 +54,6 @@ enum DatabaseError: Error, LocalizedError {
     }
 }
 
-struct ActivitySummary {
-    let id: Int64
-    let startTime: Int64
-    let endTime: Int64
-    let appName: String
-    let bundleId: String?
-    let tagId: Int64?
-    let isIdle: Bool
-}
-
 struct ShortSessionOutcome {
     let mergedCount: Int
     let droppedCount: Int

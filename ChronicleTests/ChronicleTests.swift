@@ -10389,6 +10389,25 @@ final class ChronicleTests: XCTestCase {
         XCTAssertFalse(rows.contains(where: { $0.id == mutableID }))
     }
 
+    func testCleanupDoesNotChargeAShortOffTopicTabToItsNeighbours() throws {
+        let db = makeTestDatabase("short-browser-titles")
+        func record(_ start: Int64, _ end: Int64, _ title: String) throws -> Int64 {
+            try insertTestActivity(db: db, start: start, end: end, appName: "Web", bundleId: "test.web", windowTitle: title)
+        }
+        _ = try record(100, 200, "ST447")
+        let brief = try record(200, 204, "Concert - YouTube")
+        _ = try record(204, 300, "ST447")
+        let outcome = try awaitResult("discard a separate brief tab") { completion in
+            db.mergeShortActivityIfNeeded(activityId: brief, startTime: 200, endTime: 204, appName: "Web",
+                                          bundleId: "test.web", tagId: nil, isIdle: false,
+                                          minDurationSeconds: 5, mergeGapSeconds: 3, completion: completion)
+        }.get()
+        XCTAssertEqual(outcome.mergedCount, 0)
+        let rows = fetchActivities(db: db, rangeStart: 100, rangeEnd: 300)
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertEqual(TimeEstimate.calculate(activities: rows, tags: [], start: 100, end: 300).learning, 196)
+    }
+
     func testShortSessionCleanupDoesNotMergeAcrossPauseBoundary() throws {
         let db = makeTestDatabase("short-merge-pause-boundary")
         let base = Int64(Date().timeIntervalSince1970) - 600
