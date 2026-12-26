@@ -285,6 +285,15 @@ struct SubtleButtonStyle: ButtonStyle {
         HoverLabel(label: configuration.label, pressed: configuration.isPressed, tint: tint)
     }
 
+    /// Extend the ink, not the view. Negative padding on the background made
+    /// the accessible button frame grow when the pointer entered the label.
+    private struct HoverWash: Shape {
+        func path(in rect: CGRect) -> Path {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .path(in: rect.insetBy(dx: -6, dy: -3))
+        }
+    }
+
     private struct HoverLabel: View {
         let label: ButtonStyleConfiguration.Label
         let pressed: Bool
@@ -299,17 +308,16 @@ struct SubtleButtonStyle: ButtonStyle {
                 .contentShape(Rectangle())
                 .background {
                     let visible = enabled && (pressed || hovering)
-                    let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    let shape = HoverWash()
                     shape.fill(tint.opacity(visible ? (pressed ? 0.16 : 0.085) : 0))
                         .overlay {
                             if visible && contrast == .increased {
-                                shape.strokeBorder(tint, lineWidth: 1)
+                                shape.stroke(tint, lineWidth: 1)
                             }
                         }
-                        .padding(.horizontal, -6)
-                        .padding(.vertical, -3)
                         .animation(reduceMotion || pressed ? nil : .easeOut(duration: 0.12), value: visible)
                         .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
                 .opacity(enabled ? 1 : 0.5)
                 .onHover { hovering = $0 }

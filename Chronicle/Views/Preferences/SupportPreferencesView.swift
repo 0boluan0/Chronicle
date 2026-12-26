@@ -402,6 +402,8 @@ struct SupportPreferencesView: View {
         MetadataLine(spacing: 10, lineSpacing: 10) {
             content()
         }
+        // Keep the group's identifier separate from the individual buttons.
+        .accessibilityElement(children: .contain)
     }
 
     private var versionString: String {

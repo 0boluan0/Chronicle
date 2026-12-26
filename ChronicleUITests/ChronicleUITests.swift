@@ -463,7 +463,7 @@ final class ChronicleUITests: XCTestCase {
         let floating = app.windows.containing(.textField, identifier: "quickMarker.text").firstMatch
         if floating.exists {
             let image = XCTAttachment(screenshot: floating.screenshot())
-            image.name = "Chronicle-57-floating-\(surfaceLanguage)"
+            image.name = "Chronicle-59-floating-\(surfaceLanguage)"
             image.lifetime = .keepAlways
             add(image)
         }
@@ -3471,18 +3471,22 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(cancelRequest.exists)
 
         clickElement(cancelRequest, in: app)
-        let manualNotice = app.staticTexts.matching(
-            textContains(surfaceLabel(english: "Open Chronicle yourself", simplifiedChinese: "登录后需手动打开 Chronicle"))
-        ).firstMatch
+        let startup = app.descendants(matching: .any)["preferences.general.startupHeader"]
+        let manualNotice = surfaceLabel(english: "Recording starts when you open Chronicle.",
+                                        simplifiedChinese: "手动打开 Chronicle 后才开始记录。")
         XCTAssertTrue(waitUntil(timeout: 5) {
-            manualNotice.exists && !pendingNotice.exists &&
+            startup.exists && self.accessibilityText(startup).contains(manualNotice) && !pendingNotice.exists &&
                 launchToggle.isEnabled && String(describing: launchToggle.value ?? "") == "0" &&
                 !openSettings.exists && !cancelRequest.exists
         })
 
         clickElement(launchToggle, in: app)
         XCTAssertTrue(waitUntil(timeout: 5) {
-            launchToggle.isEnabled && controlIsOn(launchToggle) && !manualNotice.exists
+            launchToggle.isEnabled && controlIsOn(launchToggle) &&
+                self.accessibilityText(startup).contains(self.surfaceLabel(
+                    english: "Recording starts when you sign in to this Mac.",
+                    simplifiedChinese: "登录这台 Mac 后自动开始记录。"
+                ))
         })
         app.terminate()
     }
