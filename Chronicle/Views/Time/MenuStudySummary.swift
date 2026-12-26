@@ -1,40 +1,39 @@
 import SwiftUI
 
-/// Same visual anchor as the open overview, sized for a menu bar window.
-/// Text determines the width available to the illustration.
+/// Use the same landscape, type and reading order as the overview, with
+/// a quiet area for the full two-digit hour and minute label.
 struct MenuStudySummary: View {
     let learning: Int64?
     @State private var hovering = false
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text("time.popover")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.9))
-                    .lineLimit(1).minimumScaleFactor(0.87)
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 5) {
+                    Text("time.popover")
+                        .font(.system(size: 13, weight: .medium))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.88)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
+                        .accessibilityHidden(true)
+                }
                 if let learning {
-                    DurationLabel(seconds: learning, size: 33, color: .white, unitColor: .white.opacity(0.86))
+                    DurationLabel(seconds: learning, size: 38)
                 } else {
-                    Text("time.open").font(DesignSystem.Typography.panelTitle)
+                    Text("time.open")
+                        .font(.system(size: 15, weight: .semibold))
+                        .lineLimit(1).minimumScaleFactor(0.86)
                 }
             }
-            .frame(minHeight: 60, alignment: .leading)
             .layoutPriority(1)
-            Image(systemName: "chevron.right")
-                .font(.system(size: 12, weight: .semibold))
-                .frame(minWidth: 68, maxWidth: .infinity, alignment: .trailing)
-                .frame(height: 60, alignment: .top)
-                .padding(.top, 2)
-                .overlay(alignment: .bottomTrailing) {
-                    DawnIllustration(bleedsToEdge: true).frame(height: 52).offset(y: 14)
-                }
+            LakeScene().frame(minWidth: 134, maxWidth: .infinity).frame(height: 88)
         }
-        .foregroundStyle(.white)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .background(DesignSystem.Colors.horizon)
-        .overlay(Color.white.opacity(hovering ? 0.055 : 0))
+        .foregroundStyle(DesignSystem.Colors.primaryText)
+        .padding(.leading, 16)
+        .background(LakeScene.sky)
+        .overlay(DesignSystem.Colors.accentSkyBlue.opacity(hovering ? 0.07 : 0))
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }

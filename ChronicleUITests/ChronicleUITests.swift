@@ -1950,6 +1950,19 @@ final class ChronicleUITests: XCTestCase {
         screenshot.lifetime = .keepAlways
         add(screenshot)
 
+        let observed = app.buttons["time.observed"]
+        XCTAssertTrue(observed.waitForExistence(timeout: 5))
+        XCTAssertTrue(observed.label.contains(surfaceLabel(english: "7h 05m", simplifiedChinese: "7 小时 05 分")))
+        clickElement(observed, in: app)
+        let filter = app.textFields["time.records.search"]
+        XCTAssertTrue(filter.waitForExistence(timeout: 5))
+        replaceText("ST447", in: filter, app: app)
+        XCTAssertTrue(app.staticTexts["ST447"].waitForExistence(timeout: 5))
+        XCTAssertTrue(waitUntil(timeout: 5) { !app.staticTexts["Atlas"].exists })
+        let matchingTime = app.descendants(matching: .any)["time.records.duration"]
+        let expectedTime = surfaceLabel(english: "1h 30m", simplifiedChinese: "1 小时 30 分")
+        XCTAssertTrue(waitUntil(timeout: 5) { self.accessibilityText(matchingTime).contains(expectedTime) })
+        clickElement(app.buttons["time.records.done"], in: app)
         clickElement(app.buttons["time.kind.study"], in: app)
         XCTAssertTrue(app.staticTexts["ST447"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["Atlas"].exists)
@@ -1965,6 +1978,7 @@ final class ChronicleUITests: XCTestCase {
         }, "The corrected subject should appear on the overview.")
         let week = app.radioGroups["time.range"].radioButtons[surfaceLabel(english: "Week", simplifiedChinese: "周")]
         clickElement(week, in: app)
+        recordWindow(app, "53-week")
         clickElement(app.buttons["time.report"], in: app)
         let report = app.staticTexts["time.report.body"]
         XCTAssertTrue(report.waitForExistence(timeout: 5))

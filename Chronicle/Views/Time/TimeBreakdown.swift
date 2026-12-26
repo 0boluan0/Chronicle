@@ -127,14 +127,15 @@ struct DurationLabel: View {
 
     private var attributed: AttributedString {
         let text = TimeText.duration(seconds, compact: compact)
-        let numeral = Font.system(size: size, weight: size > 36 ? .medium : .semibold, design: .rounded)
-        let unit = Font.system(size: max(12, size * 0.39), weight: .medium)
+        let numeral = Font.system(size: size, weight: size > 36 ? .medium : .semibold, design: size > 36 ? .serif : .default)
+        let unit = Font.system(size: max(12, size * 0.32), weight: .medium)
         var result = AttributedString()
         var remaining = text[...]
         while let first = remaining.first {
             let number = first.isNumber
             let group = remaining.prefix { $0.isNumber == number }
             var run = AttributedString(String(group))
+            if !number && first.isLetter && size >= 16 { result.append(AttributedString("\u{2009}")) }
             run.font = number ? numeral : unit
             run.foregroundColor = number ? color : unitColor
             result.append(run)
@@ -155,45 +156,23 @@ struct TimeBreakdown: View {
     var compactHeight = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: compactHeight ? 20 : 26) {
             metrics
-                .padding(.top, 2)
-                .padding(.bottom, compactHeight ? 15 : 20)
-                .padding(.horizontal, -6)
-
-            TimeTrend(data: data, mode: mode, plotHeight: compactHeight ? 86 : 98, drill: drill)
-
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 14) {
-                    activityTotals()
-                    Spacer(minLength: 0)
-                    controls
-                }
-                VStack(alignment: .leading, spacing: 12) {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 14) { activityTotals() }
-                        HStack(alignment: .top, spacing: 10) { activityTotals(stacked: true) }
-                    }
-                    controls
-                }
+            TimePairLayout(content: .panels, compact: compactHeight) {
+                subjects
+                activities
             }
-            .padding(.vertical, compactHeight ? 13 : 17)
-            Rectangle().fill(DesignSystem.Colors.hairline).frame(height: 1)
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 44) {
-                    subjects.frame(minWidth: 264, idealWidth: 278, maxWidth: .infinity)
-                    activities.frame(minWidth: 264, idealWidth: 278, maxWidth: .infinity)
-                }
-                VStack(alignment: .leading, spacing: 26) {
-                    subjects
-                    activities
-                }
+            .padding(.horizontal, 5)
+            VStack(spacing: compactHeight ? 14 : 18) {
+                Rectangle().fill(DesignSystem.Colors.hairline).frame(height: 1)
+                TimeTrend(data: data, mode: mode, plotHeight: compactHeight ? 78 : 94,
+                          inspect: inspect, openReport: openReport, drill: drill)
             }
-            .padding(.top, compactHeight ? 15 : 20)
-            .padding(.bottom, 6)
+            .padding(.horizontal, 5)
         }
+        .padding(.bottom, 7)
         .foregroundStyle(DesignSystem.Colors.primaryText)
-        .padding(.horizontal, 7)
+        .padding(.horizontal, 2)
     }
 
     private var subjects: some View {
@@ -206,108 +185,92 @@ struct TimeBreakdown: View {
 
     private var metrics: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(alignment: .lastTextBaseline, spacing: 34) {
-                study.fixedSize().padding(.trailing, 12)
-                projects.fixedSize()
-                investment.fixedSize()
-                Color.clear
-                    .frame(minWidth: 144, maxWidth: .infinity)
-                    .frame(height: 1)
-                    .overlay(alignment: .bottomTrailing) {
-                        DawnIllustration(bleedsToEdge: true)
-                            .frame(height: 75)
-                            .offset(y: compactHeight ? 26 : 30)
-                    }
-            }
-            HStack(alignment: .lastTextBaseline, spacing: 22) {
+            HStack(spacing: 0) {
                 study.fixedSize()
-                Spacer(minLength: 4)
-                projects.fixedSize()
-                investment.fixedSize()
+                Rectangle().fill(DesignSystem.Colors.primaryText.opacity(0.13))
+                    .frame(width: 1, height: 57)
+                    .padding(.horizontal, compactHeight ? 21 : 27)
+                summaries
+                LakeScene()
+                    .frame(minWidth: 206, idealWidth: 210)
+                    .frame(height: compactHeight ? 116 : 132)
             }
+            .padding(.leading, 22)
+
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 10) {
+                    study
+                    smallSummaries
+                }.fixedSize()
+                LakeScene().frame(minWidth: 238, idealWidth: 240).frame(height: 164)
+            }
+            .padding(.leading, 20)
+
+            HStack(spacing: 0) {
+                study.fixedSize()
+                Spacer(minLength: 20)
+                summaries
+            }
+            .padding(20)
+
             VStack(alignment: .leading, spacing: 14) {
                 study
-                HStack(alignment: .top, spacing: 18) {
-                    projects.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                    investment.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                }
+                smallSummaries
             }
+            .padding(18)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 22)
-        .padding(.vertical, compactHeight ? 14 : 18)
-        .background(DesignSystem.Colors.horizon)
+        .background(LakeScene.sky)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     private var study: some View {
-        metric("time.learning", data.learning, "time.learning", .learning,
-               leading: true)
-    }
-
-    private var projects: some View {
-        metric("time.kind.project", data.seconds(.project), "time.project", .kind(.project))
-    }
-
-    private var investment: some View {
-        metric("time.invested", data.invested, "time.invested", .invested)
-    }
-
-    private func metric(_ title: String, _ seconds: Int64, _ identifier: String, _ filter: TimeRecordFilter,
-                        leading: Bool = false) -> some View {
-        let text = TimeText.duration(seconds, compact: !leading)
-        return Button { inspect(filter) } label: {
-            VStack(alignment: .leading, spacing: leading ? 2 : 8) {
-                HStack(spacing: 6) {
-                    if leading { Image(systemName: "book") }
-                    Text(L(title)).lineLimit(1).minimumScaleFactor(0.84)
-                }
-                .font(.system(size: leading ? 14 : 12, weight: .medium))
-                .foregroundStyle(leading ? Color.white : Color.white.opacity(0.8))
-                DurationLabel(seconds: seconds, size: leading ? 51 : 26, compact: !leading, color: .white, unitColor: .white.opacity(0.85))
+        Button { inspect(.learning) } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("time.learning")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(DesignSystem.Colors.primaryText)
+                DurationLabel(seconds: data.learning, size: compactHeight ? 50 : 57)
             }
-        }
-        .buttonStyle(SubtleButtonStyle(tint: .white))
-        .accessibilityLabel("\(L(title)), \(text)")
-        .accessibilityIdentifier(identifier)
-    }
-
-    @ViewBuilder private func activityTotals(stacked: Bool = false) -> some View {
-        total("time.active", data.active, .active, stacked: stacked)
-        total("time.kind.idle", data.seconds(.idle), .kind(.idle), stacked: stacked)
-        total("time.observed", data.observed, .all, stacked: stacked)
-    }
-
-    private var controls: some View {
-        HStack(spacing: 12) {
-            Button { inspect(.all) } label: {
-                Label("time.evidence", systemImage: "list.bullet")
-            }
-            .accessibilityIdentifier("time.records")
-            Button(action: openReport) {
-                Label(mode == .week ? "time.report.week" : "time.report", systemImage: "doc.text")
-            }
-            .accessibilityIdentifier("time.report")
-        }
-        .font(DesignSystem.Typography.smallLabel)
-        .buttonStyle(.borderless)
-        .foregroundStyle(DesignSystem.Colors.accentSkyBlue)
-        .fixedSize()
-    }
-
-    private func total(_ title: LocalizedStringKey, _ seconds: Int64, _ filter: TimeRecordFilter,
-                       stacked: Bool) -> some View {
-        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
-                             : AnyLayout(HStackLayout(spacing: 5))
-        return Button { inspect(filter) } label: {
-            layout {
-                Text(title).foregroundStyle(DesignSystem.Colors.secondaryText)
-                Text(TimeText.duration(seconds, compact: true)).fontWeight(.medium)
-            }
-            .font(DesignSystem.Typography.caption).monospacedDigit()
-            .lineLimit(1).minimumScaleFactor(0.75)
         }
         .buttonStyle(SubtleButtonStyle())
-        .fixedSize(horizontal: !stacked, vertical: true)
+        .accessibilityLabel("\(L("time.learning")), \(TimeText.duration(data.learning))")
+        .accessibilityIdentifier("time.learning")
+    }
+
+    private var summaries: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            secondary(stacked: false)
+        }.fixedSize()
+    }
+
+    private var smallSummaries: some View {
+        HStack(alignment: .top, spacing: 24) {
+            secondary(stacked: true)
+        }
+    }
+
+    @ViewBuilder private func secondary(stacked: Bool) -> some View {
+        metric("time.kind.project", data.seconds(.project), "time.project", .kind(.project), stacked: stacked)
+        metric("time.invested", data.invested, "time.invested", .invested, stacked: stacked)
+    }
+
+    private func metric(_ title: String, _ seconds: Int64, _ identifier: String,
+                        _ filter: TimeRecordFilter, stacked: Bool) -> some View {
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        return Button { inspect(filter) } label: {
+            layout {
+                Text(L(title))
+                    .font(DesignSystem.Typography.smallLabel)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
+                    .fixedSize()
+                    .frame(width: stacked ? nil : 96, alignment: .leading)
+                DurationLabel(seconds: seconds, size: stacked ? 17 : 19, compact: true)
+            }
+        }
+        .buttonStyle(SubtleButtonStyle())
+        .accessibilityLabel("\(L(title)), \(TimeText.duration(seconds, compact: true))")
+        .accessibilityIdentifier(identifier)
     }
 }

@@ -48,6 +48,7 @@ enum DesignSystem {
     }
 
     enum Typography {
+        static let wordmark = Font.system(size: 18, weight: .bold, design: .serif)
         static let title = Font.system(size: 21, weight: .semibold)
         static let sectionHeader = Font.system(size: 14, weight: .semibold)
         static let body = Font.body

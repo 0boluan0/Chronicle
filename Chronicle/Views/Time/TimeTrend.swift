@@ -4,6 +4,9 @@ import SwiftUI
 /// Daily views always use a 60-minute scale. The rest share the largest bucket.
 struct TimeTrend: View {
     let mode: DateRangeMode
+    private let data: TimeEstimate
+    private let inspect: (TimeRecordFilter) -> Void
+    private let openReport: () -> Void
     let buckets: [TimeBucket]
     let drill: (TimeBucket) -> Void
     private let axis: [String]
@@ -12,7 +15,11 @@ struct TimeTrend: View {
     @State private var hovered: Date?
 
     init(data: TimeEstimate, mode: DateRangeMode, plotHeight: CGFloat, calendar: Calendar = .current,
+         inspect: @escaping (TimeRecordFilter) -> Void, openReport: @escaping () -> Void,
          drill: @escaping (TimeBucket) -> Void) {
+        self.data = data
+        self.inspect = inspect
+        self.openReport = openReport
         self.mode = mode
         self.plotHeight = plotHeight
         self.drill = drill
@@ -40,77 +47,201 @@ struct TimeTrend: View {
         }
     }
 
+    enum Mark: Equatable {
+        case empty
+        case trace
+        case bar(CGFloat)
+    }
+
+    /// A point marks presence when a proportional column would disappear.
+    /// Never change the domain or inflate the duration to a minimum bar.
+    static func mark(seconds: Int64, peak: Int64, height: CGFloat) -> Mark {
+        guard seconds > 0, peak > 0, height > 0 else { return .empty }
+        let scaled = height * CGFloat(seconds) / CGFloat(peak)
+        return scaled < 2 ? .trace : .bar(scaled)
+    }
+
     private let plotHeight: CGFloat
     private let axisHeight: CGFloat = 23
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(title).font(DesignSystem.Typography.smallLabel)
-                Spacer(minLength: 4)
-                if let hovered, let index = buckets.firstIndex(where: { $0.date == hovered }) {
-                    Text(label(index)).lineLimit(1).minimumScaleFactor(0.82)
-                } else if mode == .day {
-                    Text("time.axis.hour")
-                } else {
-                    Text(TimeText.duration(buckets.map(\.observed).max() ?? 0, compact: true))
+        VStack(alignment: .leading, spacing: 17) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 16) {
+                    heading
+                    readout.frame(minWidth: 215, idealWidth: 224, maxWidth: .infinity, alignment: .leading)
+                    controls
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        heading
+                        Spacer(minLength: 0)
+                        controls
+                    }
+                    readout
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    heading
+                    readout
+                    controls
                 }
             }
-            .font(DesignSystem.Typography.caption)
-            .monospacedDigit()
-            .foregroundStyle(DesignSystem.Colors.secondaryText)
-            GeometryReader { proxy in
-                let step = proxy.size.width / CGFloat(max(buckets.count, 1))
-                let width = max(1, min(mode == .week ? 50 : 32, step * (mode == .day ? 0.69 : 0.64)))
-                ZStack(alignment: .topLeading) {
-                    grid
-                    HStack(alignment: .bottom, spacing: 0) {
-                        ForEach(buckets.indices, id: \.self) { i in
-                            column(i, step: step, width: width)
+            HStack(alignment: .top, spacing: 10) {
+                GeometryReader { proxy in
+                    let step = proxy.size.width / CGFloat(max(buckets.count, 1))
+                    let width = max(1, min(mode == .week ? 46 : 32, step * (mode == .day ? 0.58 : 0.59)))
+                    ZStack(alignment: .topLeading) {
+                        grid
+                        HStack(alignment: .bottom, spacing: 0) {
+                            ForEach(buckets.indices, id: \.self) { i in
+                                column(i, step: step, width: width)
+                            }
                         }
                     }
                 }
+                scale
             }
             .frame(height: plotHeight + axisHeight)
         }
     }
 
+    private var heading: some View {
+        Text(title)
+            .font(DesignSystem.Typography.panelTitle)
+            .foregroundStyle(DesignSystem.Colors.primaryText)
+            .accessibilityAddTraits(.isHeader)
+            .fixedSize()
+    }
+
+    private var readout: some View {
+        let hoveredIndex = hovered.flatMap { date in buckets.firstIndex { $0.date == date } }
+        return activityTotals
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .leading) {
+                if let hoveredIndex {
+                    Text(label(hoveredIndex))
+                        .font(DesignSystem.Typography.caption.monospacedDigit())
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
+                        .lineLimit(1).minimumScaleFactor(0.82)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                        .background(DesignSystem.Colors.paper)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+    }
+
+    /// Daily bars have a fixed, exact half-hour line. Other maxima can be uneven.
+    private var scale: some View {
+        VStack(alignment: .trailing, spacing: 0) {
+            Text(mode == .day ? L("time.axis.hour") : TimeText.duration(peak, compact: true))
+            Spacer(minLength: 0)
+            if mode == .day {
+                Text(TimeText.duration(1_800))
+                Spacer(minLength: 0)
+            }
+            Text("0")
+        }
+        .font(.system(size: 11).monospacedDigit())
+        .foregroundStyle(DesignSystem.Colors.mutedText)
+        .fixedSize(horizontal: true, vertical: false)
+        .frame(height: plotHeight + 14).offset(y: -7)
+        .accessibilityHidden(true)
+    }
+
+    private var activityTotals: some View {
+        HStack(spacing: 16) {
+            total("time.active", data.active, .active)
+            total("time.kind.idle", data.seconds(.idle), .kind(.idle))
+        }
+    }
+
+    private var controls: some View {
+        HStack(spacing: 12) {
+            Button { inspect(.all) } label: {
+                Label("time.evidence", systemImage: "list.bullet")
+            }
+            .accessibilityIdentifier("time.records")
+            Button(action: openReport) {
+                Label(mode == .week ? "time.report.week" : "time.report", systemImage: "doc.text")
+            }
+            .accessibilityIdentifier("time.report")
+        }
+        .font(DesignSystem.Typography.smallLabel)
+        .buttonStyle(.borderless)
+        .foregroundStyle(DesignSystem.Colors.accentSkyBlue)
+        .fixedSize()
+    }
+
+    private func total(_ title: LocalizedStringKey, _ seconds: Int64, _ filter: TimeRecordFilter) -> some View {
+        Button { inspect(filter) } label: {
+            HStack(spacing: 6) {
+                Text(title).foregroundStyle(DesignSystem.Colors.secondaryText)
+                Text(TimeText.duration(seconds, compact: true)).fontWeight(.semibold)
+            }
+            .font(DesignSystem.Typography.caption.monospacedDigit())
+            .lineLimit(1)
+        }
+        .buttonStyle(SubtleButtonStyle())
+        .fixedSize()
+    }
+
     private var grid: some View {
-        VStack(spacing: 0) {
-            Rectangle().fill(DesignSystem.Colors.hairline).frame(height: 1)
-            Spacer()
-            Rectangle().fill(DesignSystem.Colors.hairline).frame(height: 1)
-            Spacer()
-            Rectangle().fill(DesignSystem.Colors.separator).frame(height: 1)
+        Canvas { context, size in
+            for fraction in [0.0, 0.5, 1.0] {
+                let baseline = fraction == 1
+                let y = fraction * (size.height - 1) + 0.5
+                var line = Path()
+                line.move(to: CGPoint(x: 0, y: y))
+                line.addLine(to: CGPoint(x: size.width, y: y))
+                context.stroke(line, with: .color(baseline ? DesignSystem.Colors.separator : DesignSystem.Colors.hairline),
+                               style: StrokeStyle(lineWidth: 1, dash: baseline ? [] : [3, 3]))
+            }
         }
         .frame(height: plotHeight)
         .accessibilityHidden(true)
     }
 
+    @ViewBuilder private func ink(_ bucket: TimeBucket, width: CGFloat) -> some View {
+        switch Self.mark(seconds: bucket.observed, peak: peak, height: plotHeight) {
+        case .empty:
+            Color.clear.frame(width: width, height: 0)
+        case .trace:
+            let kind = TimeKind.allCases.max { bucket.byKind[$0, default: 0] < bucket.byKind[$1, default: 0] }
+            Circle().fill(kind?.chartEdge ?? DesignSystem.Colors.secondaryText)
+                .frame(width: 5, height: 5)
+        case .bar(let height):
+            let radius = min(4, width / 4, height / 2)
+            VStack(spacing: 0) {
+                layers(in: bucket)
+            }
+            .frame(width: width, height: height, alignment: .bottom)
+            .clipShape(UnevenRoundedRectangle(topLeadingRadius: radius, topTrailingRadius: radius))
+        }
+    }
+
+    private func layers(in bucket: TimeBucket) -> some View {
+        ForEach(TimeKind.allCases.reversed()) { kind in
+            if let seconds = bucket.byKind[kind], seconds > 0 {
+                TimeKindFill(kind: kind)
+                    .frame(height: plotHeight * CGFloat(seconds) / CGFloat(peak))
+            }
+        }
+    }
+
     private func column(_ index: Int, step: CGFloat, width: CGFloat) -> some View {
         let bucket = buckets[index]
         let isHovered = hovered == bucket.date
-        let height = plotHeight * CGFloat(bucket.observed) / CGFloat(peak)
-        let radius = min(4, width / 4, height * 0.5)
         return Button { drill(bucket) } label: {
             VStack(spacing: 0) {
-                VStack(spacing: 0) {
-                    ForEach(TimeKind.allCases.reversed()) { kind in
-                        if let seconds = bucket.byKind[kind], seconds > 0 {
-                            TimeKindFill(kind: kind)
-                                .frame(height: plotHeight * CGFloat(seconds) / CGFloat(peak))
+                ink(bucket, width: width)
+                    .frame(width: step, height: plotHeight, alignment: .bottom)
+                    .background {
+                        if isHovered {
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(DesignSystem.Colors.accentSkyBlue.opacity(0.10))
                         }
                     }
-                }
-                .frame(width: width, height: height, alignment: .bottom)
-                .clipShape(UnevenRoundedRectangle(topLeadingRadius: radius, topTrailingRadius: radius))
-                .frame(width: step, height: plotHeight, alignment: .bottom)
-                .background {
-                    if isHovered {
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(DesignSystem.Colors.accentSkyBlue.opacity(0.10))
-                    }
-                }
                 Color.clear.frame(width: step, height: axisHeight)
                     .overlay(alignment: .bottom) {
                         if showLabel(index) {

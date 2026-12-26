@@ -152,27 +152,34 @@ struct TimeOverviewView: View {
     }
 
     private var empty: some View {
-        VStack(spacing: 9) {
-            DawnIllustration()
-                .frame(maxWidth: 368, maxHeight: 95)
-                .frame(height: 98)
-                .padding(.bottom, 5)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 0) {
+                emptyCopy
+                    .frame(minWidth: 220, idealWidth: 260, maxWidth: 360, alignment: .leading)
+                    .padding(.leading, 26)
+                    .padding(.vertical, 20)
+                LakeScene().frame(minWidth: 244, idealWidth: 252).frame(height: 170)
+            }
+            emptyCopy.padding(20).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(LakeScene.sky)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("time.empty")
+    }
+
+    private var emptyCopy: some View {
+        VStack(alignment: .leading, spacing: 10) {
             Text("time.empty")
-                .font(.system(size: 20, weight: .semibold))
+                .font(DesignSystem.Typography.title)
                 .foregroundStyle(DesignSystem.Colors.primaryText)
                 .accessibilityAddTraits(.isHeader)
             Text(showingCurrentPeriod && appState.captureRuntimePresentationState == .recording
                  ? "time.empty.detail" : "time.empty.other")
                 .foregroundStyle(DesignSystem.Colors.secondaryText)
                 .lineSpacing(3)
-                .frame(maxWidth: 354)
-                .fixedSize(horizontal: false, vertical: true)
         }
-        .multilineTextAlignment(.center)
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 34)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("time.empty")
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var needsTitleGuidance: Bool {
@@ -233,9 +240,12 @@ struct TimeOverviewView: View {
                 privacyButton
             }
         }
-        .padding(15)
+        .padding(.horizontal, 7)
+        .padding(.top, 18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DesignSystem.Colors.inset, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(alignment: .top) {
+            Rectangle().fill(DesignSystem.Colors.hairline).frame(height: 1).padding(.horizontal, 7)
+        }
     }
 
     private var privacyCopy: some View {
@@ -265,9 +275,9 @@ struct TimeOverviewView: View {
     private func method(_ data: TimeEstimate) -> some View {
         DisclosureGroup {
             VStack(alignment: .leading, spacing: 10) {
-                Text("time.method.explain")
-                Text("time.method.context")
-                Text("time.method.reading")
+                explanation("time.method.totals", body: "time.method.explain")
+                explanation("time.method.tools", body: "time.method.context")
+                explanation("time.method.pause", body: "time.method.reading")
                 Toggle("time.strict", isOn: $includeReading)
                     .font(.body).foregroundStyle(DesignSystem.Colors.primaryText)
                     .accessibilityIdentifier("time.includeReading")
@@ -288,6 +298,15 @@ struct TimeOverviewView: View {
             .foregroundStyle(DesignSystem.Colors.secondaryText)
         }
         .accessibilityIdentifier("time.method")
+    }
+
+    private func explanation(_ title: LocalizedStringKey, body: LocalizedStringKey) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.body.weight(.medium)).foregroundStyle(DesignSystem.Colors.primaryText)
+                .accessibilityAddTraits(.isHeader)
+            Text(body)
+        }
+        .padding(.vertical, 4)
     }
 
     @ViewBuilder private func methodLabel(_ data: TimeEstimate) -> some View {

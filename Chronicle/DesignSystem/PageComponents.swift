@@ -9,7 +9,7 @@ struct SidebarIdentity<Detail: View>: View {
                 .resizable().scaledToFit().frame(width: 39, height: 39)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text("app.name").font(.system(size: 17, weight: .semibold, design: .rounded))
+                Text("app.name").font(DesignSystem.Typography.wordmark)
                 detail().font(DesignSystem.Typography.caption)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -18,6 +18,21 @@ struct SidebarIdentity<Detail: View>: View {
         .padding(.top, 10)
         .padding(.bottom, 16)
         .accessibilityElement(children: .combine)
+    }
+}
+
+struct RecordingStatus: View {
+    let title: String
+    let color: Color
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Circle().fill(color).frame(width: 7, height: 7)
+                .accessibilityHidden(true)
+            Text(verbatim: title)
+                .font(DesignSystem.Typography.caption)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
+        }
     }
 }
 
@@ -125,7 +140,7 @@ struct PageSearchField: View {
     let title: LocalizedStringKey
     @Binding var query: String
     let fieldID: String
-    let clearID: String
+    var clearID: String?
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -137,7 +152,7 @@ struct PageSearchField: View {
                 .textFieldStyle(.plain)
                 .focused($focused)
                 .accessibilityIdentifier(fieldID)
-            if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if let clearID, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain)
                     .foregroundStyle(DesignSystem.Colors.secondaryText)

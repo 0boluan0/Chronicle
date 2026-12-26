@@ -227,7 +227,7 @@ struct ContentView: View {
                 .frame(width: 26, height: 26)
                 .accessibilityHidden(true)
             Text("app.name")
-                .font(.system(size: 16, weight: .semibold, design: .rounded))
+                .font(DesignSystem.Typography.wordmark)
 
             Spacer(minLength: DesignSystem.Spacing.sm)
 
@@ -244,11 +244,10 @@ struct ContentView: View {
                 .accessibilityLabel(L("popover.tracking.failure_action"))
                 .accessibilityIdentifier("popover.captureSaveFailure")
             } else {
-                StatusPill(
-                    trackingStatusText,
-                    systemImage: trackingStatusIconName,
-                    tone: trackingStatusTone
-                )
+                RecordingStatus(title: trackingStatusText, color: trackingStatusTone.color)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .help(trackingStatusText)
             }
 
             Button {
@@ -331,7 +330,11 @@ struct ContentView: View {
 
     private var trackingCard: some View {
         HStack(spacing: 10) {
-            IconWell(systemImage: "macwindow", accessibilityLabel: trackingStatusText)
+            Image(systemName: "macwindow")
+                .font(.system(size: 19))
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
+                .frame(width: 32)
+                .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text("popover.controller.current_app")
@@ -351,13 +354,15 @@ struct ContentView: View {
                 toggleTracking()
             } label: {
                 Label(
-                    appState.trackingPaused ? L("menu.resume_tracking") : L("menu.pause_tracking"),
+                    appState.trackingPaused ? L("popover.tracking.resume") : L("popover.tracking.pause"),
                     systemImage: appState.trackingPaused ? "play.fill" : "pause.fill"
                 )
-                .labelStyle(.iconOnly)
-                .frame(width: 18, height: 18)
+                .font(DesignSystem.Typography.smallLabel)
+                .frame(minHeight: 25)
+                .fixedSize()
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(SubtleButtonStyle(tint: DesignSystem.Colors.secondaryText))
+            .foregroundStyle(appState.trackingPaused ? DesignSystem.Colors.accentSkyBlue : DesignSystem.Colors.secondaryText)
             .help(appState.trackingPaused ? L("menu.resume_tracking") : L("menu.pause_tracking"))
             .accessibilityLabel(appState.trackingPaused ? L("menu.resume_tracking") : L("menu.pause_tracking"))
             .accessibilityIdentifier("popover.toggleTracking")
@@ -414,12 +419,15 @@ struct ContentView: View {
                 Button {
                     AppWindowRouter.shared.openDashboard(destination: .timeline)
                 } label: {
-                    Image(systemName: "arrow.right.circle")
-                        .font(.system(size: 15))
-                        .foregroundStyle(DesignSystem.Colors.accentSkyBlue)
-                        .frame(width: 22, height: 20)
+                    HStack(spacing: 4) {
+                        Text("dashboard.timeline")
+                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                    }
+                    .font(DesignSystem.Typography.smallLabel)
+                    .foregroundStyle(DesignSystem.Colors.accentSkyBlue)
+                    .frame(minHeight: 20)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(SubtleButtonStyle())
                 .help(L("popover.action.review_timeline"))
                 .accessibilityLabel(L("popover.action.review_timeline"))
                 .accessibilityIdentifier("popover.todaySummary.openTimeline")
@@ -610,7 +618,7 @@ struct ContentView: View {
                 .font(DesignSystem.Typography.caption)
                 .foregroundStyle(DesignSystem.Colors.secondaryText)
             Text(value)
-                .font(.system(size: 14, weight: .semibold, design: .rounded)).monospacedDigit()
+                .font(.system(size: 15, weight: .semibold)).monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.78)
                 .truncationMode(.tail)
                 .help(value)
@@ -629,7 +637,7 @@ struct ContentView: View {
         case .unavailable:
             EmptyView()
         case .firstBaseline:
-            Label("popover.daily_snapshot.comparison.first_day_detail", systemImage: "flag.checkered")
+            Text("popover.daily_snapshot.comparison.first_day_detail")
                 .font(DesignSystem.Typography.caption)
                 .foregroundStyle(DesignSystem.Colors.secondaryText)
                 .lineLimit(2)
@@ -660,7 +668,8 @@ struct ContentView: View {
     private var dailyLogStatusRow: some View {
         HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
             Image(systemName: dailyLogDisplayedStatusIconName)
-                .frame(width: 16, height: 16)
+                .font(.system(size: 16))
+                .frame(width: 32, height: 32)
                 .foregroundStyle(dailyLogDisplayedStatusTone.color)
                 .accessibilityHidden(true)
 
@@ -688,8 +697,7 @@ struct ContentView: View {
                         .labelStyle(.titleAndIcon)
                 }
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .buttonStyle(MenuActionStyle(compact: true))
             .disabled(dailyLogActionDisabled)
             .accessibilityLabel(dailyLogActionTitle)
             .accessibilityIdentifier("popover.dailyLog.action")
@@ -702,13 +710,10 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 Text("\(pendingReviewCount)")
-                    .font(.system(size: 18, weight: .semibold, design: .rounded))
+                    .font(.system(size: 23, weight: .medium, design: .serif))
                     .monospacedDigit()
                     .foregroundStyle(pendingReviewCount == 0 ? DesignSystem.Colors.mutedText : pendingReviewTone.color)
-                    .padding(.horizontal, 7)
-                    .frame(minWidth: 34, minHeight: 34)
-                    .background(pendingReviewCount == 0 ? DesignSystem.Colors.inset : DesignSystem.Colors.accentWash,
-                                in: RoundedRectangle(cornerRadius: 10))
+                    .frame(minWidth: 32, minHeight: 32)
                     .accessibilityLabel(String(format: L("popover.controller.pending_count"), pendingReviewCount))
                     .accessibilityIdentifier("popover.pendingReview.count")
 
@@ -725,7 +730,7 @@ struct ContentView: View {
                         TelemetryService.shared.increment("dashboard_opened")
                         AppWindowRouter.shared.openDashboard(destination: .pendingReview)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(MenuActionStyle(compact: true))
                     .fixedSize()
                     .accessibilityIdentifier("popover.openPendingReview")
                 }
@@ -785,8 +790,7 @@ struct ContentView: View {
                 Label("popover.controller.quick_note", systemImage: "square.and.pencil")
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
+            .buttonStyle(MenuActionStyle())
             .accessibilityIdentifier("popover.quickNote")
             .disabled(!runtimeCaptureAvailable)
 
@@ -796,8 +800,7 @@ struct ContentView: View {
                 Label("popover.controller.manual_work", systemImage: "calendar.badge.plus")
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
+            .buttonStyle(MenuActionStyle())
             .accessibilityIdentifier("popover.manualWork")
             .disabled(!runtimeCaptureAvailable)
         }
@@ -1368,4 +1371,42 @@ struct ContentView: View {
     ContentView()
         .environmentObject(AppState.shared)
         .environmentObject(AppLanguageManager.shared)
+}
+
+private struct MenuActionStyle: ButtonStyle {
+    var compact = false
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func makeBody(configuration: Configuration) -> some View {
+        MenuActionLabel(label: configuration.label, compact: compact,
+                        pressed: configuration.isPressed, enabled: enabled,
+                        increasedContrast: contrast == .increased)
+    }
+
+    private struct MenuActionLabel: View {
+        let label: ButtonStyleConfiguration.Label
+        let compact: Bool
+        let pressed: Bool
+        let enabled: Bool
+        let increasedContrast: Bool
+        @State private var hovered = false
+
+        var body: some View {
+            let outline = RoundedRectangle(cornerRadius: compact ? 7 : 9, style: .continuous)
+            label
+                .font(compact ? DesignSystem.Typography.smallLabel : .body.weight(.medium))
+                .foregroundStyle(enabled ? DesignSystem.Colors.accentSkyBlue : DesignSystem.Colors.mutedText)
+                .padding(.horizontal, compact ? 9 : 5)
+                .frame(minHeight: compact ? 26 : 31)
+                .background(enabled ? DesignSystem.Colors.accentWash : DesignSystem.Colors.inset, in: outline)
+                .overlay {
+                    outline.fill(DesignSystem.Colors.accentSkyBlue.opacity(enabled && pressed ? 0.16 : 0))
+                    outline.strokeBorder(DesignSystem.Colors.accentSkyBlue
+                        .opacity(increasedContrast ? 1 : (enabled && hovered ? 0.42 : 0)))
+                }
+                .contentShape(outline)
+                .onHover { hovered = $0 }
+        }
+    }
 }

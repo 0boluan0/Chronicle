@@ -14,10 +14,10 @@ enum TimeText {
         return zone.secondsFromGMT(for: candidate) == other
     }
 
-    static func instant(_ date: Date, using formatter: DateFormatter) -> String {
+    static func instant(_ date: Date, using formatter: DateFormatter, showOffset: Bool = false) -> String {
         let text = formatter.string(from: date)
         let zone = formatter.timeZone ?? .current
-        guard repeats(date, in: zone) else { return text }
+        guard showOffset || repeats(date, in: zone) else { return text }
         return text + " " + offset(for: date, in: zone, locale: formatter.locale)
     }
 

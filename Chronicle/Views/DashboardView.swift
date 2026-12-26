@@ -369,16 +369,12 @@ struct DashboardView: View {
 
     private var sidebarHeader: some View {
         SidebarIdentity {
-            HStack(spacing: 5) {
-                Circle().fill(recordingIndicator.color).frame(width: 7, height: 7)
-                    .accessibilityHidden(true)
-                Text(recordingIndicator.title).foregroundStyle(.secondary)
-            }
+            RecordingStatus(title: L(recordingIndicator.title), color: recordingIndicator.color)
         }
         .accessibilityIdentifier("dashboard.sidebar.header")
     }
 
-    private var recordingIndicator: (title: LocalizedStringKey, color: Color) {
+    private var recordingIndicator: (title: String, color: Color) {
         switch appState.captureRuntimePresentationState {
         case .recording: return ("menu.status.recording", DesignSystem.Colors.positive)
         case .paused: return ("menu.status.paused", DesignSystem.Colors.caution)
@@ -867,17 +863,12 @@ struct DashboardView: View {
 
 private struct SidebarActionStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+        SubtleButtonStyle(tint: DesignSystem.Colors.secondaryText)
+            .makeBody(configuration: configuration)
             .font(.system(size: 13))
             .foregroundStyle(.primary)
             .frame(maxWidth: .infinity, minHeight: 25, alignment: .leading)
             .contentShape(Rectangle())
-            .opacity(configuration.isPressed ? 0.56 : 1)
-            .background {
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(.primary.opacity(configuration.isPressed ? 0.08 : 0))
-                    .padding(.horizontal, -5)
-            }
     }
 }
 

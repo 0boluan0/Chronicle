@@ -76,7 +76,7 @@ Activity data is stored locally. Chronicle does not sync or upload your history,
 
 ## Build and contribute
 
-Current source version: `1.2.1` (build `10`).
+Current source version: `1.2.2` (build `11`).
 
 Open `Chronicle.xcodeproj` in Xcode and run the **Chronicle** scheme. [CI](https://github.com/0boluan0/Chronicle/actions/workflows/ci.yml) uses Xcode 26.2 and the checked-in Swift package resolution. The unit suite runs with isolated preferences.
 

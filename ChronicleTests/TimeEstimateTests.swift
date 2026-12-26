@@ -290,7 +290,8 @@ extension TimeEstimateTests {
         defer { language.currentLanguage = saved }
         for id in ["en", "zh-Hans"] {
             language.currentLanguage = id
-            let chart = TimeTrend(data: data, mode: .day, plotHeight: 98, calendar: calendar, drill: { _ in })
+            let chart = TimeTrend(data: data, mode: .day, plotHeight: 98, calendar: calendar,
+                                  inspect: { _ in }, openReport: {}, drill: { _ in })
             XCTAssertEqual(chart.buckets.count, 25)
             XCTAssertEqual(chart.buckets[1].observed, 3_600)
             XCTAssertEqual(chart.buckets[2].observed, 3_600)
@@ -322,6 +323,35 @@ extension TimeEstimateTests {
     }
 
     @MainActor
+    func testRecordDaysPreserveOrderAndClocksRemainClearAtMidnightAndOnShortVisits() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Europe/London"))
+        let day = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 10, day: 25)))
+        let start = Int64(day.timeIntervalSince1970)
+        let sample = TimeEstimate.calculate(activities: [
+            row(1, start - 60, start + 5, "Mail"),
+            row(2, start + 10, start + 17, "Safari", "ST447"),
+            row(3, start + 3_600, start + 7_200, "Anki")
+        ], tags: [], start: start - 300, end: start + 8_000)
+        let days = TimeRecordDay.group(sample.slices.reversed(), calendar: calendar)
+        XCTAssertEqual(days.map { $0.rows.count }, [2, 1])
+        XCTAssertEqual(days.first?.id, day)
+        XCTAssertEqual(days.flatMap(\.rows).map(\.start), sample.slices.reversed().map(\.start))
+        XCTAssertEqual(TimeRecordDay.group(sample.slices.reversed().prefix(2), calendar: calendar).count, 1)
+        for identifier in ["en_GB", "en_US", "zh_Hans_CN"] {
+            let clock = TimeRecordClock(locale: Locale(identifier: identifier), calendar: calendar)
+            let short = clock.stamps(for: sample.slices[1])
+            XCTAssertNotEqual(short.start, short.end, identifier)
+            XCTAssertTrue(short.end.contains("17"), short.end)
+            let midnight = clock.stamps(for: sample.slices[0])
+            XCTAssertTrue(midnight.end.contains(clock.dayTitle(day)), midnight.end)
+            let repeatHour = clock.stamps(for: sample.slices[2])
+            XCTAssertNotEqual(repeatHour.start, repeatHour.end)
+            XCTAssertTrue(repeatHour.start.contains("+1"), repeatHour.start)
+        }
+    }
+
+    @MainActor
     func testChartDescriptionsAccountForEveryVisibleSegmentAndDistinguishMissingTime() throws {
         let language = AppLanguageManager.shared
         let saved = language.currentLanguage
@@ -336,7 +366,8 @@ extension TimeEstimateTests {
         ], tags: [], start: start, end: start + 3 * 3_600)
         for id in ["en", "zh-Hans"] {
             language.currentLanguage = id
-            let chart = TimeTrend(data: data, mode: .day, plotHeight: 98, drill: { _ in })
+            let chart = TimeTrend(data: data, mode: .day, plotHeight: 98,
+                                  inspect: { _ in }, openReport: {}, drill: { _ in })
             let observed = L("time.observed")
             let invested = L("time.invested")
             let routine = chart.tooltip(0)
@@ -395,6 +426,9 @@ extension TimeEstimateTests {
         for dark in [false, true] {
             let appearance = try XCTUnwrap(NSAppearance(named: dark ? .darkAqua : .aqua))
             appearance.performAsCurrentDrawingAppearance {
+                for label in [Colors.primaryText, Colors.secondaryText, Colors.accentSkyBlue] {
+                    XCTAssertGreaterThanOrEqual(contrast(label, LakeScene.sky), 4.5)
+                }
                 for surface in [Colors.paper, Colors.inset, Colors.background, Colors.cardBackground, Colors.accentWash] {
                     for label in [Colors.primaryText, Colors.secondaryText, Colors.mutedText, Colors.accentSkyBlue,
                                   Colors.positive, Colors.caution, Colors.danger] {
@@ -420,6 +454,143 @@ extension TimeEstimateTests {
             .background(Colors.paper)
             .environment(\.colorScheme, dark ? .dark : .light)
             try capture(key, name: dark ? "key-dark" : "key-light", dark: dark, width: 556, heights: 80...120)
+        }
+    }
+
+    @MainActor
+    func testActivitySharesUseEveryRecordedSecondExactlyOnce() throws {
+        let start: Int64 = 1_790_000_000
+        let data = TimeEstimate.calculate(activities: [
+            row(1, start, start + 3_600, "Safari", "ST447"),
+            row(2, start + 4_200, start + 6_000, "Anki"),
+            row(3, start + 6_000, start + 6_599, "Mail"),
+            row(4, start + 6_599, start + 6_600, "Idle", idle: true)
+        ], tags: [], start: start, end: start + 7_200)
+        let parts = ActivityShare.segments(in: data)
+        XCTAssertEqual(parts.map(\.kind), [.study, .practice, .light, .idle])
+        XCTAssertEqual(data.observed, 6_000)
+        XCTAssertEqual(parts.first?.start, 0)
+        XCTAssertEqual(parts.last?.end, 1)
+        for (a, b) in zip(parts, parts.dropFirst()) {
+            XCTAssertEqual(a.end, b.start)
+        }
+        for part in parts {
+            XCTAssertEqual((part.end - part.start) * Double(data.observed),
+                           Double(data.seconds(part.kind)), accuracy: 0.0001)
+        }
+        let solo = TimeEstimate.calculate(activities: [row(5, start, start + 1, "Mail")],
+                                          tags: [], start: start, end: start + 100)
+        let only = try XCTUnwrap(ActivityShare.segments(in: solo).first)
+        XCTAssertEqual(only.start, 0)
+        XCTAssertEqual(only.end, 1)
+        let empty = TimeEstimate.calculate(activities: [], tags: [], start: start, end: start + 100)
+        XCTAssertTrue(ActivityShare.segments(in: empty).isEmpty)
+    }
+
+    @MainActor
+    func testBriefActivityHasAnInkMarkWithoutChangingItsScale() {
+        let mark = { (seconds: Int64) in
+            TimeTrend.mark(seconds: seconds, peak: 3_600, height: 90)
+        }
+        XCTAssertEqual(mark(0), .empty)
+        XCTAssertEqual(mark(1), .trace)
+        XCTAssertEqual(mark(7), .trace)
+        XCTAssertEqual(mark(1_800), .bar(45))
+        XCTAssertEqual(mark(3_600), .bar(90))
+        XCTAssertEqual(TimeTrend.mark(seconds: 0, peak: 0, height: 90), .empty)
+        XCTAssertEqual(TimeTrend.mark(seconds: 7, peak: 7, height: 90), .bar(90))
+    }
+
+    /// The short main window, variable month lengths and sparse days exercise
+    /// different layouts than the large, fully populated Overview fixture.
+    @MainActor
+    func testShortOverviewKeepsSparseAndMultiDayTotalsVisible() throws {
+        let language = AppLanguageManager.shared
+        let saved = language.currentLanguage
+        defer { language.currentLanguage = saved }
+        let date = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 7, day: 16)))
+        let inputs: [(mode: DateRangeMode, width: CGFloat, count: Int, dark: Bool)] = [
+            (.day, 630, 1, false), (.week, 716, 7, false), (.month, 534, 31, true)
+        ]
+        for (mode, width, count, dark) in inputs {
+            let bounds = mode.bounds(for: date)
+            var events = [ActivityRow]()
+            for day in 0..<count where day % 5 != 3 {
+                let start = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: day, to: Date(timeIntervalSince1970: TimeInterval(bounds.start))))
+                let hour = Int64(start.timeIntervalSince1970) + 9 * 3_600
+                let index = Int64(day * 5)
+                events.append(row(index + 1, hour, hour + 7, "Mail"))
+                if mode == .day { continue }
+                events.append(row(index + 2, hour + 120, hour + 3_600 * Int64(1 + day % 3),
+                                  "Preview", day % 2 == 0 ? "ST447" : "Machine Learning"))
+                events.append(row(index + 3, hour + 14_400, hour + 16_800, "Anki"))
+                if day.isMultiple(of: 2) {
+                    events.append(row(index + 4, hour + 18_000, hour + 25_800, "Xcode", "Atlas — AtlasApp.swift"))
+                }
+                events.append(row(index + 5, hour + 28_800, hour + 30_600, "Idle", idle: true))
+            }
+            let data = TimeEstimate.calculate(activities: events, tags: [], start: bounds.start, end: bounds.end)
+            if mode == .day {
+                XCTAssertTrue(data.subjects.isEmpty)
+                XCTAssertEqual(data.observed, 7)
+            }
+            for id in ["en", "zh-Hans"] {
+                language.currentLanguage = id
+                let board = VStack(alignment: .leading, spacing: 14) {
+                    TimeOverviewHeader(mode: .constant(mode), date: .constant(date), loading: false, reload: {})
+                    TimeBreakdown(data: data, mode: mode, showAll: .constant(false),
+                                  inspect: { _ in }, openReport: {}, drill: { _ in }, compactHeight: true)
+                }
+                .frame(width: width, alignment: .topLeading)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(18)
+                .background(DesignSystem.Colors.paper)
+                .environment(\.locale, language.currentLocale)
+                .environment(\.colorScheme, dark ? .dark : .light)
+                try capture(board, name: "\(id)-\(Int(width))", dark: dark,
+                            width: width + 36, heights: 420...(width < 600 ? 1_120 : 685))
+            }
+        }
+    }
+
+    @MainActor
+    func testReportStylingPreservesPlainTextAndLongTitlesFitInTheNarrowSheet() throws {
+        let language = AppLanguageManager.shared
+        let saved = language.currentLanguage
+        defer { language.currentLanguage = saved }
+        let date = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 4, day: 14)))
+        let bounds = DateRangeMode.week.bounds(for: date)
+        let noon = bounds.start + 43_200
+        let project = "Café · 项目 A — " + String(repeating: "Design and research ", count: 4) + "2026"
+        let data = TimeEstimate.calculate(activities: [
+            row(1, noon, noon + 5_400, "Safari", "ST447 • Lecture notes"),
+            row(2, noon + 6_000, noon + 7_800, "Preview", "PRIVATE TITLE • " + project, tag: 7),
+            row(3, noon + 8_000, noon + 8_600, "Safari", "Concert - YouTube"),
+            row(4, noon + 9_000, noon + 9_023, "Mail"),
+            row(5, noon + 86_400, noon + 88_200, "Anki")
+        ], tags: [TagRow(id: 7, name: "Project / " + project, color: nil)], start: bounds.start, end: bounds.end)
+        for id in ["en", "zh-Hans"] {
+            language.currentLanguage = id
+            let dateLabel = id == "en" ? "Apr 13–19, 2026" : "2026年4月13日–19日"
+            for all in [false, true] {
+                let text = TimeText.report(data, dateLabel: dateLabel, mode: .week, includeAll: all)
+                let preview = TimeReportTypography.style(text)
+                XCTAssertEqual(Array(String(preview.characters).utf8), Array(text.utf8))
+                XCTAssertFalse(text.contains("PRIVATE TITLE"))
+                XCTAssertEqual(text.contains(TimeText.kind(.leisure)), all)
+                XCTAssertNotNil(preview.runs.first?.font)
+            }
+            let dark = id == "en"
+            let sheet = TimeReportView(data: data, dateLabel: dateLabel, mode: .week)
+                .frame(width: 490, height: 510)
+                .environment(\.locale, language.currentLocale)
+                .environment(\.colorScheme, dark ? .dark : .light)
+            try capture(sheet, name: "\(id)-report-490", dark: dark, width: 490, heights: 510...510)
+            let records = TimeRecordsView(data: data, filter: .all)
+                .frame(width: 530, height: 510)
+                .environment(\.locale, language.currentLocale)
+                .environment(\.colorScheme, dark ? .dark : .light)
+            try capture(records, name: "\(id)-records-530", dark: dark, width: 530, heights: 510...510)
         }
     }
 

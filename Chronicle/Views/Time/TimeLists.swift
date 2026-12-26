@@ -1,36 +1,131 @@
 import SwiftUI
 
+/// The circle covers the same retained seconds as the Records button.
+/// Course totals overlap these classifications and must never be added here.
+struct ActivityShare: Identifiable {
+    let kind: TimeKind
+    let start: Double
+    let end: Double
+    var id: TimeKind { kind }
+
+    static func segments(in data: TimeEstimate) -> [Self] {
+        guard data.observed > 0 else { return [] }
+        var offset: Int64 = 0
+        let total = Double(data.observed)
+        return TimeKind.allCases.compactMap { kind in
+            let value = data.seconds(kind)
+            guard value > 0 else { return nil }
+            let start = offset
+            offset += value
+            return Self(kind: kind, start: Double(start) / total, end: Double(offset) / total)
+        }
+    }
+}
+
+private struct ActivityDial: View {
+    let shares: [ActivityShare]
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        GeometryReader { proxy in
+            let diameter = min(proxy.size.width, proxy.size.height)
+            let band = diameter * 0.091
+            let gap = shares.count == 1 ? 0 : 0.88 / max(1, .pi * (diameter - band))
+            ZStack {
+                ForEach(shares) { share in
+                    let inset = min(gap, (share.end - share.start) * 0.1)
+                    let arc = Circle().inset(by: band / 2)
+                        .trim(from: share.start + inset, to: share.end - inset)
+                        .stroke(style: StrokeStyle(lineWidth: band))
+                    ZStack {
+                        share.kind.tint
+                        if differentiate { TimeKindPattern(kind: share.kind) }
+                    }
+                    .mask(arc.rotation(.degrees(-90)))
+                    .overlay {
+                        if share.kind == .idle || contrast == .increased || differentiate {
+                            arc.stroke(share.kind == .idle ? share.kind.chartEdge : DesignSystem.Colors.primaryText, lineWidth: 1)
+                                .rotationEffect(.degrees(-90))
+                        }
+                    }
+                }
+            }
+            .frame(width: diameter, height: diameter)
+            .position(x: proxy.size.width * 0.5, y: proxy.size.height * 0.5)
+        }
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
+}
+
 struct TimeActivityList: View {
     let data: TimeEstimate
     let compact: Bool
     let inspect: (TimeRecordFilter) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: compact ? 10 : 12) {
-            HStack {
-                Text("time.breakdown").font(DesignSystem.Typography.panelTitle).accessibilityAddTraits(.isHeader)
-                Spacer()
+        let shares = ActivityShare.segments(in: data)
+        VStack(alignment: .leading, spacing: compact ? 13 : 18) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("time.breakdown")
+                    .font(DesignSystem.Typography.panelTitle)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
                 Button { inspect(.deep) } label: {
-                    Text("\(L("time.deep"))  \(TimeText.duration(data.deep, compact: true))")
-                        .font(DesignSystem.Typography.caption).foregroundStyle(DesignSystem.Colors.secondaryText)
+                    HStack(spacing: 4) {
+                        Text("time.deep")
+                        Text(TimeText.duration(data.deep, compact: true)).fontWeight(.medium)
+                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                    }
+                    .font(DesignSystem.Typography.caption.monospacedDigit())
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
                 }
                 .buttonStyle(SubtleButtonStyle())
             }
-            .padding(.bottom, 3)
-            ForEach(TimeKind.allCases) { kind in
-                let seconds = data.seconds(kind)
-                Button { inspect(.kind(kind)) } label: {
-                    HStack(spacing: 10) {
-                        TimeKindMark(kind: kind)
-                        Text(TimeText.kind(kind)).lineLimit(1).minimumScaleFactor(0.8)
-                        Spacer(minLength: 5)
-                        Text(TimeText.duration(seconds, compact: true)).font(.system(size: 13, weight: .medium)).monospacedDigit()
+            TimePairLayout(content: .distribution, compact: compact) {
+                total(shares)
+                legend(shares)
+            }
+        }
+    }
+
+    private func total(_ shares: [ActivityShare]) -> some View {
+        Button { inspect(.all) } label: {
+            VStack(spacing: 4) {
+                Text("time.observed")
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
+                DurationLabel(seconds: data.observed, size: 18, compact: true)
+            }
+            .padding(.horizontal, 21)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background { ActivityDial(shares: shares) }
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(L("time.evidence.all"))
+        .accessibilityLabel("\(L("time.observed")), \(TimeText.duration(data.observed))")
+        .accessibilityIdentifier("time.observed")
+    }
+
+    private func legend(_ shares: [ActivityShare]) -> some View {
+        VStack(alignment: .leading, spacing: compact ? 9 : 11) {
+            ForEach(shares) { item in
+                Button { inspect(.kind(item.kind)) } label: {
+                    HStack(spacing: 8) {
+                        TimeKindMark(kind: item.kind)
+                        Text(TimeText.kind(item.kind))
+                            .fixedSize()
+                        Spacer(minLength: 2)
+                        Text(TimeText.duration(data.seconds(item.kind), compact: true))
+                            .font(.system(size: 13, weight: .medium))
+                            .monospacedDigit().fixedSize()
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(SubtleButtonStyle())
-                .disabled(seconds == 0)
-                .accessibilityIdentifier("time.kind.\(kind.rawValue)")
+                .accessibilityIdentifier("time.kind.\(item.kind.rawValue)")
             }
         }
     }
@@ -43,48 +138,61 @@ struct TimeSubjectList: View {
     let open: (TimeSubject) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: compact ? 11 : 14) {
-            HStack {
+        VStack(alignment: .leading, spacing: compact ? 13 : 18) {
+            HStack(alignment: .firstTextBaseline) {
                 Text("time.subjects").font(DesignSystem.Typography.panelTitle).accessibilityAddTraits(.isHeader)
                 Spacer()
                 if data.subjects.count > 5 {
                     Button(showAll ? L("time.subjects.less") : String(format: L("time.subjects.count"), data.subjects.count)) {
                         showAll.toggle()
                     }
-                    .buttonStyle(.link).font(.caption)
+                    .buttonStyle(.link).font(DesignSystem.Typography.caption)
                 }
             }
             if data.subjects.isEmpty {
-                Text("time.subjects.empty").foregroundStyle(.secondary).padding(.vertical)
+                Text("time.subjects.empty")
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
             } else {
-                ForEach(data.subjects.prefix(showAll ? data.subjects.count : 5)) { item in
-                    Button { open(item.subject) } label: {
-                        VStack(spacing: 6) {
-                            HStack {
-                                Text(TimeText.subject(item.subject)).lineLimit(1).truncationMode(.middle)
-                                Spacer()
-                                Text(TimeText.duration(item.seconds, compact: true)).font(.system(size: 13, weight: .medium)).monospacedDigit()
-                            }
-                            GeometryReader { geo in
-                                Capsule().fill(DesignSystem.Colors.hairline.opacity(0.76))
-                                    .overlay(alignment: .leading) {
-                                        HStack(spacing: 0) {
-                                            ForEach(TimeKind.allCases.filter(\.isInvested)) { kind in
-                                                let seconds = item.byKind[kind, default: 0]
-                                                TimeKindFill(kind: kind)
-                                                    .frame(width: geo.size.width * CGFloat(seconds) / CGFloat(max(data.invested, 1)))
-                                            }
-                                        }
-                                        .clipShape(Capsule())
-                                    }
-                            }.frame(height: 5)
-                        }.contentShape(Rectangle())
+                VStack(spacing: compact ? 11 : 14) {
+                    ForEach(data.subjects.prefix(showAll ? data.subjects.count : 5)) { item in
+                        subject(item)
                     }
-                    .buttonStyle(SubtleButtonStyle())
-                    .help(TimeText.subject(item.subject))
-                    .accessibilityIdentifier("time.subject")
                 }
             }
         }
+    }
+
+    private func subject(_ item: SubjectTotal) -> some View {
+        Button { open(item.subject) } label: {
+            VStack(spacing: 6) {
+                HStack(spacing: 8) {
+                    Text(TimeText.subject(item.subject)).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 0)
+                    Text(TimeText.duration(item.seconds, compact: true))
+                        .font(.system(size: 13, weight: .medium))
+                        .monospacedDigit().fixedSize()
+                }
+                GeometryReader { geo in
+                    Capsule().fill(DesignSystem.Colors.hairline.opacity(0.76))
+                        .overlay(alignment: .leading) {
+                            HStack(spacing: 0) {
+                                ForEach(TimeKind.allCases.filter(\.isInvested)) { kind in
+                                    let seconds = item.byKind[kind, default: 0]
+                                    if seconds > 0 {
+                                        TimeKindFill(kind: kind)
+                                            .frame(width: geo.size.width * CGFloat(seconds) / CGFloat(max(data.invested, 1)))
+                                    }
+                                }
+                            }
+                            .clipShape(Capsule())
+                        }
+                }.frame(height: 4)
+            }.contentShape(Rectangle())
+        }
+        .buttonStyle(SubtleButtonStyle())
+        .help(TimeText.subject(item.subject))
+        .accessibilityIdentifier("time.subject")
     }
 }
