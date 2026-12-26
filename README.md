@@ -39,6 +39,8 @@ Chronicle runs on macOS 14 or later, on Apple silicon and Intel. To check a down
 
 These totals overlap. Each recorded second belongs to one activity category. Gaps stay blank, idle time is separate, and uncertain browsing remains unclassified. A short return to the same study document can count as likely reading. Turn that estimate off under **How time is estimated**.
 
+**Stepping away?** The first five minutes without input can still count toward the current app by default. Media playback and keep-active rules may extend that time. Lock your Mac or pause tracking to end the interval immediately.
+
 The optional journal keeps a separate record of confirmed work. Add a note, include offline work manually, or refine a block in **Pending Review**. Reviewed snapshots keep the context you confirmed. Export to Markdown or CSV when useful.
 
 ## Your Mac, your archive

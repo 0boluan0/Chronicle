@@ -1558,6 +1558,14 @@ final class ChronicleTests: XCTestCase {
         let rows = fetchActivities(db: db, rangeStart: 1_000, rangeEnd: 4_200).sorted { $0.startTime < $1.startTime }
         XCTAssertEqual(rows.map(\.startTime), [1_000, 4_120])
         XCTAssertEqual(rows.map(\.endTime), [1_060, 4_180])
+
+        // Rebuilding a longer range must retain both the screen-off gap and
+        // the time after a clean quit, even with no subsequent activation.
+        _ = rebuild(db: db, rangeStart: 1_000, rangeEnd: 8_000)
+        let replay = fetchActivities(db: db, rangeStart: 1_000, rangeEnd: 8_000)
+            .sorted { $0.startTime < $1.startTime }
+        XCTAssertEqual(replay.map(\.startTime), rows.map(\.startTime))
+        XCTAssertEqual(replay.map(\.endTime), rows.map(\.endTime))
     }
 
     func testScreenOffEndsObservationWithoutChangingTheUserPausePreference() throws {
@@ -2707,10 +2715,20 @@ final class ChronicleTests: XCTestCase {
         let normalizer = SessionNormalizer.makeTestInstance(database: db)
         normalizer.updateAggregationConfig(minDuration: 1, mergeGap: 0, debounce: 0)
         let insertStarted = expectation(description: "pre-stop raw event insert started")
+        let boundaryStarted = expectation(description: "stop boundary follows accepted event")
         let controlledInserter = ControlledRawEventInserter { event, observedCount in
-            XCTAssertEqual(observedCount, 1)
-            XCTAssertEqual(event.timestamp, 9_500)
-            insertStarted.fulfill()
+            if observedCount == 1 {
+                XCTAssertEqual(event.type, .appActivated)
+                XCTAssertEqual(event.timestamp, 9_500)
+                insertStarted.fulfill()
+            } else {
+                XCTAssertEqual(observedCount, 2)
+                XCTAssertEqual(event.type, .observationEnded)
+                XCTAssertEqual(event.timestamp, 9_560)
+                XCTAssertNil(event.windowTitle)
+                XCTAssertNil(event.appName)
+                boundaryStarted.fulfill()
+            }
         }
         let tracker = ActivityTracker.makeTestInstance(
             normalizer: normalizer,
@@ -2749,9 +2767,15 @@ final class ChronicleTests: XCTestCase {
         wait(for: [acceptanceClosed], timeout: 5)
         XCTAssertFalse(tracker.enqueueRawEventForTesting(late, immediate: true))
         XCTAssertTrue(controlledInserter.completeNext(with: .success(1)))
+        wait(for: [boundaryStarted], timeout: 5)
+        // A rejected boundary write must never prevent the live row closing.
+        XCTAssertTrue(controlledInserter.completeNext(
+            with: .failure(ControlledRawEventInserter.StubError.markerPersistenceFailed)
+        ))
         wait(for: [stopCompleted], timeout: 5)
 
-        XCTAssertEqual(controlledInserter.observedEvents.map(\.timestamp), [9_500])
+        XCTAssertEqual(controlledInserter.observedEvents.map(\.timestamp), [9_500, 9_560])
+        XCTAssertEqual(controlledInserter.persistedEvents.map(\.timestamp), [9_500])
         let rows = fetchActivities(db: db, rangeStart: 9_499, rangeEnd: 9_571)
         XCTAssertEqual(rows.map(\.appName), ["Safari"])
         XCTAssertEqual(rows.map(\.startTime), [9_500])

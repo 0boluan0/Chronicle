@@ -11,6 +11,12 @@ Chronicle answers two questions about the Mac you use. How long did you study or
 
 Closing the main window is fine. Quitting, pausing or sleeping the Mac leaves gaps. Chronicle cannot reconstruct earlier computer use it never recorded. It does not watch your phone, infer sleep, record the screen or read document contents.
 
+## What happens when you step away
+
+With the default five-minute idle threshold, leaving an unlocked Mac for eight minutes can count the first five against the current app and the next three as idle. Media playback and keep-active apps can extend the active period. The menu bar explains when one of these rules is in effect. Lock your Mac or pause tracking to end a session immediately.
+
+A clean quit writes an end time so a later manual rebuild cannot extend the last app across the break. After a forced shutdown, a failed write or an upgrade from an older version, the raw history may lack this boundary. If you rebuild such a range, check the last interval before the gap. Opening Time overview reads the stored intervals without rebuilding them.
+
 ## One hour, seven possible categories
 
 Each recorded second has one category. The headline numbers answer overlapping questions, so adding the headlines together would count some time twice.

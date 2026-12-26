@@ -143,6 +143,9 @@ final class ActivityTracker {
     private let configuresProductionRuntime: Bool
     private let windowTitleProvider: WindowTitleProviding = AXWindowTitleProvider()
     private var acceptsRawEvents: Bool
+    // Guarded by rawEventAcceptanceLock. Never start a database write just
+    // because an unused tracker is being torn down (e.g. during recovery).
+    private var observationNeedsEnd = false
     private var pauseBarrierReady = true
     private var pendingPauseBoundaryTimestamp: Date?
     private var pauseBoundaryCheckpointLoadError: Error?
@@ -513,6 +516,11 @@ final class ActivityTracker {
         // the lock immediately before stop therefore cannot carry a later timestamp than the
         // final boundary. Tests may still inject an exact timestamp.
         let stopTimestamp = timestamp ?? Date()
+        if observationNeedsEnd {
+            // Queue the raw boundary after every admitted event. The live
+            // flush below must still run if this last raw write fails.
+            enqueueAcceptedRawEvent(Self.observationEnd(at: stopTimestamp)) {}
+        }
         rawEventAcceptanceLock.unlock()
         acceptanceClosed?()
 
@@ -623,6 +631,11 @@ final class ActivityTracker {
         }
     }
 
+    private static func observationEnd(at time: Date) -> RawEvent {
+        RawEvent(id: nil, timestamp: Int64(time.timeIntervalSince1970),
+                 type: .observationEnded, bundleId: nil, appName: nil, windowTitle: nil, payload: nil)
+    }
+
     /// Desktop interruptions end an observation, never the user's recording preference.
     /// Keep a timestamp-only boundary for raw replay and stop the live session even if the
     /// insert fails. Subsequent reads and activations are serialized behind the close.
@@ -635,9 +648,8 @@ final class ActivityTracker {
         let accepting = acceptsRawEvents
         guard available != wasAvailable else { rawEventAcceptanceLock.unlock(); return }
         if !available, accepting {
-            let event = RawEvent(id: nil, timestamp: Int64(time.timeIntervalSince1970),
-                                 type: .observationEnded, bundleId: nil, appName: nil,
-                                 windowTitle: nil, payload: nil)
+            observationNeedsEnd = false
+            let event = Self.observationEnd(at: time)
             eventQueue.async { [self] in
                 let closed = DispatchSemaphore(value: 0)
                 rawEventInserter(event) { [self] result in
@@ -1150,6 +1162,11 @@ final class ActivityTracker {
 
     /// Called only while `rawEventAcceptanceLock` owns admission for this event.
     private func enqueueAcceptedRawEvent(_ event: RawEvent, process: @escaping () -> Void) {
+        switch event.type {
+        case .appActivated, .idleEnter, .idleExit: observationNeedsEnd = true
+        case .trackingPaused, .observationEnded: observationNeedsEnd = false
+        case .trackingResumed, .markerAdded: break
+        }
         eventQueue.async { [self] in
             let semaphore = DispatchSemaphore(value: 0)
             rawEventInserter(event) { result in
@@ -1182,6 +1199,7 @@ final class ActivityTracker {
                 return
             }
             acceptsRawEvents = false
+            observationNeedsEnd = false
             pauseBarrierReady = false
             // Capture the production timestamp only after acceptance is closed. An event that
             // won the lock immediately before pause can never have a later timestamp than the
