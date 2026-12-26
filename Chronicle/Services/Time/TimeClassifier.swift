@@ -6,6 +6,12 @@ nonisolated enum TimeClassifier {
     private static let courseCode = try? NSRegularExpression(
         pattern: #"(?<![A-Za-z0-9])([A-Za-z]{2,5})[ -]?([0-9]{3,4}[A-Za-z]?)(?![A-Za-z0-9])"#
     )
+    // Lowercase course numbers are ambiguous on their own. A numbered
+    // lecture, seminar, lab or problem set immediately after the code is evidence.
+    private static let numberedMaterial = try? NSRegularExpression(
+        pattern: #"^[ ._–—-]+(?:l|s|lec|sem|wk|week|lab|ps|pset|hw)[ _-]?[0-9]{1,2}(?![a-z0-9])"#,
+        options: [.caseInsensitive]
+    )
     private static let nonCourses: Set<String> = [
         "HTTP", "HTTPS", "ISO", "IMG", "DSC", "PDF", "MP", "USB", "SQL", "API", "IEEE",
         "RFC", "NPM", "AMD", "RTX", "GTX", "INTEL", "WIN", "MAC", "DOC", "XLS", "ERR",
@@ -27,7 +33,8 @@ nonisolated enum TimeClassifier {
     private static let learningTopics: [(TimeTopic, [String])] = [
         (.machineLearning, ["machine learning", "deep learning", "neural network", "reinforcement learning",
                             "机器学习", "深度学习", "神经网络", "强化学习"]),
-        (.quantum, ["quantum mechanics", "quantum computing", "quantum physics", "quantum theory", "量子"]),
+        (.quantum, ["quantum mechanics", "quantum computing", "quantum physics", "quantum theory",
+                    "quantum information", "quantum computation", "quantum optics", "quantum field theory", "量子"]),
         (.statistics, ["mathematical statistics", "probability theory", "statistical inference",
                        "maximum likelihood estimation", "数理统计", "概率论", "统计推断"])
     ]
@@ -136,8 +143,11 @@ nonisolated enum TimeClassifier {
                           "口语练习", "typing practice", "ankiweb", "codewars", "hackerrank"]) {
                 return result(.practice, .topic(.practice), .title)
             }
-            for (topic, markers) in learningTopics where has(text, markers) {
+            if let topic = learningTopic(in: text) {
                 return result(.study, .topic(topic), .title)
+            }
+            if coursePage, title.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).contains("ML") {
+                return result(.study, .topic(.machineLearning), .title)
             }
             if coursePage { return result(.study, .topic(.course), .title) }
             if has(text, ["arxiv", "openreview", "google scholar", "学术搜索", "semantic scholar", "pubmed",
@@ -206,10 +216,16 @@ nonisolated enum TimeClassifier {
         if let code = course(in: name, hasContext: true) {
             return TimeLabel(kind: .study, subject: .named(code), basis: .tag)
         }
-        for (topic, markers) in learningTopics where has(name.lowercased(), markers) {
+        if let topic = learningTopic(in: name.lowercased()) {
             return TimeLabel(kind: .study, subject: .topic(topic), basis: .tag)
         }
         return nil
+    }
+
+    private static func learningTopic(in lowercase: String) -> TimeTopic? {
+        let words = lowercase.replacingOccurrences(of: "_", with: " ")
+            .replacingOccurrences(of: "-", with: " ")
+        return learningTopics.first { has(words, $0.1) }?.0
     }
 
     private static func has(_ text: String, _ terms: [String]) -> Bool {
@@ -229,8 +245,11 @@ nonisolated enum TimeClassifier {
             let code = title[prefix].uppercased()
             let suffix = title[number].uppercased()
             guard !nonCourses.contains(code),
-                  hasContext || title[prefix] == code,
                   !(1900...2099).contains(Int(suffix) ?? 0) else { continue }
+            if !hasContext, title[prefix] != code {
+                let rest = NSRange(number.upperBound..<title.endIndex, in: title)
+                guard numberedMaterial?.firstMatch(in: title, range: rest) != nil else { continue }
+            }
             return code + suffix
         }
         return nil

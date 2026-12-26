@@ -239,7 +239,17 @@ extension TimeEstimateTests {
             ("Week 4 slides.pdf", .study, .topic(.course)),
             ("edX | Introduction", .study, .topic(.course)),
             ("机器学习课件", .study, .topic(.machineLearning)),
-            ("Quantum computing - YouTube", .study, .topic(.quantum))
+            ("Quantum computing - YouTube", .study, .topic(.quantum)),
+            ("Quantum information theory — arXiv", .study, .topic(.quantum)),
+            ("ML Lecture 4 - YouTube", .study, .topic(.machineLearning)),
+            ("intro_to_machine_learning.ipynb", .study, .topic(.machineLearning)),
+            ("mlb highlights - YouTube", .leisure, .topic(.video)),
+            ("Filling a 500 mL flask - YouTube", .leisure, .topic(.video)),
+            ("order447_shipping.pdf", .other, nil),
+            ("st447_l04.pdf", .study, .named("ST447")),
+            ("ic447-S02.R", .study, .named("IC447")),
+            ("cs229-pset3.ipynb", .study, .named("CS229")),
+            ("Re: st447_l04.pdf - Gmail", .light, .topic(.mail))
         ]
         for (title, kind, subject) in samples {
             let item = TimeClassifier.label(for: row(1, 0, 60, "Safari", title), tag: nil)
