@@ -41,6 +41,8 @@
 "popover.controller.quick_note" = "记笔记";
 "popover.controller.manual_work" = "补记时间";
 "popover.controller.pending_count" = "%d 段待复盘";
+"popover.controller.pending_notes" = "%d 条笔记待复盘";
+"popover.controller.notes_only" = "仅有笔记";
 "popover.controller.pending_summary" = "共 %@";
 "popover.controller.pending_unavailable" = "暂时无法读取待复盘记录。";
 "popover.controller.duration.less_than_minute" = "不到 1 分钟";

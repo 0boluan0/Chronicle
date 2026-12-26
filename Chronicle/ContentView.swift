@@ -50,9 +50,29 @@ nonisolated enum PopoverDurationPresentation: Equatable {
     }
 }
 
-nonisolated enum PopoverPendingReviewPresentation {
-    static func showsOpenAction(pendingCount: Int) -> Bool {
-        pendingCount > 0
+/// The inbox can contain notes without any sessions. In that case show
+/// notes, never a zero-duration session or an empty queue.
+nonisolated enum PopoverPendingReviewPresentation: Equatable {
+    case empty, sessions(Int), notes(Int)
+
+    init(sessions: Int, notes: Int) {
+        if sessions > 0 { self = .sessions(sessions) }
+        else if notes > 0 { self = .notes(notes) }
+        else { self = .empty }
+    }
+
+    var count: Int {
+        switch self {
+        case .empty: return 0
+        case .sessions(let value), .notes(let value): return value
+        }
+    }
+
+    var isEmpty: Bool { self == .empty }
+
+    var label: String {
+        if case .notes = self { return "popover.controller.pending_notes" }
+        return "popover.controller.pending_count"
     }
 }
 
@@ -147,10 +167,11 @@ struct ContentView: View {
                 // keep-active rule adds an explanation to the popover.
                 quickActions
                 Divider()
-                pendingReviewCard
-                idleSuppressionCard
-                Divider()
                 todaySummaryCard
+                Divider()
+                pendingReviewCard
+                dailyLogStatusRow
+                idleSuppressionCard
             }
             .padding(DesignSystem.Spacing.lg)
             .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -224,7 +245,7 @@ struct ContentView: View {
         HStack(spacing: DesignSystem.Spacing.sm) {
             Image(nsImage: NSApplication.shared.applicationIconImage)
                 .resizable().scaledToFit()
-                .frame(width: 26, height: 26)
+                .frame(width: 30, height: 30)
                 .accessibilityHidden(true)
             Text("app.name")
                 .font(DesignSystem.Typography.wordmark)
@@ -258,7 +279,7 @@ struct ContentView: View {
                     .foregroundStyle(DesignSystem.Colors.secondaryText)
                     .frame(width: 22, height: 22)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(SubtleButtonStyle())
             .help(L("menu.preferences"))
             .accessibilityLabel(L("menu.preferences"))
             .accessibilityIdentifier("popover.openSettings")
@@ -318,7 +339,7 @@ struct ContentView: View {
         Button {
             AppWindowRouter.shared.openDashboard(destination: .time)
         } label: {
-            MenuStudySummary(learning: timeLoader.value?.learning)
+            MenuStudySummary(learning: timeLoader.value?.learning, bleed: DesignSystem.Spacing.lg)
         }
         .buttonStyle(.plain)
         .help("time.open")
@@ -331,18 +352,18 @@ struct ContentView: View {
     private var trackingCard: some View {
         HStack(spacing: 10) {
             Image(systemName: "macwindow")
-                .font(.system(size: 19))
+                .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(DesignSystem.Colors.secondaryText)
-                .frame(width: 32)
+                .frame(width: 26)
                 .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
                 Text("popover.controller.current_app")
                     .font(DesignSystem.Typography.caption)
+                    .fixedSize()
                     .foregroundStyle(DesignSystem.Colors.secondaryText)
 
-                Text(currentAppName)
-                    .font(.body.weight(.semibold))
+                Text(verbatim: currentAppName)
+                    .font(.body.weight(.medium))
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .help(currentAppName)
@@ -453,10 +474,6 @@ struct ContentView: View {
                     .foregroundStyle(DesignSystem.StatusTone.warning.color)
                     .lineLimit(2)
             }
-
-            Divider()
-
-            dailyLogStatusRow
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("popover.todaySummary")
@@ -666,16 +683,16 @@ struct ContentView: View {
     }
 
     private var dailyLogStatusRow: some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
+        HStack(spacing: 10) {
             Image(systemName: dailyLogDisplayedStatusIconName)
                 .font(.system(size: 16))
-                .frame(width: 32, height: 32)
+                .frame(width: 26, height: 26)
                 .foregroundStyle(dailyLogDisplayedStatusTone.color)
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text("popover.daily_log.title")
-                    .font(.body.weight(.medium))
+                    .font(.body.weight(.semibold))
 
                 Text(dailyLogDisplayedStatusText)
                     .font(DesignSystem.Typography.caption)
@@ -709,23 +726,32 @@ struct ContentView: View {
     private var pendingReviewCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                Text("\(pendingReviewCount)")
-                    .font(.system(size: 23, weight: .medium, design: .serif))
-                    .monospacedDigit()
-                    .foregroundStyle(pendingReviewCount == 0 ? DesignSystem.Colors.mutedText : pendingReviewTone.color)
-                    .frame(minWidth: 32, minHeight: 32)
-                    .accessibilityLabel(String(format: L("popover.controller.pending_count"), pendingReviewCount))
-                    .accessibilityIdentifier("popover.pendingReview.count")
+                Image(systemName: pending.isEmpty ? "tray" : "tray.full")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(pendingReviewTone.color)
+                    .frame(width: 26)
+                    .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("pending_review.title").font(.body.weight(.semibold))
+                    HStack(spacing: 7) {
+                        Text("pending_review.title").font(.body.weight(.semibold))
+                        Text("\(pending.count)")
+                            .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(pendingReviewTone.color)
+                            .padding(.horizontal, 5)
+                            .frame(minWidth: 20, minHeight: 18)
+                            .background(pending.isEmpty ? DesignSystem.Colors.inset : DesignSystem.Colors.accentWash,
+                                        in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .accessibilityLabel(String(format: L(pending.label), pending.count))
+                            .accessibilityIdentifier("popover.pendingReview.count")
+                    }
                     pendingReviewSummary
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 if isLoadingReviewInbox {
                     ProgressView().controlSize(.mini)
                 }
-                if PopoverPendingReviewPresentation.showsOpenAction(pendingCount: pendingReviewCount) {
+                if !pending.isEmpty && appState.archiveReady {
                     Button("popover.controller.open_pending") {
                         TelemetryService.shared.increment("dashboard_opened")
                         AppWindowRouter.shared.openDashboard(destination: .pendingReview)
@@ -735,7 +761,7 @@ struct ContentView: View {
                     .accessibilityIdentifier("popover.openPendingReview")
                 }
             }
-            if appState.dailyReviewReminderDue && pendingReviewCount > 0 {
+            if appState.dailyReviewReminderDue && !pending.isEmpty {
                 Label("popover.review_reminder.due", systemImage: "bell.badge.fill")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(DesignSystem.StatusTone.warning.color)
@@ -768,10 +794,12 @@ struct ContentView: View {
             Text("pending_review.loading")
                 .font(DesignSystem.Typography.caption)
                 .foregroundStyle(DesignSystem.Colors.secondaryText)
-        } else if pendingReviewCount == 0 {
-            Text("pending_review.empty.title")
+        } else if case .notes = pending {
+            Text("popover.controller.notes_only")
                 .font(DesignSystem.Typography.caption)
                 .foregroundStyle(DesignSystem.Colors.secondaryText)
+        } else if pending.isEmpty {
+            EmptyView()
         } else {
             Text(String(format: L("popover.controller.pending_summary"), formattedPendingDuration))
                 .font(DesignSystem.Typography.caption)
@@ -885,15 +913,16 @@ struct ContentView: View {
         return message
     }
 
-    private var pendingReviewCount: Int {
-        reviewInbox?.blocks.count ?? 0
+    private var pending: PopoverPendingReviewPresentation {
+        PopoverPendingReviewPresentation(sessions: reviewInbox?.blocks.count ?? 0,
+                                         notes: reviewInbox?.notes.count ?? 0)
     }
 
     private var pendingReviewTone: DesignSystem.StatusTone {
         if reviewInboxError != nil {
             return .warning
         }
-        return pendingReviewCount > 0 ? .info : .success
+        return pending.isEmpty ? .neutral : .info
     }
 
     private var formattedPendingDuration: String {
@@ -921,7 +950,7 @@ struct ContentView: View {
         if dailyExportState.isRunning { return .info }
         if dailyLogFailedToday { return .critical }
         if dailyLogSavedToday { return .success }
-        if reportSettings.dailyFolderBookmark == nil { return .warning }
+        if reportSettings.dailyFolderBookmark == nil { return .neutral }
         return .info
     }
 
@@ -1392,12 +1421,13 @@ private struct MenuActionStyle: ButtonStyle {
                 .font(compact ? DesignSystem.Typography.smallLabel : .body.weight(.medium))
                 .foregroundStyle(enabled ? DesignSystem.Colors.accentSkyBlue : DesignSystem.Colors.mutedText)
                 .padding(.horizontal, compact ? 9 : 5)
-                .frame(minHeight: compact ? 26 : 31)
-                .background(enabled ? DesignSystem.Colors.accentWash : DesignSystem.Colors.inset, in: outline)
+                .frame(minHeight: compact ? 26 : 34)
+                .background(compact ? Color.clear : enabled ? DesignSystem.Colors.accentWash : DesignSystem.Colors.inset,
+                            in: outline)
                 .overlay {
-                    outline.fill(DesignSystem.Colors.accentSkyBlue.opacity(enabled && pressed ? 0.16 : 0))
+                    outline.fill(DesignSystem.Colors.accentSkyBlue.opacity(enabled ? pressed ? 0.16 : hovered ? 0.07 : 0 : 0))
                     outline.strokeBorder(DesignSystem.Colors.accentSkyBlue
-                        .opacity(increasedContrast ? 1 : (enabled && hovered ? 0.42 : 0)))
+                        .opacity(increasedContrast ? 1 : 0))
                 }
                 .contentShape(outline)
                 .onHover { hovered = $0 }

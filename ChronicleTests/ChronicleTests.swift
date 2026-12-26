@@ -15677,9 +15677,17 @@ final class ChronicleTests: XCTestCase {
             .hoursMinutes(hours: 1, minutes: 1)
         )
 
-        XCTAssertFalse(PopoverPendingReviewPresentation.showsOpenAction(pendingCount: -1))
-        XCTAssertFalse(PopoverPendingReviewPresentation.showsOpenAction(pendingCount: 0))
-        XCTAssertTrue(PopoverPendingReviewPresentation.showsOpenAction(pendingCount: 1))
+        typealias Inbox = PopoverPendingReviewPresentation
+        XCTAssertTrue(Inbox(sessions: -1, notes: 0).isEmpty)
+        XCTAssertTrue(Inbox(sessions: 0, notes: 0).isEmpty)
+        XCTAssertFalse(Inbox(sessions: 1, notes: 0).isEmpty)
+        XCTAssertEqual(Inbox(sessions: 3, notes: 2), .sessions(3))
+        let notes = Inbox(sessions: 0, notes: 2)
+        XCTAssertFalse(notes.isEmpty)
+        XCTAssertEqual(notes, .notes(2))
+        XCTAssertEqual(notes.count, 2)
+        XCTAssertEqual(notes.label, "popover.controller.pending_notes")
+        XCTAssertEqual(Inbox(sessions: 0, notes: 0).label, "popover.controller.pending_count")
 
         XCTAssertEqual(
             PopoverDailyLogReceiptPresentation.resolve(

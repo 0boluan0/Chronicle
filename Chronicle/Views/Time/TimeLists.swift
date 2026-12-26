@@ -167,7 +167,7 @@ enum SubjectSymbol {
             case .messaging: return "bubble.left.and.bubble.right"
             case .video: return "play.rectangle"
             case .music: return "music.note"
-            case .social: return "person.2.wave.2"
+            case .social: return "person.3"
             case .games: return "gamecontroller"
             }
         }
@@ -186,10 +186,12 @@ enum SubjectSymbol {
 struct SubjectSeal: View {
     let subject: TimeSubject
     let kind: TimeKind
+    @Environment(\.colorScheme) private var appearance
+
     var body: some View {
         Image(systemName: SubjectSymbol.name(subject, primary: kind))
             .font(.system(size: 14, weight: .medium))
-            .foregroundStyle(.white)
+            .foregroundStyle(appearance == .dark ? DesignSystem.Colors.paper : .white)
             .frame(width: 30, height: 30)
             .background(kind.tint, in: Circle())
             .accessibilityHidden(true)

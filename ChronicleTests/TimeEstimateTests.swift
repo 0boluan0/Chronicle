@@ -396,19 +396,29 @@ extension TimeEstimateTests {
         let mark = try XCTUnwrap(NSImage(named: "StatusBarIcon"))
         XCTAssertEqual(mark.size, NSSize(width: 18, height: 18))
         XCTAssertTrue(mark.isTemplate, "macOS should tint the recording mark for the current menu bar")
+        for topic in TimeTopic.allCases {
+            let symbol = SubjectSymbol.name(.topic(topic), primary: .study)
+            XCTAssertNotNil(NSImage(systemSymbolName: symbol, accessibilityDescription: nil), symbol)
+        }
+        for kind in TimeKind.allCases {
+            let symbol = SubjectSymbol.name(.named("ST447"), primary: kind)
+            XCTAssertNotNil(NSImage(systemSymbolName: symbol, accessibilityDescription: nil), symbol)
+        }
         let url = try XCTUnwrap(Bundle.main.url(forResource: "Journal", withExtension: "icns"))
         let appIcon = try XCTUnwrap(NSImage(contentsOf: url))
         for dark in [false, true] {
             let symbols = HStack(spacing: 20) {
-                Image(nsImage: appIcon).resizable().frame(width: 54, height: 54)
+                ForEach([16, 32, 54, 128] as [CGFloat], id: \.self) { size in
+                    Image(nsImage: appIcon).resizable().frame(width: size, height: size)
+                }
                 Image(nsImage: mark).renderingMode(.template)
                 Image(nsImage: mark).renderingMode(.template).resizable().frame(width: 54, height: 54)
             }
             .foregroundStyle(DesignSystem.Colors.primaryText)
-            .frame(width: 210, height: 86)
+            .frame(width: 470, height: 156)
             .background(DesignSystem.Colors.paper)
             .environment(\.colorScheme, dark ? .dark : .light)
-            try capture(symbols, name: dark ? "mark-dark" : "mark-light", dark: dark, width: 210, heights: 86...86)
+            try capture(symbols, name: dark ? "mark-dark" : "mark-light", dark: dark, width: 470, heights: 156...156)
         }
     }
 

@@ -378,6 +378,24 @@ final class ChronicleUITests: XCTestCase {
         recordWindow(app, "33-note-in-library")
 
         app.terminate()
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 5))
+
+        // The saved point note is the only item in this archive. The popover
+        // must not call this queue empty or present the note as tracked time.
+        let menu = makeApp(route: "popover", language: surfaceLanguage, workspace: workspace, resetState: false)
+        menu.launch()
+        let pending = menu.buttons["popover.openPendingReview"]
+        XCTAssertTrue(pending.waitForExistence(timeout: 10))
+        XCTAssertTrue(pending.isHittable)
+        let count = menu.descendants(matching: .any)["popover.pendingReview.count"]
+        XCTAssertEqual(String(describing: count.value ?? ""),
+                       surfaceLabel(english: "Pending notes, 1", simplifiedChinese: "1 条笔记待复盘"))
+        recordWindow(menu, "55-notes-only")
+        clickElement(pending, in: menu)
+        XCTAssertTrue(menu.descendants(matching: .any)["pendingReview.notes"].waitForExistence(timeout: 10))
+        XCTAssertTrue(menu.staticTexts[relabeledStarterText].waitForExistence(timeout: 5))
+        recordWindow(menu, "56-note-review")
+        menu.terminate()
     }
 
     func testPopoverControllerSmoke() throws {

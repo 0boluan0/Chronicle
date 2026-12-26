@@ -41,6 +41,8 @@
 "popover.controller.quick_note" = "Add Note";
 "popover.controller.manual_work" = "Add Offline Time";
 "popover.controller.pending_count" = "Pending review, %d";
+"popover.controller.pending_notes" = "Pending notes, %d";
+"popover.controller.notes_only" = "Notes only";
 "popover.controller.pending_summary" = "%@ in total";
 "popover.controller.pending_unavailable" = "Couldn’t load activity for review.";
 "popover.controller.duration.less_than_minute" = "under 1 min";
