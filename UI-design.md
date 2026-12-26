@@ -55,17 +55,25 @@ The corresponding view boundaries are `TimeOverviewView`, `PendingReviewView`, `
 
 ## Visual and accessibility system
 
-### Start with the time
+### Read the day in order
 
-[Overview](Chronicle/Views/Time/TimeBreakdown.swift) gives study and practice the largest numerals. Project work and the combined total share the same baseline. Smaller units stay attached to their numbers. The dark blue field and sunrise frame the time. Decoration stays clear of the figures and outside the accessibility tree.
+[Overview](Chronicle/Views/Time/TimeBreakdown.swift) starts with the time spent studying and practicing. Smaller units stay attached to the numbers. Project time and the combined total sit beside the main figure or move below it in a narrow window. [LakeScene](Chronicle/DesignSystem/LakeScene.swift) keeps its own space on the right. When long annual totals need the space, the numbers take priority. The same scene appears in setup and in the menu bar, with a separate image for Dark Mode.
 
-The chart and lists use the same category order and colors. [TimeTrend](Chronicle/Views/Time/TimeTrend.swift) gives each bar a description with its period, total and breakdown. Hover and accessibility use the same text. With Differentiate Without Color, patterns distinguish categories. The leading totals overlap, so the chart stacks the individual activities only.
+The next row answers two questions. Course bars show shares of study, practice and project time. The ring divides all recorded time, including idle time. Select its center for the complete list. Avoid adding the two groups together. [TimePairLayout](Chronicle/Views/Time/TimePairLayout.swift) measures the localized legend before placing the columns next to one another.
 
-### Use space to show relationships
+[TimeTrend](Chronicle/Views/Time/TimeTrend.swift) places time on a common scale. Daily bars reach one hour and other ranges use their largest bucket. An interval too short to draw at scale gets a dot. An empty period has no mark. Hover and VoiceOver give the full period, total and category breakdown. With Differentiate Without Color, charts and legends share distinct patterns.
 
-[DesignSystem](Chronicle/DesignSystem/DesignSystem.swift) owns colors for both appearances, type, spacing and status treatments. [PageComponents](Chronicle/DesignSystem/PageComponents.swift) holds the shared sidebar, heading, search field, empty state and adaptive layouts. Use a divider between adjacent groups. Reserve a background for a selection, a related set of controls or an important status.
+### Follow an entry through the journal
 
-The app icon, the sunrise and the menu bar use the same open arc or amber dot. The menu uses a monochrome template at 18 points so macOS can adjust its contrast.
+[Records](Chronicle/Views/Time/TimeRecordsView.swift) groups intervals by date and aligns their times, names and durations. Show seconds for short visits, the next date across midnight and the offset when two local times could mean different instants. Keep a matching window title selectable once. A name edited by the user keeps its spelling.
+
+[JournalRows](Chronicle/DesignSystem/JournalRows.swift) shares date dividers, time labels and writing surfaces across Timeline, Pending Review, Notes and Quick Capture. Reserve a filled row for the entry in focus. Keep a visible focus ring around the editor. Use the small book, watch, postcards or telescope to identify empty pages without taking space away from records.
+
+### Color, type and controls
+
+[DesignSystem](Chronicle/DesignSystem/DesignSystem.swift) defines type, surface colors and status tones for both appearances. Serif type introduces a page or a total. Use the system sans serif for lists, units and controls. Align changing times with monospaced digits. A tinted text label and a prominent button with a white label need different colors in Dark Mode. Use `StatusTone.color` for the former and `StatusTone.buttonFill` for the latter.
+
+[PageComponents](Chronicle/DesignSystem/PageComponents.swift) holds shared page headings, search fields, empty states and adaptive layouts. Preserve native focus, keyboard actions and labels when rows wrap. Decorative art stays outside the accessibility tree. The menu bar uses an 18-point template icon so macOS can adjust its contrast.
 
 ### Write for the next action
 
@@ -92,4 +100,4 @@ The encrypted Chronicle archive is authoritative. UI state may cache or project 
 
 For targeted checks on both hosted Macs, dispatch the same workflow with `-f ui_smoke_scope=focused -f "focus_tests=testTimeOverviewSmoke testProductionLikeRuntimeReviewJourney"`. Only shared tests in the UI manifest are accepted. Focused artifacts are kept separate from release evidence.
 
-The UI runner uses isolated Application Support, export, database-key, and preferences fixtures. Passing a build-only check is not equivalent to passing runtime UI automation.
+The UI runner isolates Application Support, exports, the database key and preferences. The English plan uses Dark Mode and Simplified Chinese uses Light Mode in the test app only. The offscreen layout tests in [TimeEstimateTests](ChronicleTests/TimeEstimateTests.swift) also render both languages in both appearances. Check captures at full size, including a sparse day, a small window and four-digit annual totals.

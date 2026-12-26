@@ -6,7 +6,7 @@ Chronicle answers two questions about the Mac you use. How long did you study or
 
 - Keep Chronicle running in the menu bar. Choose **Open Chronicle at login** during setup if you want it to resume on login. macOS may ask you to allow the login item.
 - For app-level totals, no additional access is needed. Anki can indicate practice. Mail suggests routine work. A browser by itself says little about a particular tab.
-- To recognize subjects in a browser or document reader, open **Settings → Privacy**. Add only the apps you trust, enable **Record window titles for selected apps**, select **Full title** and allow Accessibility access. Titles can contain private information. The other modes retain only a length or a fingerprint. They cannot recover a previously hidden name.
+- To recognize subjects in a browser or document reader, open **Settings → Privacy**. Add only the apps you trust, enable **Record titles for selected apps**, select **Full title** and allow Accessibility access. Titles can contain private information. The other modes retain only a length or a fingerprint. They cannot recover a previously hidden name.
 - Leave idle detection enabled. Check your keep-active list, especially after an upgrade. Keeping a browser or terminal active while you are away can overstate time.
 
 Closing the main window is fine. Quitting, pausing or sleeping the Mac leaves gaps. Chronicle cannot reconstruct earlier computer use it never recorded. It does not watch your phone, infer sleep, record the screen or read document contents.
@@ -33,6 +33,14 @@ Each recorded second has one category. The headline numbers answer overlapping q
 
 In this example, **Study & practice** adds up to 35 minutes. **Deep work** combines study and projects for 40 minutes. **Study + projects** also includes practice, bringing the total to 45 minutes. Deep work describes the kind of activity. Chronicle cannot measure attention, mastery or whether an assignment was finished.
 
+## Reading the charts
+
+The bar under a subject compares its time with **Study + projects**. The ring covers **all recorded time**, including idle time. Select the center of the ring to see every record for the period.
+
+Daily charts always use a 60-minute scale. A dot marks activity too short to draw as a bar. Hover over the mark or use VoiceOver for the duration. Select an hour to see its records. In a week or month, select a day to open that day. In a year, select a month to open that month.
+
+Records are grouped by date. For a visit shorter than a minute you see seconds on both clocks. If a session crosses midnight, the end time includes the date. During a clock change, the UTC offset distinguishes repeated local times.
+
 ## What counts as evidence
 
 Chronicle uses local rules. It reads the retained activity records in the encrypted archive on demand. It makes no remote model calls. Daily approval, a review checkpoint and hand-labeled examples are optional.
@@ -40,15 +48,15 @@ Chronicle uses local rules. It reads the retained activity records in the encryp
 1. A correction or a recognized personal tag can specify a category and subject. Legacy browser defaults such as *Study/Research* are too broad to establish that a tab is a lesson.
 2. Mail, chats and meetings take precedence over course names mentioned there. Readable titles can identify course codes such as ST447 or IC447, subjects such as machine learning and quantum mechanics, and some repository or editor project names. Other titles and apps can still give a broad category.
 3. Two matching observations can connect unnamed course material for up to 12 minutes. A calculator or other supporting tool can take up to 3 minutes within that interval. A different subject, an interruption or a missing stretch breaks the connection.
-4. **Likely reading** can include a single recorded idle interval of at most 16 minutes. The same study document must be visible in the same supported app on both sides, with at least a minute of study immediately before the interval. A final idle stretch has no return evidence. Switch off **Count likely reading time** under **How the totals work** to keep these intervals idle.
+4. **Likely reading** can include a single recorded idle interval of at most 16 minutes. The same study document must be visible in the same supported app on both sides, with at least a minute of study immediately before the interval. A final idle stretch has no return evidence. Switch off **Include estimated reading in study time** under **How the totals work** to keep these intervals idle.
 
-The overview identifies time inferred from nearby records and likely reading. A new record can settle a recent estimate when you return to a document. No gaps are filled. Overlapping records count once, with explicit idle taking priority before the reading rule. Local calendar boundaries preserve short and long daylight-saving days. Totals use seconds before formatting, so rounded minutes can differ slightly from the sum of displayed rows.
+The overview identifies time inferred from nearby records and likely reading. A new record can settle a recent estimate when you return to a document. No gaps are filled. Overlapping records count once, with explicit idle taking priority before the reading rule. Local calendar boundaries preserve short and long daylight-saving days. Totals use seconds before formatting, so summing the displayed minutes can differ slightly from the combined time.
 
 ## Correcting a record
 
 Select a total, choose **Edit** on an unreviewed interval and set a category. Add an optional course or project name. Saving changes the whole original record, even if this page shows only part of it. **Use automatic category** removes that individual override.
 
-If a readable title recurs, **Remember this app and window title** saves a local rule for future records. Remove or change that rule in **Settings → Categories**. Returning one record to automatic classification keeps your rules in effect. Existing tags such as `Study / IC447`, `Project / Atlas`, `Practice / English`, `浅度工作 / 邮件` and `休闲 / 视频` also work.
+If a readable title recurs, **Apply this category next time** saves a local rule for future records. Remove or change that rule in **Settings → Categories**. Returning one record to automatic classification keeps your rules in effect. Existing tags such as `Study / IC447`, `Project / Atlas`, `Practice / English`, `浅度工作 / 邮件` and `休闲 / 视频` also work.
 
 ## Weekly report notes
 
