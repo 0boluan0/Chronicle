@@ -498,6 +498,11 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(populatedOpenPendingReview.isHittable, "Pending Review must be prominent when work is waiting.")
         XCTAssertTrue(app.buttons["popover.quickNote"].isHittable)
         XCTAssertTrue(app.buttons["popover.manualWork"].isHittable)
+        let logAction = app.buttons["popover.dailyLog.action"]
+        XCTAssertTrue(logAction.waitForExistence(timeout: 5))
+        let menu = app.scrollViews["popover.controller"]
+        XCTAssertTrue(menu.frame.contains(logAction.frame),
+                      "Daily log should fit beside the review and media explanation at the standard size.")
         recordWindow(app, "11-menu-in-use")
 
         XCTAssertTrue(app.buttons["popover.toggleTracking"].waitForExistence(timeout: 5))
@@ -512,7 +517,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(scroll(app.scrollViews["popover.controller"], to: reviewIdleSettings, deltaY: -160))
         XCTAssertEqual(
             reviewIdleSettings.label,
-            surfaceLabel(english: "Review Idle Settings", simplifiedChinese: "检查空闲设置")
+            surfaceLabel(english: "Idle Settings", simplifiedChinese: "空闲设置")
         )
         clickElement(reviewIdleSettings, in: app)
         let liveDecision = app.descendants(matching: .any)["preferences.advancedTracking.idleLiveStatus"]

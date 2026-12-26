@@ -37,7 +37,7 @@
 "popover.open_preferences" = "Settings";
 "popover.controller.current_app" = "Current app";
 "popover.controller.no_active_app" = "No active app";
-"popover.controller.open_pending" = "Review Activity";
+"popover.controller.open_pending" = "Review";
 "popover.controller.quick_note" = "Add Note";
 "popover.controller.manual_work" = "Add Offline Time";
 "popover.controller.pending_count" = "Pending review, %d";
@@ -46,13 +46,13 @@
 "popover.controller.duration.less_than_minute" = "under 1 min";
 "popover.controller.duration.minutes" = "%d min";
 "popover.controller.duration.hours_minutes" = "%d hr %d min";
-"popover.idle_suppression.title" = "Why this time counts as active";
+"popover.idle_suppression.title" = "Counted as active";
 "popover.idle_suppression.detail" = "These rules are keeping the current period active.";
-"popover.idle_suppression.title.today" = "What counted as active today";
+"popover.idle_suppression.title.today" = "Counted as active today";
 "popover.idle_suppression.detail.today" = "These rules affected today’s active time.";
 "popover.idle_suppression.reason.media" = "Media is playing";
 "popover.idle_suppression.reason.allowed_app" = "%@ is on the keep-active list";
-"popover.idle_suppression.reason.resume_grace" = "Within the grace period after returning";
+"popover.idle_suppression.reason.resume_grace" = "Grace period after returning";
 "popover.idle_suppression.reason.media_today" = "Media playback";
 "popover.idle_suppression.reason.allowed_app_today" = "App on the keep-active list";
 "popover.idle_suppression.reason.resume_grace_today" = "Grace period after returning";
@@ -60,7 +60,7 @@
 "popover.idle_suppression.status.today" = "Today";
 "popover.idle_suppression.caveat" = "Check your idle settings if this time should count as idle.";
 "popover.idle_suppression.caveat.today" = "Check your idle settings if these periods should count as idle.";
-"popover.idle_suppression.review" = "Review Idle Settings";
+"popover.idle_suppression.review" = "Idle Settings";
 
 "onboarding.v2.rail.subtitle" = "Setup";
 "onboarding.v2.rail.step" = "Step %d of %d";
@@ -409,13 +409,13 @@
 "popover.daily_snapshot.top_tag" = "Top category";
 "popover.daily_snapshot.comparison.title" = "Yesterday check";
 "popover.daily_snapshot.comparison.first_day_status" = "First baseline";
-"popover.daily_snapshot.comparison.first_day_detail" = "No activity to compare with yesterday.";
+"popover.daily_snapshot.comparison.first_day_detail" = "No active time recorded yesterday.";
 "popover.daily_snapshot.comparison.steady_status" = "Steady";
 "popover.daily_snapshot.comparison.steady_detail" = "Active time is about the same as yesterday.";
 "popover.daily_snapshot.comparison.up_status" = "+%@";
-"popover.daily_snapshot.comparison.up_detail" = "Active for %@ longer than yesterday.";
+"popover.daily_snapshot.comparison.up_detail" = "Active time is up %@ from yesterday.";
 "popover.daily_snapshot.comparison.down_status" = "-%@";
-"popover.daily_snapshot.comparison.down_detail" = "Active for %@ less than yesterday.";
+"popover.daily_snapshot.comparison.down_detail" = "Active time is down %@ from yesterday.";
 "popover.daily_snapshot.no_data" = "None yet";
 "popover.daily_snapshot.untagged" = "Uncategorized";
 "popover.daily_snapshot.active_share" = "Active %d%%";

@@ -717,6 +717,9 @@ unless missing_capture_delivery.empty?
 end
 puts "ok: capture delivery pressure and today's normalization receipt remain connected to App Health"
 
+idle_settings_button = File.read("Chronicle/ContentView.swift")[
+  /Button\("popover\.idle_suppression\.review"\).*?\.accessibilityIdentifier\("popover\.idleSuppression\.review"\)/m
+].to_s
 idle_trust_markers = {
   "ordered runtime causes" => [runtime_performance_source, "activeSuppressionReasons"],
   "privacy-minimal daily receipt" => [runtime_performance_source, "idleSuppressionReasonsSeenToday"],
@@ -724,7 +727,8 @@ idle_trust_markers = {
   "tracking receipt writer" => [File.read("Chronicle/Services/Tracking/ActivityTracker.swift"), "recordIdleSuppressionReasons(runtimeStatus.activeSuppressionReasons)"],
   "live popover subscription" => [File.read("Chronicle/ContentView.swift"), "@ObservedObject private var idleRuntime"],
   "same-day popover explanation" => [File.read("Chronicle/ContentView.swift"), "todayIdleSuppressionReasons"],
-  "compact explanation action" => [File.read("Chronicle/ContentView.swift"), "fillsWidth: false"],
+  "compact explanation action" => [idle_settings_button, ".fixedSize()"],
+  "first-screen daily-log regression" => [File.read("ChronicleUITests/ChronicleUITests.swift"), "menu.frame.contains(logAction.frame)"],
   "first-screen Quick Note regression" => [File.read("ChronicleUITests/ChronicleUITests.swift"), 'quickNote.isHittable'],
   "first-screen Manual Work regression" => [File.read("ChronicleUITests/ChronicleUITests.swift"), 'manualWork.isHittable'],
   "empty review action suppression" => [File.read("ChronicleUITests/ChronicleUITests.swift"), 'XCTAssertFalse(openPendingReview.exists'],

@@ -120,7 +120,7 @@ struct ContentView: View {
 
     var body: some View {
         ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
+            VStack(alignment: .leading, spacing: 11) {
                 header
                 if let archiveUnavailableMessage {
                     archiveUnavailableCard(message: archiveUnavailableMessage)
@@ -143,7 +143,6 @@ struct ContentView: View {
                 // Keep capture and review reachable even when media or a
                 // keep-active rule adds an explanation to the popover.
                 quickActions
-                    .padding(.bottom, 3)
                 Divider()
                 pendingReviewCard
                 idleSuppressionCard
@@ -332,8 +331,8 @@ struct ContentView: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 Text("popover.controller.current_app")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
 
                 Text(currentAppName)
                     .font(.body.weight(.semibold))
@@ -343,7 +342,7 @@ struct ContentView: View {
 
                 if captureRuntimeState == .captureSaveFailed {
                     Text("popover.tracking.capture_failed_detail")
-                        .font(.caption)
+                        .font(DesignSystem.Typography.caption)
                         .foregroundStyle(DesignSystem.StatusTone.critical.color)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -386,7 +385,7 @@ struct ContentView: View {
     }
 
     private var todaySummaryCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: DesignSystem.Spacing.sm) {
                 Text("popover.daily_snapshot.title")
                     .font(DesignSystem.Typography.sectionHeader)
@@ -431,17 +430,17 @@ struct ContentView: View {
 
                 if let todaySnapshotError {
                     Label(todaySnapshotError, systemImage: "exclamationmark.triangle")
-                        .font(.caption)
+                        .font(DesignSystem.Typography.caption)
                         .foregroundStyle(DesignSystem.StatusTone.warning.color)
                         .lineLimit(2)
                 }
             } else if isLoadingTodaySnapshot {
                 Text("popover.daily_snapshot.refreshing.detail")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
             } else if let todaySnapshotError {
                 Text(todaySnapshotError)
-                    .font(.caption)
+                    .font(DesignSystem.Typography.caption)
                     .foregroundStyle(DesignSystem.StatusTone.warning.color)
                     .lineLimit(2)
             }
@@ -457,71 +456,45 @@ struct ContentView: View {
     @ViewBuilder
     private var idleSuppressionCard: some View {
         if shouldShowIdleSuppressionCard {
-            RowSurface(tone: .info) {
-                VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                    HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-                        IconWell(
-                            systemImage: "moon.stars",
-                            tone: .info,
-                            accessibilityLabel: idleSuppressionTitle
-                        )
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(idleSuppressionTitle)
-                                .font(.body.weight(.semibold))
-                            ForEach(todayIdleSuppressionReasons, id: \.self) { reason in
-                                HStack(alignment: .firstTextBaseline, spacing: DesignSystem.Spacing.sm) {
-                                    Label(
-                                        idleSuppressionReasonText(reason),
-                                        systemImage: idleSuppressionReasonIcon(reason)
-                                    )
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(
-                                        activeIdleSuppressionReasons.contains(reason)
-                                            ? DesignSystem.StatusTone.info.color
-                                            : Color.secondary
-                                    )
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    Spacer(minLength: DesignSystem.Spacing.sm)
-                                    StatusPill(
-                                        activeIdleSuppressionReasons.contains(reason)
-                                            ? L("popover.idle_suppression.status.now")
-                                            : L("popover.idle_suppression.status.today"),
-                                        systemImage: activeIdleSuppressionReasons.contains(reason)
-                                            ? "waveform.path.ecg"
-                                            : "clock",
-                                        tone: activeIdleSuppressionReasons.contains(reason)
-                                            ? .info
-                                            : .neutral
-                                    )
-                                    .fixedSize()
-                                }
-                                .accessibilityElement(children: .combine)
-                                .accessibilityIdentifier(
-                                    "popover.idleSuppression.reason.\(reason.rawValue)"
-                                )
-                            }
-                        }
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(idleSuppressionTitle)
+                        .font(DesignSystem.Typography.smallLabel)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
+                    Button("popover.idle_suppression.review") {
+                        AppWindowRouter.shared.open(.settings(.idleDetection))
                     }
-
-                    HStack {
+                    .buttonStyle(SubtleButtonStyle())
+                    .foregroundStyle(DesignSystem.Colors.accentSkyBlue)
+                    .font(DesignSystem.Typography.smallLabel)
+                    .fixedSize()
+                    .help(idleSuppressionCaveat)
+                    .accessibilityHint(idleSuppressionDetail)
+                    .accessibilityIdentifier("popover.idleSuppression.review")
+                }
+                ForEach(todayIdleSuppressionReasons, id: \.self) { reason in
+                    let active = activeIdleSuppressionReasons.contains(reason)
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Label(idleSuppressionReasonText(reason), systemImage: idleSuppressionReasonIcon(reason))
+                            .foregroundStyle(DesignSystem.Colors.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
-                        Button {
-                            AppWindowRouter.shared.open(.settings(.idleDetection))
-                        } label: {
-                            ActionButtonLabel(
-                                LocalizedStringKey("popover.idle_suppression.review"),
-                                systemImage: "slider.horizontal.3",
-                                fillsWidth: false
-                            )
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .help(idleSuppressionCaveat)
-                        .accessibilityHint(idleSuppressionDetail)
-                        .accessibilityIdentifier("popover.idleSuppression.review")
+                        Text(active ? L("popover.idle_suppression.status.now")
+                                    : L("popover.idle_suppression.status.today"))
+                            .fontWeight(.medium)
+                            .foregroundStyle(active ? DesignSystem.Colors.positive : DesignSystem.Colors.secondaryText)
+                            .fixedSize()
                     }
+                    .font(DesignSystem.Typography.caption)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("popover.idleSuppression.reason.\(reason.rawValue)")
                 }
             }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 8)
+            .background(DesignSystem.Colors.inset, in: RoundedRectangle(cornerRadius: 10))
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("popover.idleSuppression")
         }
@@ -656,20 +629,20 @@ struct ContentView: View {
             EmptyView()
         case .firstBaseline:
             Label("popover.daily_snapshot.comparison.first_day_detail", systemImage: "flag.checkered")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(DesignSystem.Typography.caption)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
                 .lineLimit(2)
         case .steady:
             Label("popover.daily_snapshot.comparison.steady_detail", systemImage: "equal.circle")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(DesignSystem.Typography.caption)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
                 .lineLimit(2)
         case .up(let seconds):
             Label(
                 String(format: L("popover.daily_snapshot.comparison.up_detail"), formattedDuration(seconds)),
                 systemImage: "arrow.up.right.circle"
             )
-            .font(.caption)
+            .font(DesignSystem.Typography.caption)
             .foregroundStyle(DesignSystem.StatusTone.info.color)
             .lineLimit(2)
         case .down(let seconds):
@@ -677,8 +650,8 @@ struct ContentView: View {
                 String(format: L("popover.daily_snapshot.comparison.down_detail"), formattedDuration(seconds)),
                 systemImage: "arrow.down.right.circle"
             )
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .font(DesignSystem.Typography.caption)
+            .foregroundStyle(DesignSystem.Colors.secondaryText)
             .lineLimit(2)
         }
     }
@@ -723,36 +696,37 @@ struct ContentView: View {
     }
 
     private var pendingReviewCard: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(alignment: .center, spacing: DesignSystem.Spacing.md) {
-                IconWell(
-                    systemImage: pendingReviewCount > 0 ? "tray.full.fill" : "checkmark.circle",
-                    tone: pendingReviewTone
-                )
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Text("\(pendingReviewCount)")
+                    .font(.system(size: 18, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(pendingReviewCount == 0 ? DesignSystem.Colors.mutedText : pendingReviewTone.color)
+                    .padding(.horizontal, 7)
+                    .frame(minWidth: 34, minHeight: 34)
+                    .background(pendingReviewCount == 0 ? DesignSystem.Colors.inset : DesignSystem.Colors.accentWash,
+                                in: RoundedRectangle(cornerRadius: 10))
+                    .accessibilityLabel(String(format: L("popover.controller.pending_count"), pendingReviewCount))
+                    .accessibilityIdentifier("popover.pendingReview.count")
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("pending_review.title")
-                        .font(.body.weight(.semibold))
-
+                    Text("pending_review.title").font(.body.weight(.semibold))
                     pendingReviewSummary
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-
-                HStack(spacing: DesignSystem.Spacing.xs) {
-                    Text("\(pendingReviewCount)")
-                        .font(.system(size: 22, weight: .semibold, design: .rounded))
-                        .foregroundStyle(pendingReviewCount == 0 ? DesignSystem.Colors.mutedText : pendingReviewTone.color)
-                        .monospacedDigit()
-                        .accessibilityLabel(String(format: L("popover.controller.pending_count"), pendingReviewCount))
-                        .accessibilityIdentifier("popover.pendingReview.count")
-
-                    if isLoadingReviewInbox {
-                        ProgressView()
-                            .controlSize(.mini)
+                if isLoadingReviewInbox {
+                    ProgressView().controlSize(.mini)
+                }
+                if PopoverPendingReviewPresentation.showsOpenAction(pendingCount: pendingReviewCount) {
+                    Button("popover.controller.open_pending") {
+                        TelemetryService.shared.increment("dashboard_opened")
+                        AppWindowRouter.shared.openDashboard(destination: .pendingReview)
                     }
+                    .buttonStyle(.borderedProminent)
+                    .fixedSize()
+                    .accessibilityIdentifier("popover.openPendingReview")
                 }
             }
-
             if appState.dailyReviewReminderDue && pendingReviewCount > 0 {
                 Label("popover.review_reminder.due", systemImage: "bell.badge.fill")
                     .font(.caption.weight(.semibold))
@@ -770,21 +744,6 @@ struct ContentView: View {
                 .disabled(isLoadingReviewInbox || !appState.archiveReady)
                 .accessibilityIdentifier("popover.pendingReview.retry")
             }
-
-            if PopoverPendingReviewPresentation.showsOpenAction(
-                pendingCount: pendingReviewCount
-            ) {
-                Button {
-                    TelemetryService.shared.increment("dashboard_opened")
-                    AppWindowRouter.shared.openDashboard(destination: .pendingReview)
-                } label: {
-                    Text("popover.controller.open_pending")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .accessibilityIdentifier("popover.openPendingReview")
-            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("popover.pendingReview")
@@ -794,21 +753,21 @@ struct ContentView: View {
     private var pendingReviewSummary: some View {
         if let reviewInboxError {
             Text(reviewInboxError)
-                .font(.caption)
+                .font(DesignSystem.Typography.caption)
                 .foregroundStyle(DesignSystem.StatusTone.warning.color)
                 .lineLimit(2)
         } else if isLoadingReviewInbox && reviewInbox == nil {
             Text("pending_review.loading")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(DesignSystem.Typography.caption)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
         } else if pendingReviewCount == 0 {
             Text("pending_review.empty.title")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(DesignSystem.Typography.caption)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
         } else {
             Text(String(format: L("popover.controller.pending_summary"), formattedPendingDuration))
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(DesignSystem.Typography.caption)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
                 .lineLimit(1)
         }
     }
