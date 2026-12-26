@@ -10,13 +10,13 @@ Chronicle is a native macOS SwiftUI application with AppKit integration where th
 - SwiftUI window scenes provide the main window, Settings, onboarding, and quick capture.
 - `AppWindowRouter` is the single routing boundary for opening those surfaces.
 - `AppActivationCoordinator` changes the activation policy dynamically: Chronicle behaves as a menu-bar accessory when no standard window is visible and presents a Dock presence while a standard window is open.
-- Window sizes, restoration, and localized titles are centralized in `AppWindowScenes.swift`.
+- Window sizes, restoration, and localized titles are centralized in `AppWindowScenes.swift`. Keep first-open frames inside the screen’s visible area. Preserve a user’s saved frame.
 
 The menu bar shows today’s study total, recording status, pending reviews and quick actions. A single click on the total opens Overview.
 
 ## Primary information architecture
 
-The main window uses a `NavigationSplitView` with six destinations. Keyboard shortcuts run from ⌘0 to ⌘5.
+The main window uses a `NavigationSplitView` with six destinations. Keyboard shortcuts run from ⌘0 to ⌘5. The main window and Settings share [JournalSidebar](Chronicle/DesignSystem/JournalSidebar.swift). Arrow keys and clicks use the same navigation request so an unsaved edit can still stop a transition.
 
 1. **[Overview](docs/time-estimates.md)** — the default view with daily learning, deep work, activity categories, subjects, time by period, source intervals, corrections and report notes.
 2. **Pending Review** — optional review of proposed work blocks after the latest checkpoint. Users may correct titles, tags, boundaries, splits, and merges before completing an immutable review snapshot.
@@ -57,17 +57,21 @@ The corresponding view boundaries are `TimeOverviewView`, `PendingReviewView`, `
 
 ### Read the day in order
 
-[Overview](Chronicle/Views/Time/TimeBreakdown.swift) starts with the time spent studying and practicing. Smaller units stay attached to the numbers. Project time and the combined total sit beside the main figure or move below it in a narrow window. [LakeScene](Chronicle/DesignSystem/LakeScene.swift) keeps its own space on the right. When long annual totals need the space, the numbers take priority. The same scene appears in setup and in the menu bar, with a separate image for Dark Mode.
+[Overview](Chronicle/Views/Time/TimeBreakdown.swift) starts with the time spent studying and practicing. Smaller units stay attached to the numbers. Project time and Combined sit below the main figure and wrap when the window narrows. [LakeScene](Chronicle/DesignSystem/LakeScene.swift) keeps its own space on the right. When long annual totals need the space, the numbers take priority. The same scene appears in setup and in the menu bar, with a separate image for Dark Mode.
 
-The next row answers two questions. Course bars show shares of study, practice and project time. The ring divides all recorded time, including idle time. Select its center for the complete list. Avoid adding the two groups together. [TimePairLayout](Chronicle/Views/Time/TimePairLayout.swift) measures the localized legend before placing the columns next to one another.
+[TimeTrend](Chronicle/Views/Time/TimeTrend.swift) sits directly below the totals. Daily bars reach one hour and other ranges use their largest bucket. An interval too short to draw at scale gets a dot. An empty period has no mark. Hover and VoiceOver give the full period, total and category breakdown. With Differentiate Without Color, charts and legends share distinct patterns.
 
-[TimeTrend](Chronicle/Views/Time/TimeTrend.swift) places time on a common scale. Daily bars reach one hour and other ranges use their largest bucket. An interval too short to draw at scale gets a dot. An empty period has no mark. Hover and VoiceOver give the full period, total and category breakdown. With Differentiate Without Color, charts and legends share distinct patterns.
+[TimePairLayout](Chronicle/Views/Time/TimePairLayout.swift) measures the translated legend before placing the lists side by side or in a single column. Every course bar uses the same scale and the same width for the duration column. Its full length represents Combined. The strip beside Recorded divides all recorded time, including idle time. Select it for the full list.
+
+[TimeEmphasis](Chronicle/Views/Time/TimeEmphasis.swift) highlights the categories that a total opens. It shares the filter with the record sheet. Pointer and keyboard focus affect only the marks. Preserve text, scale and button bounds, including on mixed subjects. Suppress transitions when Reduce Motion is on.
 
 ### Follow an entry through the journal
 
 [Records](Chronicle/Views/Time/TimeRecordsView.swift) groups intervals by date and aligns their times, names and durations. Show seconds for short visits, the next date across midnight and the offset when two local times could mean different instants. Keep a matching window title selectable once. A name edited by the user keeps its spelling.
 
 [JournalRows](Chronicle/DesignSystem/JournalRows.swift) shares date dividers, time labels and writing surfaces across Timeline, Pending Review, Notes and Quick Capture. Reserve a filled row for the entry in focus. Keep a visible focus ring around the editor. Use the small book, watch, postcards or telescope to identify empty pages without taking space away from records.
+
+Keep related controls together on a continuous page. Use `JournalSection` for a new topic, `JournalCount` for a short count and `MetadataLine` to move whole labels and controls to the next line. `AdaptiveRow` changes placement without replacing the underlying fields. In the report editor, move the preset preview below the template as space runs out. Preserve the native text view and selection throughout.
 
 ### Color, type and controls
 

@@ -31,11 +31,15 @@ Each recorded second has one category. The headline numbers answer overlapping q
 | Unclassified | A browser with no subject evidence | 0 |
 | Idle | Time away from the keyboard | 0 |
 
-In this example, **Study & practice** adds up to 35 minutes. **Deep work** combines study and projects for 40 minutes. **Study + projects** also includes practice, bringing the total to 45 minutes. Deep work describes the kind of activity. Chronicle cannot measure attention, mastery or whether an assignment was finished.
+In this example, **Study & practice** adds up to 35 minutes. **Deep work** combines study and projects for 40 minutes. **Combined** includes the 5 minutes of practice as well, bringing the total to 45 minutes. Deep work describes the kind of activity. Chronicle cannot measure attention, mastery or whether an assignment was finished.
 
 ## Reading the charts
 
-The bar under a subject compares its time with **Study + projects**. The ring covers **all recorded time**, including idle time. Select the center of the ring to see every record for the period.
+Move the pointer or keyboard focus from **Study & practice** to **Deep work**. Study stays highlighted. Practice gives way to project work. Select either total to open the corresponding records.
+
+The bar under a course or project compares its time with **Combined**. A subject can have more than one color. For example, a course with 40 minutes of lectures and 20 minutes of practice has two segments. When you point to **Deep work**, only the 40-minute segment stays highlighted. The number next to the course is still its full hour.
+
+The strip beside **Recorded** divides all recorded time among activities, including idle time. Select the strip or **All records** for the entire period. Time with no record leaves a gap.
 
 Daily charts always use a 60-minute scale. A dot marks activity too short to draw as a bar. Hover over the mark or use VoiceOver for the duration. Select an hour to see its records. In a week or month, select a day to open that day. In a year, select a month to open that month.
 
@@ -56,7 +60,7 @@ The overview identifies time inferred from nearby records and likely reading. A 
 
 Select a total, choose **Edit** on an unreviewed interval and set a category. Add an optional course or project name. Saving changes the whole original record, even if this page shows only part of it. **Use automatic category** removes that individual override.
 
-If a readable title recurs, **Apply this category next time** saves a local rule for future records. Remove or change that rule in **Settings → Categories**. Returning one record to automatic classification keeps your rules in effect. Existing tags such as `Study / IC447`, `Project / Atlas`, `Practice / English`, `浅度工作 / 邮件` and `休闲 / 视频` also work.
+If a readable title recurs, **Use this category for future matches** saves a local rule for the same app and exact title. Remove or change that rule in **Settings → Categories → Rules**. Returning one record to automatic classification keeps your rules in effect. Existing tags such as `Study / IC447`, `Project / Atlas`, `Practice / English`, `浅度工作 / 邮件` and `休闲 / 视频` also work.
 
 ## Weekly report notes
 
