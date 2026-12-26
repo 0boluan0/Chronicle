@@ -808,6 +808,50 @@ extension TimeEstimateTests {
     }
 
     @MainActor
+    func testIllustratedSettingsHeadersAndSupportActionsWrapWithThePane() throws {
+        let language = AppLanguageManager.shared
+        let saved = language.currentLanguage
+        defer { language.currentLanguage = saved }
+        let atlas = try XCTUnwrap(NSImage(named: "Navigation"))
+        XCTAssertEqual(atlas.size.width, atlas.size.height)
+        XCTAssertGreaterThanOrEqual(atlas.size.width / 2, 128)
+        for id in ["en", "zh-Hans"] {
+            language.currentLanguage = id
+            for width: CGFloat in [304, 596] {
+                let dark = (id == "en") == (width > 400)
+                let sample = VStack(alignment: .leading, spacing: 20) {
+                    PreferencesPageLayout(titleKey: "preferences.general", descriptionKey: "preferences.general.description",
+                                          illustration: .compass) {}
+                    PreferencesPageLayout(titleKey: "preferences.privacy", descriptionKey: "privacy.page.description",
+                                          illustration: .lock) {}
+                    PreferencesPageLayout(titleKey: "preferences.tags", descriptionKey: "preferences.tags.description",
+                                          illustration: .index, statusText: L("preferences.sidebar.tags"),
+                                          statusSystemImage: "tag") {}
+                    PreferencesPageLayout(titleKey: "preferences.support", descriptionKey: "support.page.description",
+                                          illustration: .lighthouse) {
+                        JournalSection(title: "support.identity.title") {
+                            MetadataLine(spacing: 10, lineSpacing: 10) {
+                                Button(L("support.actions.check_updates"), systemImage: "arrow.down.circle") {}
+                                Button(L("support.identity.open_upgrade_guide"), systemImage: "book") {}
+                                Button(L("support.identity.copy_summary"), systemImage: "doc.on.doc") {}
+                                Button(L("support.actions.open_app_support"), systemImage: "folder") {}
+                            }
+                        }
+                    }
+                }
+                .frame(width: width)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(20)
+                .background(DesignSystem.Colors.paper)
+                .environment(\.colorScheme, dark ? .dark : .light)
+                .environment(\.locale, language.currentLocale)
+                try capture(sample, name: "\(id)-preferences-\(Int(width))", dark: dark, width: width + 40,
+                            heights: width < 400 ? 490...755 : 414...552)
+            }
+        }
+    }
+
+    @MainActor
     func testWorkPatternNavigationAndSessionLabelsFitShortAndWideRows() throws {
         let language = AppLanguageManager.shared
         let saved = language.currentLanguage

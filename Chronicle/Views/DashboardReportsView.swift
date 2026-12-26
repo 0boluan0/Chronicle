@@ -733,7 +733,7 @@ struct ReportsWorkspaceView: View {
     }
 
     private var reviewReminderSection: some View {
-        SectionCard(title: "reports.review_reminder.title") {
+        JournalSection(title: "reports.review_reminder.title") {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 14) {
                     PreferenceLabel(icon: "bell", title: "reports.review_reminder.enabled",

@@ -2659,7 +2659,8 @@ final class ChronicleUITests: XCTestCase {
         app.launchEnvironment["CHRONICLE_UI_TEST_PORTABLE_ARCHIVE_INSPECTION"] = "1"
         app.launch()
 
-        XCTAssertTrue(app.staticTexts["preferences.section.privacy"].waitForExistence(timeout: 10))
+        let destination = app.buttons["preferences.section.privacy"]
+        XCTAssertTrue(destination.waitForExistence(timeout: 10) && destination.isSelected && destination.isHittable)
         XCTAssertTrue(app.staticTexts["preferences.pageHeader"].waitForExistence(timeout: 5))
         recordWindow(app, "19-privacy")
         XCTAssertTrue(app.staticTexts[surfaceLabel(english: "Current settings", simplifiedChinese: "当前设置")].waitForExistence(timeout: 5))
@@ -2906,7 +2907,8 @@ final class ChronicleUITests: XCTestCase {
         )
         app.launch()
 
-        XCTAssertTrue(app.staticTexts["preferences.section.support"].waitForExistence(timeout: 10))
+        let destination = app.buttons["preferences.section.support"]
+        XCTAssertTrue(destination.waitForExistence(timeout: 10) && destination.isSelected && destination.isHittable)
         XCTAssertTrue(app.staticTexts["preferences.pageHeader"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts[surfaceLabel(english: "App Health", simplifiedChinese: "运行状况")].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["support.readiness.header"].waitForExistence(timeout: 5))
@@ -2962,7 +2964,8 @@ final class ChronicleUITests: XCTestCase {
         )
         app.launch()
 
-        XCTAssertTrue(app.staticTexts["preferences.section.support"].waitForExistence(timeout: 10))
+        let destination = app.buttons["preferences.section.support"]
+        XCTAssertTrue(destination.waitForExistence(timeout: 10) && destination.isSelected && destination.isHittable)
         XCTAssertTrue(app.staticTexts["preferences.pageHeader"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts[surfaceLabel(english: "App Health", simplifiedChinese: "运行状况")].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["support.readiness.header"].waitForExistence(timeout: 5))

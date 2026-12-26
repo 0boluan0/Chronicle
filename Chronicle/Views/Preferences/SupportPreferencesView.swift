@@ -33,9 +33,10 @@ struct SupportPreferencesView: View {
     var body: some View {
         PreferencesPageLayout(
             titleKey: "preferences.support",
-            descriptionKey: "support.page.description"
+            descriptionKey: "support.page.description",
+            illustration: .lighthouse
         ) {
-            SectionCard(title: "support.readiness.title") {
+            JournalSection(title: "support.readiness.title") {
                 VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
                     supportStatusHeader(
                         systemImage: readinessIconName,
@@ -56,7 +57,7 @@ struct SupportPreferencesView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            SectionCard(title: "support.identity.title") {
+            JournalSection(title: "support.identity.title") {
                 VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
                     supportStatusHeader(
                         systemImage: "arrow.down.app",
@@ -133,7 +134,7 @@ struct SupportPreferencesView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            SectionCard(title: "support.docs.title") {
+            JournalSection(title: "support.docs.title") {
                 VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
                     supportStatusHeader(
                         systemImage: "book.closed",
@@ -177,7 +178,7 @@ struct SupportPreferencesView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            SectionCard(title: "support.feedback.title") {
+            JournalSection(title: "support.feedback.title") {
                 VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
                     supportStatusHeader(
                         systemImage: "shippingbox",
@@ -398,7 +399,7 @@ struct SupportPreferencesView: View {
     }
 
     private func responsiveActionGroup<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        ActionButtonGrid(minimumItemWidth: 180) {
+        MetadataLine(spacing: 10, lineSpacing: 10) {
             content()
         }
     }

@@ -10,6 +10,7 @@ import SwiftUI
 struct PreferencesPageLayout<Content: View>: View {
     let titleKey: LocalizedStringKey
     let descriptionKey: LocalizedStringKey
+    let illustration: JournalVignette?
     let statusText: String?
     let statusSystemImage: String?
     let tone: DesignSystem.StatusTone
@@ -18,6 +19,7 @@ struct PreferencesPageLayout<Content: View>: View {
     init(
         titleKey: LocalizedStringKey,
         descriptionKey: LocalizedStringKey,
+        illustration: JournalVignette? = nil,
         statusText: String? = nil,
         statusSystemImage: String? = nil,
         tone: DesignSystem.StatusTone = .info,
@@ -25,6 +27,7 @@ struct PreferencesPageLayout<Content: View>: View {
     ) {
         self.titleKey = titleKey
         self.descriptionKey = descriptionKey
+        self.illustration = illustration
         self.statusText = statusText
         self.statusSystemImage = statusSystemImage
         self.tone = tone
@@ -32,12 +35,15 @@ struct PreferencesPageLayout<Content: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            AdaptiveRow(leadingWidth: 236, alignTop: true) {
-                PageHeading(title: titleKey, detail: descriptionKey)
-                if let statusText {
-                    StatusPill(statusText, systemImage: statusSystemImage, tone: tone)
+        VStack(alignment: .leading, spacing: 21) {
+            HStack(spacing: 14) {
+                AdaptiveRow(leadingWidth: 242, alignTop: true) {
+                    PageHeading(title: titleKey, detail: descriptionKey)
+                    if let statusText {
+                        StatusPill(statusText, systemImage: statusSystemImage, tone: tone)
+                    }
                 }
+                illustration?.image(side: 64)
             }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
@@ -85,6 +91,7 @@ struct PreferencesSectionScrollView<Content: View>: View {
     let acceptedScrollTargets: Set<String>
     private let readableContentWidth: CGFloat = 920
     @AppStorage(PreferencesScrollTarget.defaultsKey) private var requestedScrollTarget = ""
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(
         acceptedScrollTargets: [String] = [],
@@ -102,13 +109,13 @@ struct PreferencesSectionScrollView<Content: View>: View {
                     .padding(21)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
             }
-            .background(DesignSystem.Colors.background)
+            .background(DesignSystem.Colors.paper)
             .accessibilityIdentifier("preferences.page.scroll")
             .onAppear {
                 fulfillScrollRequest(using: proxy, animated: false)
             }
             .onChange(of: requestedScrollTarget) { _, _ in
-                fulfillScrollRequest(using: proxy, animated: true)
+                fulfillScrollRequest(using: proxy, animated: !reduceMotion)
             }
         }
     }

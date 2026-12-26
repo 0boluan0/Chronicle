@@ -96,6 +96,8 @@ struct JournalDayHeading: View {
             Rectangle().fill(DesignSystem.Colors.hairline).frame(height: 1)
                 .accessibilityHidden(true)
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 

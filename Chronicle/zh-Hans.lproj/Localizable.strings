@@ -898,11 +898,11 @@
 "preferences.debug.action.open_support" = "打开运行状况";
 "preferences.debug.action.turn_on" = "开启日志";
 "preferences.debug.action.turn_off" = "关闭日志";
-"preferences.sidebar.general" = "启动、语言与提醒";
+"preferences.sidebar.general" = "启动与提醒";
 "preferences.sidebar.tags" = "应用与规则";
 "preferences.sidebar.export" = "今日日志、周总结与工时表";
-"preferences.sidebar.support" = "检查、版本与反馈";
-"preferences.sidebar.privacy" = "记录范围与数据";
+"preferences.sidebar.support" = "检查与更新";
+"preferences.sidebar.privacy" = "记录与存储";
 "preferences.sidebar.debug" = "故障排查";
 "preferences.navigation.unsaved.title" = "放弃尚未保存的分类或规则更改？";
 "preferences.navigation.unsaved.message" = "现在离开会丢失刚才的更改。";
@@ -912,8 +912,8 @@
 "preferences.navigation.busy.message" = "请关闭颜色选择器或删除确认框。如果正在保存，请等保存完成。";
 
 "preferences.page.header" = "设置页面";
-"preferences.general.description" = "设置启动方式、语言和复盘提醒。";
-"preferences.tags.description" = "整理时间线和日志里的分类，指定应用如何归类。";
+"preferences.general.description" = "选择何时开始记录，何时提醒你复盘。";
+"preferences.tags.description" = "为应用指定分类，设置新记录的归类规则。";
 "preferences.readiness.title" = "日常使用状态";
 "preferences.readiness.headline.ready" = "适合日常使用";
 "preferences.readiness.headline.permission" = "需要辅助功能权限";
@@ -923,7 +923,7 @@
 "preferences.readiness.detail.ready" = "Chronicle 已设置为自动启动、保持时间线可读，并按你选择的深度保存回忆线索。";
 "preferences.readiness.detail.permission" = "应用用时照常记录。允许后，才能读取指定应用的窗口标题。";
 "preferences.readiness.detail.review" = "恢复推荐设置会忽略 Chronicle 自身，并重置时段划分和空闲检测。";
-"preferences.readiness.detail.manual" = "登录后需手动打开 Chronicle 才会开始记录。";
+"preferences.readiness.detail.manual" = "手动打开 Chronicle 后才开始记录。";
 "preferences.readiness.detail.login_items" = "Chronicle 已请求添加登录项，但 macOS 尚未启用。你可以批准或取消该请求。";
 "preferences.readiness.status.ready" = "就绪";
 "preferences.readiness.status.permission" = "需权限";
@@ -944,14 +944,14 @@
 "preferences.setup.heading" = "让 Chronicle 更容易持续使用";
 "preferences.setup.detail" = "决定是否随 macOS 启动，以及是否用 Dock 作为备用入口。";
 "preferences.setup.launch_at_login" = "登录时启动 Chronicle";
-"preferences.setup.launch.detail" = "开启后，每次登录这台 Mac 都会自动开始记录。";
+"preferences.setup.launch.detail" = "登录这台 Mac 后自动开始记录。";
 "preferences.capture.title" = "活动记录";
 "preferences.capture.heading" = "记录有用活动，而不是 Chronicle 自身";
 "preferences.capture.detail" = "先保持时间线干净，再按需要开启窗口标题，以获得更清楚的回忆线索和分类上下文。";
 "preferences.capture.ignore_self" = "忽略 Chronicle";
-"preferences.capture.ignore_self.note" = "查看统计、写笔记和修改设置的时间不计入应用记录。";
+"preferences.capture.ignore_self.note" = "在这里看统计、写笔记的时间不计入应用记录。";
 "preferences.capture.privacy_title" = "窗口标题";
-"preferences.capture.privacy_detail" = "在隐私设置中选择哪些应用可以保存标题。";
+"preferences.capture.privacy_detail" = "选择允许读取窗口标题的应用。";
 "preferences.capture.privacy_action" = "隐私设置";
 "preferences.shortcut.title" = "快速笔记";
 "preferences.shortcut.heading" = "不打断专注，随手补充上下文";
@@ -1128,7 +1128,7 @@
 "support.status.open_failed_path" = "无法打开这个文件夹：%@";
 "support.status.saved_but_open_failed" = "已保存到 %@。Finder 未能打开该文件夹。";
 "support.status.copied_identity" = "已复制版本、Bundle ID 和本地数据库路径。";
-"support.page.description" = "检查记录是否正常，查看版本信息，或准备需要分享的诊断文件。";
+"support.page.description" = "检查记录是否正常、查找更新或准备诊断文件。";
 "support.readiness.title" = "运行状况";
 "support.readiness.not_run_detail" = "检查活动记录、本机存储、系统权限和日志保存。";
 "support.readiness.facts.checked_title" = "上次检查";
@@ -1155,7 +1155,7 @@
 "support.readiness.blocked_detail" = "请查看出错的项目。今天的记录可能不完整。";
 "support.readiness.attention_detail" = "可能影响日志保存或窗口标题记录。请查看详情。";
 "support.readiness.ready_detail" = "上次检查时，记录、存储、权限和日志保存都正常。";
-"support.readiness.headline.not_run" = "还没运行检查";
+"support.readiness.headline.not_run" = "尚未检查";
 "support.readiness.headline.running" = "正在检查…";
 "support.readiness.headline.failed" = "检查未完成";
 "support.readiness.headline.blocked" = "记录或存储遇到问题";
@@ -1163,7 +1163,7 @@
 "support.readiness.headline.ready" = "记录正常";
 "support.identity.title" = "版本与更新";
 "support.identity.version" = "版本 %@";
-"support.identity.detail" = "在 GitHub 上查看新版。Chronicle 不会自动下载更新。";
+"support.identity.detail" = "新版本发布在 GitHub 上，需手动下载。";
 "support.identity.update_status" = "手动更新";
 "support.identity.open_upgrade_guide" = "升级指南";
 "support.identity.technical_details" = "技术详情";
@@ -1241,7 +1241,7 @@
 "Active" = "活动";
 
 "Privacy" = "隐私";
-"privacy.page.description" = "活动记录保存在这台 Mac 上。你可以选择记录哪些窗口标题。";
+"privacy.page.description" = "记录保存在这台 Mac 上。你可以按应用选择是否记录窗口标题。";
 "privacy.offline_note" = "Chronicle 为离线优先，数据保存在本地数据文件夹。";
 "privacy.overview.title" = "当前设置";
 "privacy.overview.body" = "Chronicle 会把活动数据保存在这台 Mac 上；任何导出或分享都先生成由你选择的本地文件。";
@@ -1815,10 +1815,10 @@
 "reports.csv.replace_owned_detail" = "只有在 Chronicle 能确认文件由它创建且未经修改时，才会更新原文件。其他同名文件会保留，新文件名会加上序号。";
 "reports.csv.keep_both_detail" = "遇到同名文件时，保留原文件，在新文件名后加上序号。";
 "reports.review_reminder.title" = "复盘提醒";
-"reports.review_reminder.enabled" = "每天提醒我复盘";
+"reports.review_reminder.enabled" = "每天提醒我";
 "reports.review_reminder.system_notification" = "同时发送系统通知";
 "reports.review_reminder.time" = "提醒时间";
-"reports.review_reminder.note" = "到点后，如果还有待复盘的时段，菜单栏里会出现提示。";
+"reports.review_reminder.note" = "如果还有时段没复盘，菜单栏会在指定时间提醒你。";
 "reports.review_reminder.system_notification.note" = "每天最多发送一次，只在这台 Mac 上显示。";
 "reports.review_reminder.system_notification.ready" = "系统通知已可用于每日回顾提醒。";
 "reports.review_reminder.system_notification.denied" = "系统通知已关闭。要收到提醒，请在系统设置中允许 Chronicle 发送通知。";

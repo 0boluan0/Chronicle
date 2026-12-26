@@ -111,18 +111,26 @@ struct AdaptiveRow: Layout {
 /// Clip before drawing so the surrounding paper follows the window appearance.
 enum JournalVignette: CaseIterable {
     case notebook, watch, postcards, telescope
+    case compass, lock, index, lighthouse
+
+    private var sheet: String {
+        switch self {
+        case .notebook, .watch, .postcards, .telescope: "Vignettes"
+        case .compass, .lock, .index, .lighthouse: "Navigation"
+        }
+    }
 
     private var corner: Alignment {
         switch self {
-        case .notebook: .topLeading
-        case .watch: .topTrailing
-        case .postcards: .bottomLeading
-        case .telescope: .bottomTrailing
+        case .notebook, .compass: .topLeading
+        case .watch, .lock: .topTrailing
+        case .postcards, .index: .bottomLeading
+        case .telescope, .lighthouse: .bottomTrailing
         }
     }
 
     func image(side: CGFloat) -> some View {
-        Image("Vignettes")
+        Image(sheet)
             .resizable()
             .interpolation(.high)
             .frame(width: 2 * side, height: 2 * side)

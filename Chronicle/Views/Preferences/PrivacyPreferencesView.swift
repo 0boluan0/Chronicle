@@ -81,7 +81,8 @@ struct PrivacyPreferencesView: View {
     var body: some View {
         PreferencesPageLayout(
             titleKey: "preferences.privacy",
-            descriptionKey: "privacy.page.description"
+            descriptionKey: "privacy.page.description",
+            illustration: .lock
         ) {
             overviewSection
             captureSection
@@ -205,7 +206,7 @@ struct PrivacyPreferencesView: View {
     }
 
     private var overviewSection: some View {
-        SectionCard(title: "privacy.overview.title") {
+        JournalSection(title: "privacy.overview.title") {
             SummaryGrid(minimum: 115, spacing: 12) {
                 MetricValueView(title: "privacy.summary.storage", value: L("privacy.summary.local"),
                                 systemImage: "externaldrive", tone: .info)
@@ -220,7 +221,7 @@ struct PrivacyPreferencesView: View {
     }
 
     private var filePrivacyNotes: some View {
-        SectionCard(title: "privacy.guardrails.title") {
+        JournalSection(title: "privacy.guardrails.title") {
             PreferenceLabel(icon: "text.viewfinder", title: "privacy.guardrails.mode_title",
                             detail: "privacy.guardrails.mode_detail")
                 .accessibilityIdentifier("privacy.guardrails.mode")
@@ -271,7 +272,7 @@ struct PrivacyPreferencesView: View {
     }
 
     private var captureSection: some View {
-        SectionCard(title: "privacy.capture.title") {
+        JournalSection(title: "privacy.capture.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
                 HStack(spacing: 14) {
                     PreferenceLabel(icon: "text.viewfinder", title: "privacy.capture.heading",
@@ -339,7 +340,7 @@ struct PrivacyPreferencesView: View {
     }
 
     private var localDataSection: some View {
-        SectionCard(title: "privacy.storage.title") {
+        JournalSection(title: "privacy.storage.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
                 privacyStatusHeader(
                     systemImage: "externaldrive",
@@ -707,7 +708,7 @@ struct PrivacyPreferencesView: View {
     }
 
     private var sharingSection: some View {
-        SectionCard(title: "privacy.sharing.title") {
+        JournalSection(title: "privacy.sharing.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
                 privacyStatusHeader(
                     systemImage: "shippingbox",
@@ -782,7 +783,7 @@ struct PrivacyPreferencesView: View {
     }
 
     private var telemetrySection: some View {
-        SectionCard(title: "privacy.telemetry_title") {
+        JournalSection(title: "privacy.telemetry_title") {
             HStack(spacing: 14) {
                 PreferenceLabel(icon: "waveform.path.ecg", title: "privacy.telemetry_enabled",
                                 detail: "privacy.telemetry_note")
@@ -824,7 +825,7 @@ struct PrivacyPreferencesView: View {
     }
 
     private var docsSection: some View {
-        SectionCard(title: "privacy.docs_title") {
+        JournalSection(title: "privacy.docs_title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
                 Text("privacy.docs.subtitle")
                     .font(DesignSystem.Typography.caption)

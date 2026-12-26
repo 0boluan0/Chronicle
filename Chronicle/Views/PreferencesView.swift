@@ -194,15 +194,15 @@ struct PreferencesView: View {
     var body: some View {
         NavigationSplitView {
             VStack(alignment: .leading, spacing: 0) {
-                sidebarHeader
-
                 JournalSidebar(items: Section.allCases, selected: selectedSection,
                                navigate: { requestNavigation(to: $0) },
                                identifier: { "preferences.section.\($0.rawValue)" }) { section in
                     sidebarRow(for: section)
                 }
+                Divider().padding(.horizontal, 18)
+                sidebarHeader
             }
-            .navigationSplitViewColumnWidth(min: 176, ideal: 206, max: 266)
+            .navigationSplitViewColumnWidth(min: 178, ideal: 204, max: 254)
         } detail: {
             detailView
                 .navigationTitle(Text("preferences.title"))
@@ -265,32 +265,34 @@ struct PreferencesView: View {
     private var sidebarHeader: some View {
         SidebarIdentity {
             Text("preferences.title")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
         }
         .accessibilityIdentifier("preferences.sidebar.header")
     }
 
     private func sidebarRow(for section: Section) -> some View {
-        return HStack(spacing: 10) {
+        let selected = selectedSection == section
+        return HStack(spacing: 11) {
             Image(systemName: section.systemImage)
-                .font(.system(size: 16))
-                .frame(width: 19)
+                .font(.system(size: 16, weight: .medium))
+                .symbolVariant(selected ? .fill : .none)
+                .foregroundStyle(selected ? DesignSystem.Colors.accentSkyBlue : DesignSystem.Colors.secondaryText)
+                .frame(width: 20)
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(section.titleKey)
-                    .fontWeight(selectedSection == section ? .semibold : .regular)
-                    .lineLimit(1)
+                    .font(.system(size: 14, weight: selected ? .semibold : .medium))
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(section.subtitleKey)
                     .font(DesignSystem.Typography.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(L(section.titleStringKey)): \(L(section.subtitleStringKey))")
+        .accessibilityLabel("\(L(section.titleStringKey)), \(L(section.subtitleStringKey))")
     }
 
     @ViewBuilder

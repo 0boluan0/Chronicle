@@ -26,7 +26,8 @@ struct GeneralPreferencesView: View {
     var body: some View {
         PreferencesPageLayout(
             titleKey: "preferences.general",
-            descriptionKey: "preferences.general.description"
+            descriptionKey: "preferences.general.description",
+            illustration: .compass
         ) {
             startupSection
             ReviewReminderSettingsView()
@@ -56,7 +57,8 @@ struct GeneralPreferencesView: View {
     }
 
     private var startupSection: some View {
-        SectionCard {
+        VStack(alignment: .leading, spacing: 16) {
+            Divider().accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 14) {
                     PreferenceLabel(
@@ -128,7 +130,7 @@ struct GeneralPreferencesView: View {
     }
 
     private var captureSection: some View {
-        SectionCard(title: "preferences.capture.title") {
+        JournalSection(title: "preferences.capture.title") {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 14) {
                     PreferenceLabel(icon: "scope", title: "preferences.capture.ignore_self",
@@ -157,7 +159,7 @@ struct GeneralPreferencesView: View {
     }
 
     private var quickCaptureShortcutSection: some View {
-        SectionCard(title: "preferences.shortcut.title") {
+        JournalSection(title: "preferences.shortcut.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
                 HStack(spacing: 14) {
                     PreferenceLabel(icon: "keyboard", title: "preferences.shortcut.enabled",
@@ -390,7 +392,7 @@ struct GeneralPreferencesView: View {
     }
 
     private var advancedSection: some View {
-        SectionCard(title: "preferences.advanced_tracking.title") {
+        JournalSection(title: "preferences.advanced_tracking.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
                 captureProfiles
                 Divider()

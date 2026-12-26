@@ -901,8 +901,8 @@
 "preferences.sidebar.general" = "Startup & reminders";
 "preferences.sidebar.tags" = "Apps & rules";
 "preferences.sidebar.export" = "Daily log, weekly summary, timesheets";
-"preferences.sidebar.support" = "Checks & feedback";
-"preferences.sidebar.privacy" = "Activity & storage";
+"preferences.sidebar.support" = "Checks & updates";
+"preferences.sidebar.privacy" = "Recording & storage";
 "preferences.sidebar.debug" = "Troubleshooting";
 "preferences.navigation.unsaved.title" = "Discard unsaved category or rule changes?";
 "preferences.navigation.unsaved.message" = "Leaving now will discard the changes you made here.";
@@ -912,8 +912,8 @@
 "preferences.navigation.busy.message" = "Close the color picker or deletion prompt. If a save is in progress, wait for it to finish.";
 
 "preferences.page.header" = "Preferences page";
-"preferences.general.description" = "Choose your language, startup options and review reminders.";
-"preferences.tags.description" = "Organize categories for your timeline and logs, and choose how to file each app.";
+"preferences.general.description" = "Set when recording starts and when to review your day.";
+"preferences.tags.description" = "Choose how to group apps and which rules to apply to new activity.";
 "preferences.readiness.title" = "Daily use status";
 "preferences.readiness.headline.ready" = "Ready for daily use";
 "preferences.readiness.headline.permission" = "Accessibility permission needed";
@@ -923,7 +923,7 @@
 "preferences.readiness.detail.ready" = "Chronicle is set up to start, keep the timeline readable, and respect the recall detail you chose.";
 "preferences.readiness.detail.permission" = "App time is still recorded. Allow access to read titles from the apps you chose.";
 "preferences.readiness.detail.review" = "Restoring the defaults excludes Chronicle itself and resets tracking and idle detection.";
-"preferences.readiness.detail.manual" = "Open Chronicle yourself after signing in to start recording.";
+"preferences.readiness.detail.manual" = "Recording starts when you open Chronicle.";
 "preferences.readiness.detail.login_items" = "Chronicle requested a Login Item, but macOS has not enabled it. Approve it or cancel the request.";
 "preferences.readiness.status.ready" = "Ready";
 "preferences.readiness.status.permission" = "Permission";
@@ -944,14 +944,14 @@
 "preferences.setup.heading" = "Keep Chronicle easy to reach";
 "preferences.setup.detail" = "Choose whether it starts with macOS and whether Dock should be available as a backup entry point.";
 "preferences.setup.launch_at_login" = "Open Chronicle at login";
-"preferences.setup.launch.detail" = "Start recording automatically when you sign in to this Mac.";
+"preferences.setup.launch.detail" = "Recording starts when you sign in to this Mac.";
 "preferences.capture.title" = "Activity";
 "preferences.capture.heading" = "Record useful activity, not Chronicle itself";
 "preferences.capture.detail" = "Keep the timeline clean, then optionally add window titles when you need richer recall and classification context.";
 "preferences.capture.ignore_self" = "Exclude Chronicle";
-"preferences.capture.ignore_self.note" = "Leave time in Chronicle out of your app activity.";
+"preferences.capture.ignore_self.note" = "Keep time spent here out of your activity totals.";
 "preferences.capture.privacy_title" = "Window titles";
-"preferences.capture.privacy_detail" = "Choose which apps can share titles in Privacy settings.";
+"preferences.capture.privacy_detail" = "Choose which apps can share window titles.";
 "preferences.capture.privacy_action" = "Privacy Settings";
 "preferences.shortcut.title" = "Quick notes";
 "preferences.shortcut.heading" = "Capture context without breaking focus";
@@ -1128,7 +1128,7 @@
 "support.status.open_failed_path" = "Could not open this folder: %@";
 "support.status.saved_but_open_failed" = "Saved to %@. Finder couldn’t open the folder.";
 "support.status.copied_identity" = "Copied the version, bundle ID, and local database path.";
-"support.page.description" = "Check recording, find your version or prepare a support package.";
+"support.page.description" = "Check recording, look for updates or prepare a diagnostic file.";
 "support.readiness.title" = "App Health";
 "support.readiness.not_run_detail" = "Check activity recording, storage, permissions and log files.";
 "support.readiness.facts.checked_title" = "Last check";
@@ -1155,7 +1155,7 @@
 "support.readiness.blocked_detail" = "Open the report to see what failed. Today’s records may be incomplete.";
 "support.readiness.attention_detail" = "Some settings may affect log files or window titles. See the report for details.";
 "support.readiness.ready_detail" = "Recording, storage, permissions and logs passed the last check.";
-"support.readiness.headline.not_run" = "No check yet";
+"support.readiness.headline.not_run" = "No checks run yet";
 "support.readiness.headline.running" = "Checking…";
 "support.readiness.headline.failed" = "Check incomplete";
 "support.readiness.headline.blocked" = "Recording or storage needs attention";
@@ -1163,7 +1163,7 @@
 "support.readiness.headline.ready" = "Recording is working";
 "support.identity.title" = "Version and updates";
 "support.identity.version" = "Version %@";
-"support.identity.detail" = "Check GitHub for new versions. Updates are never downloaded automatically.";
+"support.identity.detail" = "New versions are on GitHub. Chronicle won’t download them automatically.";
 "support.identity.update_status" = "Manual updates";
 "support.identity.open_upgrade_guide" = "Upgrade Guide";
 "support.identity.technical_details" = "Technical details";
@@ -1241,7 +1241,7 @@
 "Active" = "Active";
 
 "Privacy" = "Privacy";
-"privacy.page.description" = "Activity stays on this Mac. Choose which window titles Chronicle can read.";
+"privacy.page.description" = "Records stay on this Mac. You decide which window titles Chronicle can read.";
 "privacy.offline_note" = "Chronicle is offline-first. Your data stays in its local data folder.";
 "privacy.overview.title" = "Current settings";
 "privacy.overview.body" = "Chronicle keeps activity data on this Mac. Anything you export or share starts as a local file you choose.";
@@ -1815,10 +1815,10 @@
 "reports.csv.replace_owned_detail" = "Chronicle updates a file only if it can verify that it created the file and it hasn’t changed. Otherwise, it keeps the original and numbers the new copy.";
 "reports.csv.keep_both_detail" = "If a file has the same name, Chronicle keeps it and adds a number to the new filename.";
 "reports.review_reminder.title" = "Review reminders";
-"reports.review_reminder.enabled" = "Remind me each day";
-"reports.review_reminder.system_notification" = "Also send a notification";
+"reports.review_reminder.enabled" = "Daily reminder";
+"reports.review_reminder.system_notification" = "Also show a notification";
 "reports.review_reminder.time" = "Reminder time";
-"reports.review_reminder.note" = "A reminder appears in the menu bar if any sessions still need review.";
+"reports.review_reminder.note" = "The menu bar shows a reminder if you have sessions to review.";
 "reports.review_reminder.system_notification.note" = "At most once a day, on this Mac only.";
 "reports.review_reminder.system_notification.ready" = "System notifications are ready for daily review reminders.";
 "reports.review_reminder.system_notification.denied" = "Notifications are off. Allow Chronicle to send notifications in System Settings to enable them.";
