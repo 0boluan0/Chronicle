@@ -90,7 +90,7 @@ struct QuickMarkerEntryView: View {
     @ObservedObject private var reportSettings = ReportSettings.shared
 
     @State private var markerText = ""
-    @State private var submissionState = QuickMarkerSubmissionState()
+    @Binding private var submissionState: QuickMarkerSubmissionState
     @State private var suggestions: [QuickMarkerSuggestion] = []
     @State private var openSpan: MarkerSpanRow?
     @State private var lastSubmitAt: Date?
@@ -111,6 +111,7 @@ struct QuickMarkerEntryView: View {
     }
 
     init(
+        submissionState: Binding<QuickMarkerSubmissionState>,
         timestampProvider: @escaping () -> Date,
         autoFocus: Bool,
         triggerSource: QuickMarkerTriggerSource,
@@ -118,6 +119,7 @@ struct QuickMarkerEntryView: View {
         onSubmit: (() -> Void)?,
         onCancel: (() -> Void)?
     ) {
+        self._submissionState = submissionState
         self.timestampProvider = timestampProvider
         self.autoFocus = autoFocus
         self.triggerSource = triggerSource
@@ -128,7 +130,13 @@ struct QuickMarkerEntryView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-            captureTypeControls
+            if appState.quickMarkerMode == .interval {
+                intervalActionSelector
+                    .padding(.top, 4)
+                    .disabled(isSubmitting)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("quickMarker.captureControls")
+            }
 
             statusFeedbackView
 
@@ -202,23 +210,6 @@ struct QuickMarkerEntryView: View {
 
     private func quickMarkerActionLabel(_ title: String, systemImage: String) -> some View {
         ActionButtonLabel(title, systemImage: systemImage)
-    }
-
-    private var captureTypeControls: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: 16) { selectors }
-            VStack(alignment: .leading, spacing: 10) { selectors }
-        }
-        .disabled(isSubmitting)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("quickMarker.captureControls")
-    }
-
-    @ViewBuilder private var selectors: some View {
-        modeSelector.fixedSize()
-        if appState.quickMarkerMode == .interval {
-            intervalActionSelector
-        }
     }
 
     @ViewBuilder
@@ -301,28 +292,6 @@ struct QuickMarkerEntryView: View {
             .frame(maxWidth: .infinity)
             .accessibilityIdentifier("quickMarker.activeReminder.openIntervalMode")
         }
-    }
-
-    private var modeSelector: some View {
-        Picker(L("quick_marker.capture.mode_label"), selection: quickMarkerModeSelection) {
-            Text(L("quick_marker.mode.point")).tag(QuickMarkerMode.point)
-            Text(L("quick_marker.mode.interval")).tag(QuickMarkerMode.interval)
-        }
-        .labelsHidden()
-        .pickerStyle(.segmented)
-        .accessibilityIdentifier("quickMarker.mode")
-    }
-
-    private var quickMarkerModeSelection: Binding<QuickMarkerMode> {
-        Binding(
-            get: { appState.quickMarkerMode },
-            set: { requestedMode in
-                deferStateUpdate {
-                    guard appState.quickMarkerMode != requestedMode else { return }
-                    appState.quickMarkerMode = requestedMode
-                }
-            }
-        )
     }
 
     private var intervalActionSelector: some View {
@@ -1433,7 +1402,9 @@ struct QuickMarkerSuggestion: Identifiable, Equatable {
 }
 
 #Preview {
+    @Previewable @State var submission = QuickMarkerSubmissionState()
     QuickMarkerEntryView(
+        submissionState: $submission,
         timestampProvider: { Date() },
         autoFocus: false,
         triggerSource: .menu,

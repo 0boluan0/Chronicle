@@ -321,6 +321,22 @@ final class ChronicleUITests: XCTestCase {
             }
         )
         recordWindow(app, "25-writing")
+
+        // Walk both directions with a real draft at the minimum window width.
+        let sessionMode = modeControl.radioButtons[surfaceLabel(english: "Focus session", simplifiedChinese: "专注时段")]
+        let noteMode = modeControl.radioButtons[surfaceLabel(english: "Note", simplifiedChinese: "笔记")]
+        XCTAssertTrue(sessionMode.isHittable, "The mode picker must stay reachable above the scrolling editor.")
+        clickElement(sessionMode, in: app)
+        let intervalControls = app.radioGroups["quickMarker.intervalAction"]
+        XCTAssertTrue(intervalControls.waitForExistence(timeout: 5))
+        XCTAssertTrue(intervalControls.radioButtons.firstMatch.isHittable)
+        XCTAssertEqual(quickMarkerTextField.value as? String, expectedDecisionText)
+        recordWindow(app, "54-compact-focus")
+        XCTAssertTrue(noteMode.isHittable)
+        clickElement(noteMode, in: app)
+        XCTAssertTrue(waitUntil(timeout: 5) { !intervalControls.exists })
+        XCTAssertEqual(quickMarkerTextField.value as? String, expectedDecisionText)
+
         clickElement(app.buttons["quickMarker.starter.takeaway"], in: app)
         XCTAssertTrue(
             waitUntil(timeout: 5) {
@@ -434,6 +450,9 @@ final class ChronicleUITests: XCTestCase {
             controllerQuickMarkerField.isHittable,
             "The reopen regression must begin from a deliberately scrolled-away composer."
         )
+        let modePicker = app.radioGroups["quickMarker.mode"]
+        XCTAssertTrue(modePicker.radioButtons.element(boundBy: 1).isHittable,
+                      "Scrolling past the composer must leave the mode picker in place.")
         clickElement(app.buttons["quickMarker.headerClose"], in: app)
         XCTAssertTrue(waitUntil(timeout: 5) { !controllerQuickMarkerField.exists })
 

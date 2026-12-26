@@ -652,6 +652,47 @@ extension TimeEstimateTests {
     }
 
     @MainActor
+    func testQuickCaptureUsesOneHeaderAndWrapsOnlyTheSideColumn() throws {
+        let language = AppLanguageManager.shared
+        let saved = language.currentLanguage
+        defer { language.currentLanguage = saved }
+        let gap = DesignSystem.Spacing.md
+        let padding = DesignSystem.Spacing.lg
+        let minimum = AppWindowMetrics.quickMarkerMinimum.width
+        let standard = AppWindowMetrics.quickMarkerDefault.width
+
+        for id in ["en", "zh-Hans"] {
+            language.currentLanguage = id
+            for mode in QuickMarkerMode.allCases {
+                let dark = mode == .interval
+                let header = QuickCaptureHeader(mode: .constant(mode), isSubmitting: false, onClose: {})
+                    .environment(\.locale, language.currentLocale)
+                let ideal = NSHostingView(rootView: header.fixedSize()).fittingSize
+                XCTAssertLessThanOrEqual(ideal.width, minimum - padding * 2, "\(id) \(mode)")
+                let page = header
+                    .frame(width: minimum - padding * 2)
+                    .padding(padding)
+                    .background(DesignSystem.Colors.paper)
+                    .environment(\.colorScheme, dark ? .dark : .light)
+                try capture(page, name: "\(id)-capture-\(mode.rawValue)-\(Int(minimum))", dark: dark,
+                            width: minimum, heights: 70...72)
+            }
+        }
+        for width in [minimum, standard] {
+            let example = QuickCaptureColumns {
+                Color.clear.frame(height: 110)
+            } context: {
+                Color.clear.frame(height: 184)
+            }
+            .frame(width: width - padding * 2)
+            .fixedSize(horizontal: false, vertical: true)
+            let measured = NSHostingView(rootView: example).fittingSize
+            XCTAssertEqual(measured.width, width - padding * 2, accuracy: 1)
+            XCTAssertEqual(measured.height, width == minimum ? 110 + gap + 184 : 184, accuracy: 1)
+        }
+    }
+
+    @MainActor
     func testJournalEmptyStatesFitNarrowColumnsInEachAppearance() throws {
         let language = AppLanguageManager.shared
         let saved = language.currentLanguage

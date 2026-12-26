@@ -28,7 +28,7 @@ struct QuickMarkerPanelView: View {
     @ObservedObject private var dailyExportState = DailyLogExportAction.state
     @State private var contextDate = Date()
     @State private var draftText = ""
-    @State private var isCloseHovering = false
+    @State private var submissionState = QuickMarkerSubmissionState()
     @State private var pendingPanelAction: PendingPanelAction?
 
     init(
@@ -41,7 +41,11 @@ struct QuickMarkerPanelView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-            headerSection
+            QuickCaptureHeader(
+                mode: quickMarkerModeSelection,
+                isSubmitting: submissionState.isSubmitting,
+                onClose: requestClosePanel
+            )
 
             ScrollViewReader { proxy in
                 ScrollView {
@@ -53,6 +57,9 @@ struct QuickMarkerPanelView: View {
                 .accessibilityIdentifier("quickMarker.scroll")
                 .onAppear {
                     resetPanelPresentation(using: proxy)
+                }
+                .onChange(of: appState.quickMarkerMode) { _, _ in
+                    scrollToComposer(using: proxy)
                 }
                 .onReceive(
                     NotificationCenter.default.publisher(
@@ -91,34 +98,23 @@ struct QuickMarkerPanelView: View {
         }
     }
 
-    private var headerSection: some View {
-        HStack(spacing: 10) {
-            (appState.quickMarkerMode == .point ? JournalVignette.notebook : .watch).image(side: 39)
-            panelHeaderCopy
-            Spacer(minLength: DesignSystem.Spacing.sm)
-            headerCloseButton
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("quickMarker.panelHeaderRow")
-        .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("quickMarker.panelHeader")
+    private var quickMarkerModeSelection: Binding<QuickMarkerMode> {
+        Binding(
+            get: { appState.quickMarkerMode },
+            set: { requestedMode in
+                DispatchQueue.main.async {
+                    guard appState.quickMarkerMode != requestedMode else { return }
+                    appState.quickMarkerMode = requestedMode
+                }
+            }
+        )
     }
 
     private var panelWorkspace: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-                captureEntry
-                    .frame(minWidth: 320, maxWidth: .infinity, alignment: .topLeading)
-
-                panelSideRail
-                    .frame(width: 238, alignment: .topLeading)
-            }
-
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                captureEntry
-                panelSideRail
-            }
+        QuickCaptureColumns {
+            captureEntry
+        } context: {
+            panelSideRail
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("quickMarker.workspace")
@@ -126,6 +122,7 @@ struct QuickMarkerPanelView: View {
 
     private var captureEntry: some View {
         QuickMarkerEntryView(
+            submissionState: $submissionState,
             timestampProvider: { Date() },
             autoFocus: true,
             triggerSource: .hotkey,
@@ -181,32 +178,6 @@ struct QuickMarkerPanelView: View {
 
     private func panelActionLabel(_ title: String, systemImage: String) -> some View {
         ActionButtonLabel(title, systemImage: systemImage)
-    }
-
-    private var panelHeaderCopy: some View {
-        Text(L("quick_marker.title"))
-            .font(DesignSystem.Typography.pageTitle)
-            .foregroundStyle(DesignSystem.Colors.primaryText)
-            .accessibilityAddTraits(.isHeader)
-            .accessibilityHint(L("quick_marker.subtitle"))
-    }
-
-    private var headerCloseButton: some View {
-        Button {
-            requestClosePanel()
-        } label: {
-            Image(systemName: "xmark")
-                .font(.caption.weight(.semibold))
-                .foregroundColor(DesignSystem.Colors.secondaryText)
-                .frame(width: 28, height: 28)
-                .background(isCloseHovering ? DesignSystem.Colors.hairline : DesignSystem.Colors.inset, in: Circle())
-        }
-        .buttonStyle(.borderless)
-        .contentShape(Circle())
-        .onHover { isCloseHovering = $0 }
-        .help(L("actions.close"))
-        .accessibilityLabel(L("actions.close"))
-        .accessibilityIdentifier("quickMarker.headerClose")
     }
 
     private var contextStrip: some View {
@@ -663,6 +634,82 @@ struct QuickMarkerPanelView: View {
         formatter.timeStyle = .short
         formatter.dateStyle = .none
         return formatter
+    }
+}
+
+/// Reflow the context column without replacing the editor or its draft on resize.
+struct QuickCaptureColumns<Editor: View, Context: View>: View {
+    @ViewBuilder let editor: () -> Editor
+    @ViewBuilder let context: () -> Context
+
+    var body: some View {
+        AdaptiveRow(leadingWidth: 354, spacing: DesignSystem.Spacing.md,
+                    rowSpacing: DesignSystem.Spacing.md, alignTop: true, sidebarWidth: 238) {
+            editor().frame(maxWidth: .infinity, alignment: .topLeading)
+            context()
+        }
+    }
+}
+
+/// Keep the native mode picker outside the scroll view so its segments remain
+/// reachable while the editor and the context column move underneath it.
+struct QuickCaptureHeader: View {
+    @Binding var mode: QuickMarkerMode
+    let isSubmitting: Bool
+    let onClose: () -> Void
+    @State private var isCloseHovering = false
+
+    var body: some View {
+        HStack(spacing: DesignSystem.Spacing.sm) {
+            (mode == .point ? JournalVignette.notebook : .watch).image(side: 39)
+            panelHeaderCopy
+            Spacer(minLength: DesignSystem.Spacing.sm)
+            modeSelector
+                .fixedSize()
+                .disabled(isSubmitting)
+            headerCloseButton
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("quickMarker.panelHeaderRow")
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("quickMarker.panelHeader")
+    }
+
+    private var modeSelector: some View {
+        Picker(L("quick_marker.capture.mode_label"), selection: $mode) {
+            Text(L("quick_marker.mode.point")).tag(QuickMarkerMode.point)
+            Text(L("quick_marker.mode.interval")).tag(QuickMarkerMode.interval)
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier("quickMarker.mode")
+    }
+
+    private var panelHeaderCopy: some View {
+        Text(L("quick_marker.title"))
+            .font(DesignSystem.Typography.title)
+            .foregroundStyle(DesignSystem.Colors.primaryText)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityHint(L("quick_marker.subtitle"))
+    }
+
+    private var headerCloseButton: some View {
+        Button {
+            onClose()
+        } label: {
+            Image(systemName: "xmark")
+                .font(.caption.weight(.semibold))
+                .foregroundColor(DesignSystem.Colors.secondaryText)
+                .frame(width: 28, height: 28)
+                .background(isCloseHovering ? DesignSystem.Colors.hairline : DesignSystem.Colors.inset, in: Circle())
+        }
+        .buttonStyle(.borderless)
+        .contentShape(Circle())
+        .onHover { isCloseHovering = $0 }
+        .help(L("actions.close"))
+        .accessibilityLabel(L("actions.close"))
+        .accessibilityIdentifier("quickMarker.headerClose")
     }
 }
 

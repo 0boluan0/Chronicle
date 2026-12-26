@@ -62,6 +62,9 @@ struct AdaptiveRow: Layout {
     var spacing: CGFloat = 12
     var rowSpacing: CGFloat = 10
     var alignTop = false
+    /// A sidebar takes this width next to the editor and the entire row beneath it.
+    /// Other trailing controls keep their intrinsic width.
+    var sidebarWidth: CGFloat?
 
     private struct Arrangement {
         let size: CGSize
@@ -74,12 +77,12 @@ struct AdaptiveRow: Layout {
             let size = views.first?.sizeThatFits(.init(width: width, height: nil)) ?? .zero
             return Arrangement(size: size, leading: CGRect(origin: .zero, size: size), trailing: .zero)
         }
-        let tools = views[1].sizeThatFits(.unspecified)
-        let minimum = leadingWidth + spacing + tools.width
+        let toolsWidth = sidebarWidth ?? views[1].sizeThatFits(.unspecified).width
+        let minimum = leadingWidth + spacing + toolsWidth
         let available = width.flatMap { $0.isFinite ? max(0, $0) : nil } ?? minimum
         let fits = available >= minimum
-        let leftWidth = fits ? available - spacing - tools.width : available
-        let rightWidth = min(tools.width, available)
+        let leftWidth = fits ? available - spacing - toolsWidth : available
+        let rightWidth = !fits && sidebarWidth != nil ? available : min(toolsWidth, available)
         let left = views[0].sizeThatFits(.init(width: leftWidth, height: nil))
         let right = views[1].sizeThatFits(.init(width: rightWidth, height: nil))
         let height = fits ? max(left.height, right.height) : left.height + rowSpacing + right.height
