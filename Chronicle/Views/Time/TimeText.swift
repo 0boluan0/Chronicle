@@ -2,6 +2,58 @@ import Foundation
 
 @MainActor
 enum TimeText {
+    /// A repeated local time has a second instant with the same wall clock.
+    /// Use the actual offset change so a half-hour transition also works.
+    private static func repeats(_ date: Date, in zone: TimeZone) -> Bool {
+        let before = zone.secondsFromGMT(for: date.addingTimeInterval(-86_400))
+        let after = zone.secondsFromGMT(for: date.addingTimeInterval(86_400))
+        guard before > after else { return false }
+        let current = zone.secondsFromGMT(for: date)
+        let other = current == before ? after : before
+        let candidate = date.addingTimeInterval(TimeInterval(current - other))
+        return zone.secondsFromGMT(for: candidate) == other
+    }
+
+    static func instant(_ date: Date, using formatter: DateFormatter) -> String {
+        let text = formatter.string(from: date)
+        let zone = formatter.timeZone ?? .current
+        guard repeats(date, in: zone) else { return text }
+        return text + " " + offset(for: date, in: zone, locale: formatter.locale)
+    }
+
+    private static func offset(for date: Date, in zone: TimeZone, locale: Locale) -> String {
+        let offset = DateFormatter()
+        offset.locale = locale
+        offset.timeZone = zone
+        offset.dateFormat = "O"
+        return offset.string(from: date)
+    }
+
+    static func interval(from start: Date, to end: Date, using formatter: DateIntervalFormatter) -> String {
+        let zone = formatter.timeZone ?? .current
+        guard zone.secondsFromGMT(for: start) != zone.secondsFromGMT(for: end)
+                || repeats(start, in: zone) || repeats(end, in: zone) else {
+            return formatter.string(from: start, to: end)
+        }
+
+        // DateIntervalFormatter collapses e.g. the two occurrences of 01:00
+        // to a single timestamp, even when a zone is present in its template.
+        var calendar = formatter.calendar ?? .current
+        calendar.timeZone = zone
+        let stamp = DateFormatter()
+        stamp.locale = formatter.locale
+        stamp.calendar = calendar
+        stamp.timeZone = zone
+        stamp.setLocalizedDateFormatFromTemplate("yMMMd")
+        let first = stamp.string(from: start) + " · "
+        let last = calendar.isDate(start, inSameDayAs: end) ? "" : stamp.string(from: end) + " · "
+        stamp.setLocalizedDateFormatFromTemplate("jm")
+        func clock(_ date: Date) -> String {
+            stamp.string(from: date) + " " + offset(for: date, in: zone, locale: stamp.locale)
+        }
+        return first + clock(start) + " – " + last + clock(end)
+    }
+
     static func duration(_ seconds: Int64, compact: Bool = false) -> String {
         if seconds >= 3_600 {
             if seconds % 3_600 < 60 {

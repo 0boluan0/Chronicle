@@ -434,18 +434,20 @@ struct WorkBlockInsightsView: View {
     }
 
     private func focusBlockSubtitle(_ block: WorkBlockFocusInsight) -> String {
-        let range = Self.evidenceRangeFormatter.string(
+        let range = TimeText.interval(
             from: Date(timeIntervalSince1970: TimeInterval(block.startTime)),
-            to: Date(timeIntervalSince1970: TimeInterval(block.endTime))
+            to: Date(timeIntervalSince1970: TimeInterval(block.endTime)),
+            using: Self.evidenceRangeFormatter
         )
         guard let tagName = block.tagName, tagName != block.title else { return range }
         return "\(range) · \(tagName)"
     }
 
     private func hotspotRange(_ hotspot: WorkBlockSwitchingHotspotInsight) -> String {
-        Self.evidenceRangeFormatter.string(
+        TimeText.interval(
             from: Date(timeIntervalSince1970: TimeInterval(hotspot.startTime)),
-            to: Date(timeIntervalSince1970: TimeInterval(hotspot.endTime))
+            to: Date(timeIntervalSince1970: TimeInterval(hotspot.endTime)),
+            using: Self.evidenceRangeFormatter
         )
     }
 

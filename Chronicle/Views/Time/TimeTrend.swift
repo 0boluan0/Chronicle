@@ -11,15 +11,18 @@ struct TimeTrend: View {
     private let peak: Int64
     @State private var hovered: Date?
 
-    init(data: TimeEstimate, mode: DateRangeMode, plotHeight: CGFloat, drill: @escaping (TimeBucket) -> Void) {
+    init(data: TimeEstimate, mode: DateRangeMode, plotHeight: CGFloat, calendar: Calendar = .current,
+         drill: @escaping (TimeBucket) -> Void) {
         self.mode = mode
         self.plotHeight = plotHeight
         self.drill = drill
         let unit: Calendar.Component = mode == .day ? .hour : mode == .year ? .month : .day
-        let values = data.buckets(by: unit)
+        let values = data.buckets(by: unit, calendar: calendar)
         buckets = values
         peak = mode == .day ? 3_600 : max(values.map(\.observed).max() ?? 0, 1)
         let formatter = AppLanguageManager.shared.makeDateFormatter()
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
         switch mode {
         case .day: formatter.dateFormat = "HH"
         case .week: formatter.setLocalizedDateFormatFromTemplate("EEE")
@@ -32,7 +35,9 @@ struct TimeTrend: View {
         case .week, .month: formatter.setLocalizedDateFormatFromTemplate("EEE MMM d")
         case .year: formatter.setLocalizedDateFormatFromTemplate("MMMM yyyy")
         }
-        fullLabels = values.map { formatter.string(from: $0.date) }
+        fullLabels = values.map {
+            mode == .day ? TimeText.instant($0.date, using: formatter) : formatter.string(from: $0.date)
+        }
     }
 
     private let plotHeight: CGFloat

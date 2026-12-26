@@ -510,10 +510,10 @@ struct WorkBlockTimelineView: View {
     }
 
     private func focusRangeText(_ focus: TimelineFocusRange) -> String {
-        let formatter = AppLanguageManager.shared.makeDateIntervalFormatter()
-        return formatter.string(
+        TimeText.interval(
             from: Date(timeIntervalSince1970: TimeInterval(focus.startTime)),
-            to: Date(timeIntervalSince1970: TimeInterval(focus.endTime))
+            to: Date(timeIntervalSince1970: TimeInterval(focus.endTime)),
+            using: AppLanguageManager.shared.makeDateIntervalFormatter()
         )
     }
 }
@@ -684,13 +684,9 @@ private struct ReviewNoteHistoryRow: View {
     private static func timeRange(_ note: ReviewSnapshotNoteRow) -> String {
         let formatter = AppLanguageManager.shared.makeDateFormatter()
         formatter.setLocalizedDateFormatFromTemplate("j:mm")
-        let start = formatter.string(
-            from: Date(timeIntervalSince1970: TimeInterval(note.startTime))
-        )
+        let start = TimeText.instant(Date(timeIntervalSince1970: TimeInterval(note.startTime)), using: formatter)
         guard let endTime = note.endTime else { return start }
-        let end = formatter.string(
-            from: Date(timeIntervalSince1970: TimeInterval(endTime))
-        )
+        let end = TimeText.instant(Date(timeIntervalSince1970: TimeInterval(endTime)), using: formatter)
         return "\(start)–\(end)"
     }
 }
@@ -712,6 +708,7 @@ private struct WorkBlockHistoryRow: View {
                     HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(Self.timeRange(item))
+                                .fixedSize(horizontal: false, vertical: true)
                                 .font(.caption.monospacedDigit())
                             Text(Self.durationText(item.durationSeconds))
                                 .font(DesignSystem.Typography.caption.monospacedDigit())
@@ -801,10 +798,11 @@ private struct WorkBlockHistoryRow: View {
                                     .foregroundStyle(DesignSystem.Colors.secondaryText)
                             } else {
                                 ForEach(evidence) { activity in
-                                    HStack(spacing: 8) {
+                                    HStack(alignment: .firstTextBaseline, spacing: 10) {
                                         Text(Self.timeText(activity.startTime))
                                             .font(DesignSystem.Typography.caption.monospacedDigit())
-                                            .frame(width: 44, alignment: .leading)
+                                            .fixedSize()
+                                            .frame(minWidth: 58, alignment: .leading)
                                         Text(activity.appName)
                                             .font(.caption.weight(.medium))
                                         if let title = Self.displayableTitle(activity.windowTitle) {
@@ -812,6 +810,7 @@ private struct WorkBlockHistoryRow: View {
                                                 .font(DesignSystem.Typography.caption)
                                                 .foregroundStyle(DesignSystem.Colors.secondaryText)
                                                 .lineLimit(1)
+                                                .help(title)
                                         }
                                         Spacer()
                                     }
@@ -909,7 +908,7 @@ private struct WorkBlockHistoryRow: View {
     private static func timeText(_ timestamp: Int64) -> String {
         let formatter = AppLanguageManager.shared.makeDateFormatter()
         formatter.setLocalizedDateFormatFromTemplate("j:mm")
-        return formatter.string(from: Date(timeIntervalSince1970: TimeInterval(timestamp)))
+        return TimeText.instant(Date(timeIntervalSince1970: TimeInterval(timestamp)), using: formatter)
     }
 
     private static func displayableTitle(_ title: String?) -> String? {

@@ -276,7 +276,51 @@ extension TimeEstimateTests {
 }
 
 extension TimeEstimateTests {
-    /// Render the real overview without ordering a window on screen or sending input.
+    @MainActor
+    func testRepeatedClockTimesStayDistinctInChartAndActivityLabels() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Europe/London"))
+        let day = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 10, day: 25)))
+        let midnight = Int64(day.timeIntervalSince1970)
+        let data = TimeEstimate.calculate(activities: [
+            row(1, midnight + 3_600, midnight + 10_800, "Safari", "ST447")
+        ], tags: [], start: midnight, end: midnight + 25 * 3_600)
+        let language = AppLanguageManager.shared
+        let saved = language.currentLanguage
+        defer { language.currentLanguage = saved }
+        for id in ["en", "zh-Hans"] {
+            language.currentLanguage = id
+            let chart = TimeTrend(data: data, mode: .day, plotHeight: 98, calendar: calendar, drill: { _ in })
+            XCTAssertEqual(chart.buckets.count, 25)
+            XCTAssertEqual(chart.buckets[1].observed, 3_600)
+            XCTAssertEqual(chart.buckets[2].observed, 3_600)
+            XCTAssertNotEqual(chart.tooltip(1), chart.tooltip(2))
+
+            let first = day.addingTimeInterval(3_600)
+            let second = day.addingTimeInterval(7_200)
+            let point = language.makeDateFormatter()
+            point.timeZone = calendar.timeZone
+            point.setLocalizedDateFormatFromTemplate("jm")
+            let span = language.makeDateIntervalFormatter()
+            span.timeZone = calendar.timeZone
+            let a = TimeText.instant(first, using: point)
+            let b = TimeText.instant(second, using: point)
+            XCTAssertNotEqual(a, b)
+            let range = TimeText.interval(from: first, to: second, using: span)
+            XCTAssertTrue(range.contains(a) && range.contains(b), range)
+            XCTAssertNotEqual(
+                TimeText.interval(from: first, to: first.addingTimeInterval(300), using: span),
+                TimeText.interval(from: second, to: second.addingTimeInterval(300), using: span)
+            )
+
+            // Keep the standard, compact presentation everywhere else.
+            let later = second.addingTimeInterval(3_600)
+            XCTAssertEqual(TimeText.instant(later, using: point), point.string(from: later))
+            XCTAssertEqual(TimeText.interval(from: day, to: day.addingTimeInterval(300), using: span),
+                           span.string(from: day, to: day.addingTimeInterval(300)))
+        }
+    }
+
     @MainActor
     func testChartDescriptionsAccountForEveryVisibleSegmentAndDistinguishMissingTime() throws {
         let language = AppLanguageManager.shared
@@ -379,6 +423,7 @@ extension TimeEstimateTests {
         }
     }
 
+    /// Render the real overview without ordering a window on screen or sending input.
     @MainActor
     func testTimeOverviewFitsNarrowAndWideWindowsInBothLanguages() throws {
         let language = AppLanguageManager.shared

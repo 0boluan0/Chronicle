@@ -18,7 +18,7 @@ enum TimeRecordFilter {
         case .hour(let date):
             let formatter = AppLanguageManager.shared.makeDateFormatter()
             formatter.setLocalizedDateFormatFromTemplate("MMM d HH:mm")
-            return formatter.string(from: date)
+            return TimeText.instant(date, using: formatter)
         }
     }
 
@@ -123,8 +123,11 @@ struct TimeRecordsView: View {
 
     private func record(_ item: TimeSlice) -> some View {
         let kind = item.label.kind
-        let recorded = formatter.string(from: Date(timeIntervalSince1970: TimeInterval(item.start)),
-                                         to: Date(timeIntervalSince1970: TimeInterval(item.end)))
+        let recorded = TimeText.interval(
+            from: Date(timeIntervalSince1970: TimeInterval(item.start)),
+            to: Date(timeIntervalSince1970: TimeInterval(item.end)),
+            using: formatter
+        )
         return HStack(alignment: .top, spacing: 12) {
             TimeKindMark(kind: kind).padding(.top, 4)
             VStack(alignment: .leading, spacing: 4) {
@@ -132,6 +135,7 @@ struct TimeRecordsView: View {
                     .font(DesignSystem.Typography.sectionHeader).lineLimit(1)
                     .truncationMode(.middle).foregroundStyle(DesignSystem.Colors.primaryText)
                 Text(recorded).font(DesignSystem.Typography.caption.monospacedDigit())
+                    .fixedSize(horizontal: false, vertical: true)
                     .foregroundStyle(DesignSystem.Colors.secondaryText)
                 if let title = TimeClassifier.readable(item.source.windowTitle) {
                     Text(verbatim: title)

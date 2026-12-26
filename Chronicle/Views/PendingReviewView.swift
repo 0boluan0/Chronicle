@@ -2119,12 +2119,12 @@ struct PendingReviewView: View {
             let formatter = AppLanguageManager.shared.makeDateFormatter()
             formatter.dateStyle = .medium
             formatter.timeStyle = .short
-            return formatter.string(from: start)
+            return TimeText.instant(start, using: formatter)
         }
-        let formatter = AppLanguageManager.shared.makeDateIntervalFormatter()
-        return formatter.string(
+        return TimeText.interval(
             from: start,
-            to: Date(timeIntervalSince1970: TimeInterval(endTime))
+            to: Date(timeIntervalSince1970: TimeInterval(endTime)),
+            using: AppLanguageManager.shared.makeDateIntervalFormatter()
         )
     }
 }
@@ -2238,6 +2238,7 @@ private struct PendingReviewBlockRow: View {
 
                         VStack(alignment: .leading, spacing: 4) {
                             Text(Self.timeRange(block))
+                                .fixedSize(horizontal: false, vertical: true)
                                 .font(DesignSystem.Typography.smallLabel.monospacedDigit())
                                 .foregroundStyle(DesignSystem.Colors.primaryText)
                             Text(Self.durationText(block.durationSeconds))
@@ -2404,7 +2405,7 @@ private struct PendingReviewBlockRow: View {
         let end = Date(timeIntervalSince1970: TimeInterval(block.endTime))
         let formatter = AppLanguageManager.shared.makeDateFormatter()
         formatter.setLocalizedDateFormatFromTemplate("j:mm")
-        return "\(formatter.string(from: start))–\(formatter.string(from: end))"
+        return "\(TimeText.instant(start, using: formatter))–\(TimeText.instant(end, using: formatter))"
     }
 
     private static func durationText(_ seconds: Int64) -> String {
@@ -2865,9 +2866,10 @@ private struct WorkBlockEvidenceDisclosure: View {
                     ForEach(activities) { activity in
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
                             Text(Self.timeText(activity.startTime))
-                                .font(.caption2.monospacedDigit())
+                                .font(DesignSystem.Typography.caption.monospacedDigit())
                                 .foregroundStyle(DesignSystem.Colors.secondaryText)
-                                .frame(width: 44, alignment: .leading)
+                                .fixedSize()
+                                .frame(minWidth: 58, alignment: .leading)
                             Text(activity.appName)
                                 .font(.caption.weight(.medium))
                             if let title = Self.displayableTitle(activity.windowTitle) {
@@ -2875,6 +2877,7 @@ private struct WorkBlockEvidenceDisclosure: View {
                                     .font(DesignSystem.Typography.caption)
                                     .foregroundStyle(DesignSystem.Colors.secondaryText)
                                     .lineLimit(1)
+                                    .help(title)
                             }
                             Spacer()
                         }
@@ -2945,7 +2948,7 @@ private struct WorkBlockEvidenceDisclosure: View {
     private static func timeText(_ timestamp: Int64) -> String {
         let formatter = AppLanguageManager.shared.makeDateFormatter()
         formatter.setLocalizedDateFormatFromTemplate("j:mm")
-        return formatter.string(from: Date(timeIntervalSince1970: TimeInterval(timestamp)))
+        return TimeText.instant(Date(timeIntervalSince1970: TimeInterval(timestamp)), using: formatter)
     }
 
     private static func displayableTitle(_ title: String?) -> String? {

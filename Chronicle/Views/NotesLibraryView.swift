@@ -594,7 +594,7 @@ struct NotesLibraryView: View {
         let formatter = AppLanguageManager.shared.makeDateFormatter()
         formatter.dateStyle = .medium
         formatter.timeStyle = .short
-        return formatter.string(from: Date(timeIntervalSince1970: TimeInterval(timestamp)))
+        return TimeText.instant(Date(timeIntervalSince1970: TimeInterval(timestamp)), using: formatter)
     }
 
     private static func durationText(_ seconds: Int64) -> String {
