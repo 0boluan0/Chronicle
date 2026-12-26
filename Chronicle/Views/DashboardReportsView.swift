@@ -1964,9 +1964,9 @@ struct ReportsWorkspaceView: View {
                     markdownLine(line)
                 }
             }
-            .accessibilityElement(children: .ignore)
+            // Keep headings and paragraphs individually navigable, including in long reports.
+            .accessibilityElement(children: .contain)
             .accessibilityLabel(L("reports.preview.document.title"))
-            .accessibilityValue(markdown)
             .accessibilityIdentifier("reports.preview.document.content")
         }
 
@@ -1989,14 +1989,18 @@ struct ReportsWorkspaceView: View {
                 Text(inlineMarkdown(String(trimmed.dropFirst(4))))
                     .font(.subheadline.weight(.semibold))
                     .padding(.top, 3)
+                    .accessibilityAddTraits(.isHeader)
             } else if trimmed.hasPrefix("## ") {
                 Text(inlineMarkdown(String(trimmed.dropFirst(3))))
                     .font(.headline)
                     .padding(.top, 5)
+                    .accessibilityAddTraits(.isHeader)
             } else if trimmed.hasPrefix("# ") {
                 Text(inlineMarkdown(String(trimmed.dropFirst(2))))
                     .font(.title3.weight(.bold))
                     .padding(.bottom, 2)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("reports.preview.document.heading")
             } else if let bulletText = unorderedListText(in: trimmed) {
                 HStack(alignment: .firstTextBaseline, spacing: DesignSystem.Spacing.sm) {
                     Text("•")

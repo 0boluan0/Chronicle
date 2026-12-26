@@ -2189,7 +2189,11 @@ final class ChronicleUITests: XCTestCase {
             clickElement(preview, in: app)
             let document = app.descendants(matching: .any)["reports.preview.document.content"]
             XCTAssertTrue(document.waitForExistence(timeout: 12))
-            XCTAssertTrue(accessibilityText(document).contains(title))
+            let heading = document.descendants(matching: .any)
+                .matching(identifier: "reports.preview.document.heading").firstMatch
+            XCTAssertTrue(heading.waitForExistence(timeout: 5))
+            let renderedHeading = accessibilityText(heading)
+            XCTAssertTrue(renderedHeading.contains(String(title.dropFirst(2))), "Rendered heading: \(renderedHeading)")
             let expectedSaveLabel = kind == "daily"
                 ? surfaceLabel(english: "Save Daily Log", simplifiedChinese: "保存每日日志")
                 : surfaceLabel(english: "Save Weekly Summary", simplifiedChinese: "保存每周总结")
