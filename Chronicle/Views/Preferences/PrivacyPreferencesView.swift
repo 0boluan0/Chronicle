@@ -449,7 +449,11 @@ struct PrivacyPreferencesView: View {
     }
 
     private var portableArchiveFreshnessStatus: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let detail = Self.backupDetail(
+            for: portableArchiveOperation.backupFreshness,
+            locale: languageManager.currentLocale
+        )
+        return VStack(alignment: .leading, spacing: 4) {
             StatusPill(
                 portableArchiveFreshnessTitle,
                 systemImage: portableArchiveFreshnessIcon,
@@ -457,7 +461,7 @@ struct PrivacyPreferencesView: View {
             )
             .accessibilityIdentifier("privacy.portableArchive.freshness.state")
 
-            Text(portableArchiveFreshnessDetail)
+            Text(detail)
                 .font(DesignSystem.Typography.caption)
                 .foregroundColor(DesignSystem.Colors.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -468,7 +472,7 @@ struct PrivacyPreferencesView: View {
             String(
                 format: L("privacy.portable_archive.freshness.accessibility"),
                 portableArchiveFreshnessTitle,
-                portableArchiveFreshnessDetail
+                detail
             )
         )
         .accessibilityIdentifier("privacy.portableArchive.freshness")
@@ -541,8 +545,24 @@ struct PrivacyPreferencesView: View {
         }
     }
 
-    private var portableArchiveFreshnessDetail: String {
-        switch portableArchiveOperation.backupFreshness {
+    static func backupDetail(
+        for freshness: PortableArchiveBackupFreshness,
+        locale: Locale,
+        relativeTo now: Date = Date()
+    ) -> String {
+        func relativeDate(_ epochSeconds: Int64) -> String {
+            let verified = Date(timeIntervalSince1970: TimeInterval(epochSeconds))
+            // A verified receipt can be a little ahead after a system clock
+            // adjustment. Never describe a completed check as a future event.
+            if now.timeIntervalSince(verified) < 60 {
+                return L("privacy.portable_archive.freshness.just_now")
+            }
+            let formatter = RelativeDateTimeFormatter()
+            formatter.locale = locale
+            formatter.unitsStyle = .full
+            return formatter.localizedString(for: verified, relativeTo: now)
+        }
+        switch freshness {
         case .checking:
             return L("privacy.portable_archive.freshness.checking.detail")
         case .unavailable:
@@ -552,17 +572,17 @@ struct PrivacyPreferencesView: View {
         case .current(let verifiedAt):
             return String(
                 format: L("privacy.portable_archive.freshness.current.detail"),
-                portableArchiveRelativeDate(verifiedAt)
+                relativeDate(verifiedAt)
             )
         case .changed(let verifiedAt):
             return String(
                 format: L("privacy.portable_archive.freshness.changed.detail"),
-                portableArchiveRelativeDate(verifiedAt)
+                relativeDate(verifiedAt)
             )
         case .overdue(let verifiedAt):
             return String(
                 format: L("privacy.portable_archive.freshness.overdue.detail"),
-                portableArchiveRelativeDate(verifiedAt)
+                relativeDate(verifiedAt)
             )
         }
     }
@@ -595,16 +615,6 @@ struct PrivacyPreferencesView: View {
         case .changed, .overdue:
             return .warning
         }
-    }
-
-    private func portableArchiveRelativeDate(_ epochSeconds: Int64) -> String {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.locale = languageManager.currentLocale
-        formatter.unitsStyle = .full
-        return formatter.localizedString(
-            for: Date(timeIntervalSince1970: TimeInterval(epochSeconds)),
-            relativeTo: Date()
-        )
     }
 
     private func refreshPortableArchiveFreshness() {

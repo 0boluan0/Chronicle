@@ -2491,9 +2491,9 @@ final class ChronicleUITests: XCTestCase {
             ("checking", "Checking backup status", "正在检查备份状态", false),
             ("unavailable", "Backup status unavailable", "暂时无法比较备份状态", false),
             ("unrecorded", "No verified backup yet", "尚无已验证的备份", false),
-            ("current", "No newer Chronicle data", "没有更新的 Chronicle 数据", false),
-            ("changed", "New data since the last backup", "上次备份后已有新数据", true),
-            ("overdue", "Backup is over a week behind", "备份已落后一周以上", true),
+            ("current", "No changes since backup", "备份后数据未变", false),
+            ("changed", "Changes since backup", "有改动尚未备份", true),
+            ("overdue", "Time for a new backup", "建议更新备份", true),
         ]
 
         for fixture in fixtures {

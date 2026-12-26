@@ -12044,6 +12044,30 @@ final class ChronicleTests: XCTestCase {
         XCTAssertFalse(state.isPresenting)
     }
 
+    @MainActor
+    func testBackupVerificationUsesPastRelativeTimesAndHandlesClockSkew() {
+        let language = AppLanguageManager.shared
+        let saved = language.currentLanguage
+        defer { language.currentLanguage = saved }
+        let epoch: Int64 = 1_800_000_000
+        let now = Date(timeIntervalSince1970: TimeInterval(epoch))
+        for id in ["en", "zh-Hans"] {
+            language.currentLanguage = id
+            let locale = Locale(identifier: id == "en" ? "en_GB" : "zh_Hans_CN")
+            func detail(_ status: PortableArchiveBackupFreshness) -> String {
+                PrivacyPreferencesView.backupDetail(for: status, locale: locale, relativeTo: now)
+            }
+            for age: Int64 in [-300, 0, 59] {
+                let text = detail(.current(verifiedAt: epoch - age))
+                XCTAssertTrue(text.hasPrefix(id == "en" ? "Last verified just now." : "刚刚验证通过。"), text)
+            }
+            let recent = detail(.changed(verifiedAt: epoch - 3_600))
+            XCTAssertTrue(recent.hasPrefix(id == "en" ? "Last verified 1 hour ago." : "1小时前验证通过。"), recent)
+            let older = detail(.overdue(verifiedAt: epoch - 604_800))
+            XCTAssertTrue(older.hasPrefix(id == "en" ? "Last verified 1 week ago." : "1周前验证通过。"), older)
+        }
+    }
+
     func testPrivacyArchiveOperationGateSerializesWipeAndPortableArchiveWork() {
         XCTAssertTrue(
             PrivacyArchiveOperationGate.canBeginWipe(
