@@ -852,6 +852,93 @@ extension TimeEstimateTests {
     }
 
     @MainActor
+    func testReportComposerWrapsAndKeepsBothTemplatesAndTheFullFolderPath() throws {
+        let language = AppLanguageManager.shared
+        let saved = language.currentLanguage
+        defer { language.currentLanguage = saved }
+        let path = "/Users/Example/Library/Mobile Documents/Research/Field notes/Logs/课程与项目 🛶"
+        for location in [path, "/", "/空 格/😀/🛶", "/tmp/\u{0301}.md", L("reports.folder.not_set")] {
+            XCTAssertEqual(String(ExportFolderLabel(location: location).displayText.characters), location)
+            XCTAssertEqual(String(ExportFolderLabel(location: location, hasIssue: true).displayText.characters), location)
+        }
+        for id in ["en", "zh-Hans"] {
+            language.currentLanguage = id
+            for width: CGFloat in [312, 698] {
+                let dark = (id == "en") == (width > 400)
+                let kind: ReportKind = (id == "zh-Hans") == dark ? .weekly : .daily
+                let preset = ReportTemplatePreset.retrospective
+                let template = kind == .daily
+                    ? preset.dailyTemplate(languageIdentifier: id)
+                    : preset.weeklyTemplate(languageIdentifier: id)
+                let variables = L(kind == .daily ? "reports.template_variables.daily" : "reports.template_variables.weekly")
+                XCTAssertEqual(variables.split(separator: " ").count, 14)
+                XCTAssertTrue(variables.contains("{{notes}}"))
+                XCTAssertTrue(variables.contains(kind == .daily ? "{{date}}" : "{{week_range}}"))
+                let sample = VStack(alignment: .leading, spacing: 18) {
+                    ExportFolderLabel(location: path)
+                    ReportComposer(kind: kind, templateText: .constant(template), notes: .constant(""),
+                                   selectedPreset: .constant(preset), presetPreview: template,
+                                   resetTemplate: {}, applyPreset: {})
+                }
+                .frame(width: width)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(20)
+                .background(DesignSystem.Colors.paper)
+                .environment(\.colorScheme, dark ? .dark : .light)
+                .environment(\.locale, language.currentLocale)
+                try capture(sample, name: "\(id)-composer-\(Int(width))", dark: dark, width: width + 40,
+                            heights: width < 400 ? 838...987 : 532...677)
+            }
+        }
+    }
+
+    @MainActor
+    func testReportComposerRetainsTheActiveEditorsAndSelectionsAcrossTheColumnBreak() throws {
+        let template = "## {{date}}\nProject notes"
+        let notes = "读完了 §2，下一步是练习"
+        let editor = ReportComposer(kind: .daily, templateText: .constant(template), notes: .constant(notes),
+                                    selectedPreset: .constant(.retrospective), presetPreview: "{{date}}",
+                                    resetTemplate: {}, applyPreset: {})
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 1030), styleMask: .borderless,
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host = NSHostingView(rootView: editor)
+        host.sizingOptions = []
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+
+        func fields(in view: NSView) -> [NSTextView] {
+            if let field = view as? NSTextView, field.isEditable { return [field] }
+            return view.subviews.flatMap { fields(in: $0) }
+        }
+        let originals = fields(in: host)
+        XCTAssertEqual(originals.count, 2)
+        let source = try XCTUnwrap(originals.first { $0.string == template })
+        let memo = try XCTUnwrap(originals.first { $0.string == notes })
+        let selection = NSRange(location: 3, length: 8)
+        let insertion = NSRange(location: 5, length: 0)
+        source.setSelectedRange(selection)
+        memo.setSelectedRange(insertion)
+        let originalWidth = source.visibleRect.width
+        for width in [CGFloat(312), 631, 632, 700] {
+            window.setContentSize(NSSize(width: width, height: 1030))
+            host.layoutSubtreeIfNeeded()
+            let current = fields(in: host)
+            XCTAssertFalse(window.isVisible)
+            XCTAssertEqual(current.count, 2)
+            XCTAssertTrue(current.contains { $0 === source } && current.contains { $0 === memo })
+            XCTAssertEqual(source.string, template)
+            XCTAssertEqual(memo.string, notes)
+            XCTAssertEqual(source.selectedRange(), selection)
+            XCTAssertEqual(memo.selectedRange(), insertion)
+            if width == 312 { XCTAssertLessThan(source.visibleRect.width, originalWidth) }
+            if width == 700 { XCTAssertEqual(source.visibleRect.width, originalWidth, accuracy: 1) }
+        }
+    }
+
+    @MainActor
     func testWorkPatternNavigationAndSessionLabelsFitShortAndWideRows() throws {
         let language = AppLanguageManager.shared
         let saved = language.currentLanguage

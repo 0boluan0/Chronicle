@@ -2275,7 +2275,7 @@ final class ChronicleUITests: XCTestCase {
                       || app.staticTexts[replacementTitle].exists, csvReplacementPolicy.debugDescription)
         XCTAssertTrue(app.buttons["reports.daily.resetTemplate"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["reports.weekly.resetTemplate"].waitForExistence(timeout: 5))
-        // The adaptive grid creates the weekly composer only as it enters the viewport.
+        // Both reset actions belong to the editors, above their corresponding previews.
         for (kind, title) in [
             ("daily", surfaceLabel(english: "# Daily Review", simplifiedChinese: "# 每日复盘")),
             ("weekly", surfaceLabel(english: "# Weekly Review", simplifiedChinese: "# 每周复盘"))

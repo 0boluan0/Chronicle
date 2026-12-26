@@ -173,23 +173,15 @@ struct ExportIntegrationsView: View {
     }
 
     private var header: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: DesignSystem.Spacing.lg) {
-                headerLead
-                Spacer(minLength: DesignSystem.Spacing.md)
-                headerControls
-            }
-
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                headerLead
-                headerControls
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        AdaptiveRow(leadingWidth: 232) {
+            headerLead
+            headerControls
         }
     }
 
     private var headerLead: some View {
-        PageHeading(title: "integrations.title", detail: "integrations.subtitle")
+        PageHeading(title: "integrations.title",
+                    detail: mode == .reviewedMarkdown ? "integrations.subtitle" : "integrations.formats.subtitle")
     }
 
     private var headerControls: some View {
@@ -219,7 +211,7 @@ struct ExportIntegrationsView: View {
             } label: {
                 Image(systemName: "arrow.clockwise")
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(SubtleButtonStyle())
             .disabled(isLoading || isLoadingExportHistory)
             .help(L("actions.refresh"))
             .accessibilityLabel(L("actions.refresh"))
@@ -253,11 +245,7 @@ struct ExportIntegrationsView: View {
                             .font(.headline)
                             .foregroundStyle(DesignSystem.Colors.primaryText)
                             .accessibilityAddTraits(.isHeader)
-                        Text(settings.dailyFolderDisplayPath)
-                            .font(.body)
-                            .lineLimit(2)
-                            .truncationMode(.middle)
-                            .foregroundStyle(DesignSystem.Colors.secondaryText)
+                        ExportFolderLabel(location: settings.dailyFolderDisplayPath)
                             .textSelection(.enabled)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -317,7 +305,7 @@ struct ExportIntegrationsView: View {
     }
 
     private var snapshotsSection: some View {
-        SectionCard(title: "integrations.snapshots.title") {
+        JournalSection(title: "integrations.snapshots.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
                 Text("integrations.snapshots.detail")
                     .font(DesignSystem.Typography.caption)
@@ -413,7 +401,7 @@ struct ExportIntegrationsView: View {
     }
 
     private var managedBlockSection: some View {
-        SectionCard(title: "integrations.managed.title") {
+        JournalSection(title: "integrations.managed.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
                 Text("integrations.managed.detail")
                     .font(.callout)
@@ -453,7 +441,7 @@ struct ExportIntegrationsView: View {
     @ViewBuilder
     private var exportHistorySection: some View {
         let visibleRecords = filteredExportRecords
-        SectionCard(title: "integrations.history.title") {
+        JournalSection(title: "integrations.history.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
                 Text("integrations.history.detail")
                     .font(DesignSystem.Typography.caption)

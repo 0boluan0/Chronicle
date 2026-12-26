@@ -757,10 +757,14 @@ unless missing_idle_trust.empty?
 end
 puts "ok: idle suppression explains every live cause, retains a reason-only daily receipt, and opens the exact setting"
 
+integration_view = File.read("Chronicle/Views/ExportIntegrationsView.swift")
+integration_header = integration_view[/private var header: some View.*?(?=private var headerLead:)/m].to_s
+integration_controls = integration_view[/private var headerControls: some View.*?(?=private var markdownWorkspace:)/m].to_s
 integration_header_markers = {
-  "responsive export header" => [File.read("Chronicle/Views/ExportIntegrationsView.swift"), "ViewThatFits(in: .horizontal)"],
-  "nonvisual workspace label" => [File.read("Chronicle/Views/ExportIntegrationsView.swift"), ".labelsHidden()"],
-  "workspace picker label" => [File.read("Chronicle/Views/ExportIntegrationsView.swift"), 'Picker("integrations.mode", selection: $mode)'],
+  "responsive export header" => [integration_header, "AdaptiveRow(leadingWidth:"],
+  "heading and workspace controls" => [integration_header.gsub(/\s+/, " "), "headerLead headerControls"],
+  "nonvisual workspace label" => [integration_controls, ".labelsHidden()"],
+  "workspace picker label" => [integration_controls, 'Picker("integrations.mode", selection: $mode)'],
 }
 missing_integration_header = integration_header_markers.map do |label, (source, marker)|
   label unless source.include?(marker)

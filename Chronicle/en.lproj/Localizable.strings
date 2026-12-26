@@ -1706,7 +1706,7 @@
 
 "Reports" = "Reports";
 "reports.csv.title" = "Activity & Timesheets";
-"reports.csv.detail" = "Choose which columns to include in the activity file. The timesheet uses a fixed layout. Both are saved as CSV.";
+"reports.csv.detail" = "Both files use CSV. Choose columns for activity records. Timesheets have fixed columns.";
 "reports.daily.title" = "Daily Log";
 "reports.weekly.title" = "Weekly Summary";
 "reports.content.table.app" = "App";
@@ -1751,7 +1751,7 @@
 "reports.readiness.cadence.weekly_auto_on" = "Auto-save";
 "reports.readiness.cadence.weekly_auto_off" = "Manual";
 "reports.readiness.cadence.csv_manual" = "Manual";
-"reports.readiness.compatibility.detail" = "Chronicle remembers each folder. If access is lost, choose the same folder again. This leaves existing files intact.";
+"reports.readiness.compatibility.detail" = "Chronicle remembers these folders. If it loses access, select the same folder again. Existing files stay in place.";
 "reports.preview" = "Preview";
 "reports.copy" = "Copy";
 "reports.preview.copied" = "Copied to clipboard";
@@ -1792,11 +1792,11 @@
 "reports.template.characters" = "%d characters";
 "reports.template.empty_placeholder" = "Use {{variable}} placeholders in a Markdown template.";
 "reports.template_variables.title" = "Template variables";
-"reports.template_variables.subtitle" = "Keep both pairs of braces when copying a variable into the template.";
-"reports.template_variables.daily" = "Use `{{variable}}` placeholders in the template:\n\n- {{date}}\n- {{total_time}} / {{active_time}} / {{idle_time}}\n- {{sessions_count}}\n- {{top_apps_table}} / {{top_tags_table}}\n- {{top_tags_session_table}}\n- {{long_activity_blocks}} / {{high_switch_frequency_periods}}\n- {{markers_list}} / {{marker_spans}}\n- {{timeline_bullets}}\n- {{notes}}";
-"reports.template_variables.weekly" = "Use `{{variable}}` placeholders in the template:\n\n- {{week_range}} / {{week_id}}\n- {{total_time}} / {{active_time}} / {{idle_time}}\n- {{sessions_count}}\n- {{top_apps_table}} / {{top_tags_table}}\n- {{top_tags_session_table}}\n- {{long_activity_blocks}} / {{high_switch_frequency_periods}}\n- {{markers_list}} / {{marker_spans}}\n- {{notes}}";
-"reports.template_presets.title" = "Template preset";
-"reports.template_presets.subtitle" = "Preview the layout before applying it.";
+"reports.template_variables.subtitle" = "Copy the braces along with the variable name.";
+"reports.template_variables.daily" = "{{date}}   {{total_time}}   {{active_time}}   {{idle_time}}   {{sessions_count}}   {{top_apps_table}}   {{top_tags_table}}   {{top_tags_session_table}}   {{long_activity_blocks}}   {{high_switch_frequency_periods}}   {{markers_list}}   {{marker_spans}}   {{timeline_bullets}}   {{notes}}";
+"reports.template_variables.weekly" = "{{week_range}}   {{week_id}}   {{total_time}}   {{active_time}}   {{idle_time}}   {{sessions_count}}   {{top_apps_table}}   {{top_tags_table}}   {{top_tags_session_table}}   {{long_activity_blocks}}   {{high_switch_frequency_periods}}   {{markers_list}}   {{marker_spans}}   {{notes}}";
+"reports.template_presets.title" = "Preset preview";
+"reports.template_presets.subtitle" = "Apply the preset to replace the template.";
 "reports.template_presets.picker" = "Preset";
 "reports.template_presets.preview" = "Preset preview";
 "reports.template_presets.apply" = "Apply Preset";
@@ -1897,7 +1897,7 @@
 "reports.reselect_folder" = "Choose Again…";
 "reports.reselect_hint" = "%@ (re-select folder if needed)";
 "reports.notes.label" = "Notes (optional)";
-"reports.notes.hint" = "When you preview or save, these notes replace {{notes}} in the template.";
+"reports.notes.hint" = "These notes appear in place of {{notes}} in the saved file and preview.";
 "reports.notes_placeholder" = "Write notes here.";
 "reports.navigation.unsaved.title" = "Leave Export?";
 "reports.navigation.unsaved.message" = "Leaving will discard your unsaved report notes.";
@@ -2588,13 +2588,13 @@
 "actions.save" = "Save";
 /* Export and integrations */
 "integrations.title" = "Export";
-"integrations.subtitle" = "Choose which records to save and in what format.";
+"integrations.subtitle" = "Save completed reviews as Markdown files.";
 "integrations.mode" = "Export options";
 "integrations.mode.reviewed_markdown" = "Saved Reviews";
 "integrations.mode.formats_templates" = "Formats & Templates";
 "integrations.loading" = "Updating export settings…";
 "integrations.folder.title" = "Markdown folder";
-"integrations.folder.detail" = "Reviews spanning several days are saved as one Markdown file per day.";
+"integrations.folder.detail" = "Each day gets its own file, even if you reviewed several days together.";
 "integrations.folder.choose" = "Choose Folder…";
 "integrations.folder.saved" = "Markdown folder saved.";
 "integrations.plaintext.title" = "Exported files aren’t encrypted";
@@ -3070,3 +3070,4 @@
 "time.evidence.noMatch" = "Try a shorter name or clear the search.";
 "pending_review.notes.one" = "%d note";
 "pending_review.notes.count" = "%d notes";
+"integrations.formats.subtitle" = "Set up CSV exports and edit daily and weekly templates.";

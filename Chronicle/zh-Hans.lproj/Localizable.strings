@@ -1706,7 +1706,7 @@
 
 "Reports" = "报告";
 "reports.csv.title" = "活动明细与工时表";
-"reports.csv.detail" = "活动明细可以自选列，工时表使用固定格式。两种文件都保存为 CSV。";
+"reports.csv.detail" = "两种文件都保存为 CSV。活动明细可自选列，工时表的列固定。";
 "reports.daily.title" = "每日日志";
 "reports.weekly.title" = "每周总结";
 "reports.content.table.app" = "应用";
@@ -1751,7 +1751,7 @@
 "reports.readiness.cadence.weekly_auto_on" = "自动保存";
 "reports.readiness.cadence.weekly_auto_off" = "手动保存";
 "reports.readiness.cadence.csv_manual" = "手动导出";
-"reports.readiness.compatibility.detail" = "Chronicle 会记住所选的文件夹。若失去访问权限，重新选择同一文件夹即可，已有文件会保留。";
+"reports.readiness.compatibility.detail" = "Chronicle 会记住所选文件夹。若失去访问权限，重新选择原文件夹即可，已有文件会保留。";
 "reports.preview" = "预览";
 "reports.copy" = "复制";
 "reports.preview.copied" = "已复制到剪贴板";
@@ -1792,11 +1792,11 @@
 "reports.template.characters" = "%d 个字符";
 "reports.template.empty_placeholder" = "用 {{变量}} 在 Markdown 模板里插入内容。";
 "reports.template_variables.title" = "模板变量";
-"reports.template_variables.subtitle" = "将变量复制到模板时，请保留两层花括号。";
-"reports.template_variables.daily" = "在模板中使用 `{{变量}}` 占位符：\n\n- {{date}}\n- {{total_time}} / {{active_time}} / {{idle_time}}\n- {{sessions_count}}\n- {{top_apps_table}} / {{top_tags_table}}\n- {{top_tags_session_table}}\n- {{long_activity_blocks}} / {{high_switch_frequency_periods}}\n- {{markers_list}} / {{marker_spans}}\n- {{timeline_bullets}}\n- {{notes}}";
-"reports.template_variables.weekly" = "在模板中使用 `{{变量}}` 占位符：\n\n- {{week_range}} / {{week_id}}\n- {{total_time}} / {{active_time}} / {{idle_time}}\n- {{sessions_count}}\n- {{top_apps_table}} / {{top_tags_table}}\n- {{top_tags_session_table}}\n- {{long_activity_blocks}} / {{high_switch_frequency_periods}}\n- {{markers_list}} / {{marker_spans}}\n- {{notes}}";
-"reports.template_presets.title" = "模板预设";
-"reports.template_presets.subtitle" = "应用前可以先看看格式。";
+"reports.template_variables.subtitle" = "复制变量时，请一并保留两层花括号。";
+"reports.template_variables.daily" = "{{date}}   {{total_time}}   {{active_time}}   {{idle_time}}   {{sessions_count}}   {{top_apps_table}}   {{top_tags_table}}   {{top_tags_session_table}}   {{long_activity_blocks}}   {{high_switch_frequency_periods}}   {{markers_list}}   {{marker_spans}}   {{timeline_bullets}}   {{notes}}";
+"reports.template_variables.weekly" = "{{week_range}}   {{week_id}}   {{total_time}}   {{active_time}}   {{idle_time}}   {{sessions_count}}   {{top_apps_table}}   {{top_tags_table}}   {{top_tags_session_table}}   {{long_activity_blocks}}   {{high_switch_frequency_periods}}   {{markers_list}}   {{marker_spans}}   {{notes}}";
+"reports.template_presets.title" = "预设预览";
+"reports.template_presets.subtitle" = "应用预设后，当前模板将被替换。";
 "reports.template_presets.picker" = "预设";
 "reports.template_presets.preview" = "预设预览";
 "reports.template_presets.apply" = "应用预设";
@@ -1897,7 +1897,7 @@
 "reports.reselect_folder" = "重新选择…";
 "reports.reselect_hint" = "%@（如需请重新选择文件夹）";
 "reports.notes.label" = "备注（可选）";
-"reports.notes.hint" = "预览或保存时，备注会填入模板中的 {{notes}}。";
+"reports.notes.hint" = "预览或保存时，备注会替换模板中的 {{notes}}。";
 "reports.notes_placeholder" = "在此写备注。";
 "reports.navigation.unsaved.title" = "要离开“导出”吗？";
 "reports.navigation.unsaved.message" = "离开后，未保存的报告备注将丢失。";
@@ -2587,13 +2587,13 @@
 "actions.save" = "保存";
 /* 导出与联动 */
 "integrations.title" = "导出";
-"integrations.subtitle" = "选择要保存的记录和文件格式。";
+"integrations.subtitle" = "将已完成的复盘保存为 Markdown 文件。";
 "integrations.mode" = "导出方式";
 "integrations.mode.reviewed_markdown" = "复盘记录";
 "integrations.mode.formats_templates" = "格式与模板";
 "integrations.loading" = "正在更新导出设置…";
 "integrations.folder.title" = "Markdown 保存位置";
-"integrations.folder.detail" = "跨天的复盘按天保存，每天一个 Markdown 文件。";
+"integrations.folder.detail" = "每天保存为一个文件。一次复盘多天的记录，也会按日期分开。";
 "integrations.folder.choose" = "选择文件夹…";
 "integrations.folder.saved" = "Markdown 文件夹已保存。";
 "integrations.plaintext.title" = "导出的文件未加密";
@@ -3069,3 +3069,4 @@
 "time.evidence.noMatch" = "试试更短的关键词，或清空搜索框。";
 "pending_review.notes.one" = "%d 条笔记";
 "pending_review.notes.count" = "%d 条笔记";
+"integrations.formats.subtitle" = "设置 CSV 导出格式，编辑日志和周总结模板。";

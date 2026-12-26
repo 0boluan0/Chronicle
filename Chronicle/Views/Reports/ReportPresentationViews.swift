@@ -7,6 +7,35 @@
 
 import SwiftUI
 
+/// Keep the full path selectable and spoken, even when the middle is
+/// truncated. The last component distinguishes nearby export destinations.
+struct ExportFolderLabel: View {
+    let location: String
+    var hasIssue = false
+    var lines = 2
+
+    var displayText: AttributedString {
+        var text = AttributedString(location)
+        if !hasIssue, location.hasPrefix("/"), !location.hasSuffix("/"),
+           let slash = text.characters.lastIndex(of: "/") {
+            let name = text.characters.index(after: slash)..<text.endIndex
+            text[name].font = DesignSystem.Typography.smallLabel
+            text[name].foregroundColor = DesignSystem.Colors.primaryText
+        }
+        return text
+    }
+
+    var body: some View {
+        Text(displayText)
+            .font(DesignSystem.Typography.caption)
+            .foregroundStyle(hasIssue ? DesignSystem.Colors.caution : DesignSystem.Colors.secondaryText)
+            .lineLimit(hasIssue ? nil : lines)
+            .truncationMode(.middle)
+            .fixedSize(horizontal: false, vertical: true)
+            .help(Text(verbatim: location))
+    }
+}
+
 struct ExportFormatsAndTemplatesView: View {
     var showTitle: Bool = false
     var useScrollView: Bool = true

@@ -396,10 +396,10 @@ struct ReportsWorkspaceView: View {
     }
 
     private var exportReadinessSection: some View {
-        SectionCard {
+        VStack(alignment: .leading, spacing: 12) {
             AdaptiveRow(leadingWidth: 165) {
                 Text("reports.readiness.title")
-                    .font(DesignSystem.Typography.sectionHeader)
+                    .font(DesignSystem.Typography.panelTitle)
                     .accessibilityAddTraits(.isHeader)
                 Text(String(format: L("reports.readiness.ready_count"),
                             planReadyExportFolderCount, planExportFolderKinds.count))
@@ -440,12 +440,8 @@ struct ReportsWorkspaceView: View {
                             .font(DesignSystem.Typography.caption)
                             .foregroundStyle(DesignSystem.Colors.secondaryText)
                     }
-                    Text(hasIssue ? status.text : folderDisplayPath(for: kind))
-                        .font(DesignSystem.Typography.caption)
-                        .foregroundStyle(hasIssue ? DesignSystem.Colors.caution : DesignSystem.Colors.secondaryText)
-                        .lineLimit(hasIssue ? nil : 1)
-                        .truncationMode(.middle)
-                        .fixedSize(horizontal: false, vertical: true)
+                    ExportFolderLabel(location: hasIssue ? status.text : folderDisplayPath(for: kind),
+                                      hasIssue: hasIssue, lines: 1)
                         .accessibilityIdentifier("reports.readiness.\(identifier)")
                     if let lastRun {
                         Text(lastRun.text)
@@ -479,7 +475,7 @@ struct ReportsWorkspaceView: View {
     }
 
     private var csvSection: some View {
-        SectionCard(title: "reports.csv.title") {
+        JournalSection(title: "reports.csv.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
                 csvHeader
 
@@ -968,7 +964,7 @@ struct ReportsWorkspaceView: View {
     }
 
     private var dailySection: some View {
-        SectionCard(title: "reports.daily.title") {
+        JournalSection(title: "reports.daily.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.lg) {
                 reportLocation(.daily, statusIdentifier: "reports.dailyFolderStatus",
                                chooseIdentifier: "reports.chooseDailyFolder")
@@ -977,16 +973,10 @@ struct ReportsWorkspaceView: View {
                         .toggleStyle(.switch)
                     Toggle(L("reports.daily.auto"), isOn: $settings.enableAutoDailyExport)
                         .toggleStyle(.switch)
-                    Button(L("reports.daily.generate_today")) {
-                        generateDaily(date: Date())
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(dailyReportIsGenerating)
-                    .accessibilityIdentifier("reports.generateDailyToday")
                 }
                 Divider()
 
-                reportComposer(
+                ReportComposer(
                     kind: .daily,
                     templateText: dailyTemplateBinding,
                     notes: $dailyNotes,
@@ -994,6 +984,7 @@ struct ReportsWorkspaceView: View {
                     presetPreview: selectedDailyPreset.dailyTemplate(
                         languageIdentifier: languageManager.currentLanguage
                     ),
+                    resetTemplate: { pendingTemplateReset = .daily },
                     applyPreset: {
                         requestDailyPresetApplication(selectedDailyPreset)
                     }
@@ -1022,7 +1013,7 @@ struct ReportsWorkspaceView: View {
     }
 
     private var weeklySection: some View {
-        SectionCard(title: "reports.weekly.title") {
+        JournalSection(title: "reports.weekly.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.lg) {
                 reportLocation(.weekly, statusIdentifier: "reports.weeklyFolderStatus",
                                chooseIdentifier: "reports.chooseWeeklyFolder")
@@ -1034,7 +1025,7 @@ struct ReportsWorkspaceView: View {
                 }
                 Divider()
 
-                reportComposer(
+                ReportComposer(
                     kind: .weekly,
                     templateText: weeklyTemplateBinding,
                     notes: $weeklyNotes,
@@ -1042,6 +1033,7 @@ struct ReportsWorkspaceView: View {
                     presetPreview: selectedWeeklyPreset.weeklyTemplate(
                         languageIdentifier: languageManager.currentLanguage
                     ),
+                    resetTemplate: { pendingTemplateReset = .weekly },
                     applyPreset: {
                         requestWeeklyPresetApplication(selectedWeeklyPreset)
                     }
@@ -1078,37 +1070,22 @@ struct ReportsWorkspaceView: View {
             statusSystemImage: "calendar",
             tone: .info
         ) {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
-                    dailyResetTemplateButton
-                    dailyPreviewButton
-                    dailyCopyButton
-                }
-                HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
-                    dailyGenerateSelectedButton
-                    dailyGenerateTodayButton
-                }
+            MetadataLine(spacing: 10, lineSpacing: 10) {
+                dailyPreviewButton
+                dailyCopyButton
+                dailyGenerateSelectedButton
+                dailyGenerateTodayButton
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("reports.daily.actions")
         }
     }
 
-    private var dailyResetTemplateButton: some View {
-        Button {
-            pendingTemplateReset = .daily
-        } label: {
-            reportActionButtonLabel(L("reports.reset_default"), systemImage: "arrow.counterclockwise")
-        }
-        .buttonStyle(.bordered)
-        .accessibilityIdentifier("reports.daily.resetTemplate")
-    }
-
     private var dailyPreviewButton: some View {
         Button {
             previewDaily(date: appState.selectedDate)
         } label: {
-            reportActionButtonLabel(L("reports.preview"), systemImage: "doc.text.magnifyingglass")
+            reportCompactActionLabel(L("reports.preview"), systemImage: "doc.text.magnifyingglass")
         }
         .buttonStyle(.bordered)
         .accessibilityIdentifier("reports.daily.preview")
@@ -1156,7 +1133,7 @@ struct ReportsWorkspaceView: View {
         }
         .buttonStyle(.bordered)
         .disabled(dailyReportIsGenerating)
-        .accessibilityIdentifier("reports.generateDailyTodayBottom")
+        .accessibilityIdentifier("reports.generateDailyToday")
     }
 
     private var weeklyReportActionBar: some View {
@@ -1168,30 +1145,15 @@ struct ReportsWorkspaceView: View {
             statusSystemImage: "calendar.badge.clock",
             tone: .info
         ) {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
-                    weeklyResetTemplateButton
-                    weeklyPreviewButton
-                    weeklyCopyButton
-                }
-                HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
-                    weeklyGenerateSelectedButton
-                    weeklyGenerateCurrentButton
-                }
+            MetadataLine(spacing: 10, lineSpacing: 10) {
+                weeklyPreviewButton
+                weeklyCopyButton
+                weeklyGenerateSelectedButton
+                weeklyGenerateCurrentButton
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("reports.weekly.actions")
         }
-    }
-
-    private var weeklyResetTemplateButton: some View {
-        Button {
-            pendingTemplateReset = .weekly
-        } label: {
-            reportActionButtonLabel(L("reports.reset_default"), systemImage: "arrow.counterclockwise")
-        }
-        .buttonStyle(.bordered)
-        .accessibilityIdentifier("reports.weekly.resetTemplate")
     }
 
     private var templateResetConfirmationBinding: Binding<Bool> {
@@ -1318,7 +1280,7 @@ struct ReportsWorkspaceView: View {
         Button {
             previewWeekly(date: appState.selectedDate)
         } label: {
-            reportActionButtonLabel(L("reports.preview"), systemImage: "doc.text.magnifyingglass")
+            reportCompactActionLabel(L("reports.preview"), systemImage: "doc.text.magnifyingglass")
         }
         .buttonStyle(.bordered)
         .accessibilityIdentifier("reports.weekly.preview")
@@ -1369,16 +1331,12 @@ struct ReportsWorkspaceView: View {
         .accessibilityIdentifier("reports.generateWeeklyCurrent")
     }
 
-    private func reportActionButtonLabel(_ title: String, systemImage: String) -> some View {
-        ActionButtonLabel(title, systemImage: systemImage)
-    }
-
     @ViewBuilder
     private func reportGeneratingActionButtonLabel(isGenerating: Bool, idleTitle: String, systemImage: String) -> some View {
         if isGenerating {
-            ProgressActionButtonLabel(L("reports.status.generating"))
+            ProgressActionButtonLabel(L("reports.status.generating"), fillsWidth: false)
         } else {
-            reportActionButtonLabel(idleTitle, systemImage: systemImage)
+            reportCompactActionLabel(idleTitle, systemImage: systemImage)
         }
     }
 
@@ -1420,12 +1378,7 @@ struct ReportsWorkspaceView: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("reports.destination.title").font(.body.weight(.medium))
-                    Text(location)
-                        .font(DesignSystem.Typography.caption)
-                        .foregroundStyle(hasIssue ? DesignSystem.Colors.caution : DesignSystem.Colors.secondaryText)
-                        .lineLimit(hasIssue ? nil : 2)
-                        .truncationMode(.middle)
-                        .fixedSize(horizontal: false, vertical: true)
+                    ExportFolderLabel(location: location, hasIssue: hasIssue)
                         .textSelection(.enabled)
                         .accessibilityIdentifier(statusIdentifier)
                 }
@@ -1448,55 +1401,10 @@ struct ReportsWorkspaceView: View {
     }
 
     private func reportFolderToggles<Toggles: View>(@ViewBuilder _ toggles: () -> Toggles) -> some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 190), spacing: DesignSystem.Spacing.md)],
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.sm
-        ) {
+        MetadataLine(spacing: 22, lineSpacing: 12) {
             toggles()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func reportComposer(
-        kind: ReportKind,
-        templateText: Binding<String>,
-        notes: Binding<String>,
-        selectedPreset: Binding<ReportTemplatePreset>,
-        presetPreview: String,
-        applyPreset: @escaping () -> Void
-    ) -> some View {
-        let accessibilityPrefix = kind == .daily ? "reports.daily" : "reports.weekly"
-
-        return VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 300), spacing: 20, alignment: .topLeading)],
-                alignment: .leading,
-                spacing: 20
-            ) {
-                ReportTemplateEditorView(
-                    text: templateText,
-                    accessibilityPrefix: accessibilityPrefix
-                )
-
-                VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                    ReportPresetPanelView(
-                        selectedPreset: selectedPreset,
-                        previewText: presetPreview,
-                        accessibilityPrefix: accessibilityPrefix,
-                        applyAction: applyPreset
-                    )
-
-                    ReportVariablesPanelView(kind: kind)
-                }
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-            }
-
-            ReportNotesEditorView(
-                text: notes,
-                accessibilityPrefix: accessibilityPrefix
-            )
-        }
     }
 
     private func reportActionBar<Content: View>(
@@ -1509,27 +1417,13 @@ struct ReportsWorkspaceView: View {
         @ViewBuilder content: () -> Content
     ) -> some View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-                    reportActionBarLead(titleKey: titleKey, detailKey: detailKey, systemImage: systemImage, tone: tone)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                    StatusPill(statusText, systemImage: statusSystemImage, tone: tone)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-
-                VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                    reportActionBarLead(titleKey: titleKey, detailKey: detailKey, systemImage: systemImage, tone: tone)
-                    StatusPill(statusText, systemImage: statusSystemImage, tone: tone)
-                }
-            }
-
             Divider()
-
+            AdaptiveRow(leadingWidth: 253, alignTop: true) {
+                reportActionBarLead(titleKey: titleKey, detailKey: detailKey, systemImage: systemImage, tone: tone)
+                StatusPill(statusText, systemImage: statusSystemImage, tone: tone)
+            }
             content()
         }
-        .padding(DesignSystem.Spacing.md)
-        .background(DesignSystem.Colors.inset, in: RoundedRectangle(cornerRadius: 10))
     }
 
     private func reportActionBarLead(
@@ -1547,7 +1441,7 @@ struct ReportsWorkspaceView: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(titleKey)
-                    .font(.caption.weight(.semibold))
+                    .font(.body.weight(.semibold))
                     .foregroundColor(DesignSystem.Colors.primaryText)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1555,7 +1449,6 @@ struct ReportsWorkspaceView: View {
                 Text(detailKey)
                     .font(DesignSystem.Typography.caption)
                     .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -2352,7 +2245,7 @@ struct ReportsWorkspaceView: View {
                 Button {
                     reselectAction()
                 } label: {
-                    reportActionButtonLabel(L("reports.reselect_folder"), systemImage: "folder.badge.plus")
+                    reportCompactActionLabel(L("reports.reselect_folder"), systemImage: "folder.badge.plus")
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(DesignSystem.StatusTone.info.buttonFill)
@@ -2702,44 +2595,83 @@ private struct ReportToolSurface<Content: View>: View {
     }
 }
 
+struct ReportComposer: View {
+    let kind: ReportKind
+    let templateText: Binding<String>
+    let notes: Binding<String>
+    let selectedPreset: Binding<ReportTemplatePreset>
+    let presetPreview: String
+    let resetTemplate: () -> Void
+    let applyPreset: () -> Void
+
+    var body: some View {
+        let accessibilityPrefix = kind == .daily ? "reports.daily" : "reports.weekly"
+
+        VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
+            // Keep the same text view and selection while resizing. A lazy grid
+            // can discard an editor when its row moves past the viewport.
+            AdaptiveRow(leadingWidth: 320, spacing: 22, alignTop: true, sidebarWidth: 290) {
+                ReportTemplateEditorView(text: templateText, accessibilityPrefix: accessibilityPrefix,
+                                         resetTemplate: resetTemplate)
+                ReportPresetPanelView(
+                    selectedPreset: selectedPreset,
+                    previewText: presetPreview,
+                    accessibilityPrefix: accessibilityPrefix,
+                    applyAction: applyPreset
+                )
+            }
+            ReportVariablesPanelView(kind: kind)
+            ReportNotesEditorView(
+                text: notes,
+                accessibilityPrefix: accessibilityPrefix
+            )
+        }
+    }
+}
+
 private struct ReportTemplateEditorView: View {
     @Binding var text: String
     let accessibilityPrefix: String
+    let resetTemplate: () -> Void
+    @FocusState private var focused: Bool
 
     var body: some View {
         ReportToolSurface(
             title: L("reports.template.editor"),
-            subtitle: String(format: L("reports.template.characters"), text.count),
             systemImage: "curlybraces",
             tone: .info,
             accessibilityIdentifier: "\(accessibilityPrefix).template.editor"
         ) {
+            AdaptiveRow(leadingWidth: 104) {
+                Text(String(format: L("reports.template.characters"), text.count))
+                    .font(DesignSystem.Typography.caption.monospacedDigit())
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
+                Button(action: resetTemplate) {
+                    Label(L("reports.reset_default"), systemImage: "arrow.counterclockwise")
+                }
+                .buttonStyle(SubtleButtonStyle())
+                .accessibilityIdentifier("\(accessibilityPrefix).resetTemplate")
+            }
+            .frame(minHeight: 26)
             ZStack(alignment: .topLeading) {
                 TextEditor(text: $text)
-                    .font(.system(size: 12, design: .monospaced))
+                    .font(.system(size: 13, design: .monospaced))
                     .scrollContentBackground(.hidden)
-                    .padding(DesignSystem.Spacing.sm)
-                    .frame(minHeight: 250, idealHeight: 280, maxHeight: 340)
+                    .focused($focused)
+                    .frame(height: 236)
                     .accessibilityLabel(L("reports.template.editor"))
                     .accessibilityIdentifier("\(accessibilityPrefix).template.text")
 
                 if text.isEmpty {
                     Text(L("reports.template.empty_placeholder"))
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundColor(DesignSystem.Colors.secondaryText)
-                        .padding(.horizontal, DesignSystem.Spacing.lg)
-                        .padding(.vertical, DesignSystem.Spacing.md)
+                        .font(.system(size: 13, design: .monospaced))
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
+                        .padding(.horizontal, 5)
                         .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
             }
-            .background(
-                RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                    .fill(DesignSystem.Colors.inset)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                    .stroke(DesignSystem.Colors.hairline, lineWidth: 1)
-            )
+            .modifier(WritingPaper(focused: focused, inset: 10))
         }
     }
 }
@@ -2753,46 +2685,28 @@ private struct ReportPresetPanelView: View {
     var body: some View {
         ReportToolSurface(
             title: L("reports.template_presets.title"),
-            subtitle: L("reports.template_presets.subtitle"),
-            systemImage: "sparkles",
-            tone: .success,
+            systemImage: "doc.on.doc",
+            tone: .neutral,
             accessibilityIdentifier: "\(accessibilityPrefix).templatePresets"
         ) {
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 132), spacing: DesignSystem.Spacing.sm)],
-                alignment: .leading,
-                spacing: DesignSystem.Spacing.sm
-            ) {
+            AdaptiveRow(leadingWidth: 132) {
                 presetPicker
                 applyPresetButton
+            }
+            .frame(minHeight: 26)
+            ScrollView {
+                Text(verbatim: previewText)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+                    .padding(12)
+                    .accessibilityLabel(L("reports.template_presets.preview"))
+                    .accessibilityIdentifier("\(accessibilityPrefix).templatePresets.preview")
             }
-
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
-                Text(L("reports.template_presets.preview"))
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-
-                ScrollView {
-                    Text(previewText)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(DesignSystem.Colors.primaryText)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
-                        .padding(DesignSystem.Spacing.sm)
-                        .accessibilityLabel(L("reports.template_presets.preview"))
-                        .accessibilityIdentifier("\(accessibilityPrefix).templatePresets.preview")
-                }
-                .frame(minHeight: 130, maxHeight: 170)
-                .background(
-                    RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                        .fill(DesignSystem.Colors.inset)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                        .stroke(DesignSystem.Colors.hairline, lineWidth: 1)
-                )
-            }
+            .frame(height: 256)
+            .background(DesignSystem.Colors.inset, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .help(L("reports.template_presets.subtitle"))
         }
     }
 
@@ -2828,31 +2742,27 @@ private struct ReportVariablesPanelView: View {
     let kind: ReportKind
 
     var body: some View {
-        ReportToolSurface(
-            title: L("reports.template_variables.title"),
-            subtitle: L("reports.template_variables.subtitle"),
-            systemImage: "number",
-            tone: .neutral,
-            accessibilityIdentifier: "reports.templateVariables"
-        ) {
-            ScrollView {
-                Text(variablesTextKey)
+        DisclosureGroup {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("reports.template_variables.subtitle")
                     .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
+                Text(variablesTextKey)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(DesignSystem.Colors.primaryText)
+                    .lineSpacing(6)
                     .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(DesignSystem.Spacing.sm)
+                    .accessibilityIdentifier("reports.templateVariables.list")
             }
-            .frame(minHeight: 130, maxHeight: 190)
-            .background(
-                RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                    .fill(DesignSystem.Colors.inset)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                    .stroke(DesignSystem.Colors.hairline, lineWidth: 1)
-            )
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 8)
+        } label: {
+            Text("reports.template_variables.title")
+                .font(.body.weight(.medium))
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
         }
+        .accessibilityIdentifier("reports.templateVariables")
     }
 
     private var variablesTextKey: LocalizedStringKey {
@@ -2868,6 +2778,7 @@ private struct ReportVariablesPanelView: View {
 private struct ReportNotesEditorView: View {
     @Binding var text: String
     let accessibilityPrefix: String
+    @FocusState private var focused: Bool
 
     var body: some View {
         ReportToolSurface(
@@ -2881,8 +2792,8 @@ private struct ReportNotesEditorView: View {
                 TextEditor(text: $text)
                     .font(.body)
                     .scrollContentBackground(.hidden)
-                    .padding(DesignSystem.Spacing.sm)
-                    .frame(minHeight: 96, maxHeight: 140)
+                    .focused($focused)
+                    .frame(height: 82)
                     .accessibilityLabel(L("reports.notes.label"))
                     .accessibilityIdentifier("\(accessibilityPrefix).notes.text")
 
@@ -2890,19 +2801,12 @@ private struct ReportNotesEditorView: View {
                     Text(L("reports.notes_placeholder"))
                         .font(.body)
                         .foregroundColor(DesignSystem.Colors.secondaryText)
-                        .padding(.horizontal, DesignSystem.Spacing.lg)
-                        .padding(.vertical, DesignSystem.Spacing.md)
+                        .padding(.horizontal, 5)
+                        .accessibilityHidden(true)
                         .allowsHitTesting(false)
                 }
             }
-            .background(
-                RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                    .fill(DesignSystem.Colors.inset)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                    .stroke(DesignSystem.Colors.hairline, lineWidth: 1)
-            )
+            .modifier(WritingPaper(focused: focused, inset: 10))
         }
     }
 }
