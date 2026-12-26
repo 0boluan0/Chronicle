@@ -12,6 +12,8 @@
   &nbsp; · &nbsp; <a href="https://github.com/0boluan0/Chronicle/actions/workflows/ci.yml">CI</a>
 </p>
 
+> **Installing 1.2.0** · Signed with Developer ID. Apple notarization is incomplete. Gatekeeper blocked the app in our check. Verify the [release checksum](https://github.com/0boluan0/Chronicle/releases/tag/v1.2.0) and read [Apple’s safety guidance](https://support.apple.com/en-us/102445) before opening.
+
 <p align="center">
   <img src="docs/images/overview-en.png" width="804" alt="Time overview showing 3 hours 40 minutes of study and practice, 2 hours 10 minutes of projects, an hourly chart and a breakdown by course">
 </p>
@@ -24,7 +26,7 @@
 3. **Choose the detail.** App names work immediately. To distinguish a lecture from another tab in the same browser, add that browser or reader in **Settings → Privacy**, enable title capture, choose **Full title**, and grant Accessibility access. Full titles can contain private text.
 4. **Check your time.** Click the menu bar for today's learning total. Open **Time overview** with ⌘0 from Chronicle. Switch between day, week, month and year. Select a total, bar or subject to see its underlying intervals.
 
-Chronicle runs on macOS 14 or later, on Apple silicon and Intel. To check a download, place both files in the same folder and run `shasum -a 256 -c Chronicle-v1.2.0.dmg.sha256` there, substituting the version you downloaded. If macOS blocks the app, read [Apple’s guidance on opening apps safely](https://support.apple.com/en-us/102445) before proceeding.
+Chronicle runs on macOS 14 or later, on Apple silicon and Intel. To check a download, place both files in the same folder and run `shasum -a 256 -c Chronicle-v1.2.0.dmg.sha256` there, substituting the version you downloaded.
 
 ## What the numbers mean
 

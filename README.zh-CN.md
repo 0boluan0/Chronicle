@@ -11,6 +11,8 @@
   &nbsp; · &nbsp; <a href="docs/privacy-and-permissions.md">隐私与权限</a>
 </p>
 
+> **安装 1.2.0 前请留意** · 已用 Developer ID 签名，尚未完成 Apple 公证。实测 Gatekeeper 会拦截应用。打开前请核对[发布页的校验值](https://github.com/0boluan0/Chronicle/releases/tag/v1.2.0)，并阅读 [Apple 安全说明](https://support.apple.com/zh-cn/102445)。
+
 <p align="center">
   <img src="docs/images/overview-zh-Hans.png" width="804" alt="时间概览，学习与练习 3 小时 40 分，项目工作 2 小时 10 分。下方展示每小时的分布以及课程和项目明细">
 </p>
@@ -23,7 +25,7 @@
 3. 如果常用浏览器或阅读器学习，在「设置 → 隐私」里仅添加你信任的应用，打开标题采集，选择「完整标题」，按提示允许辅助功能。这样才能从标题区分课程、项目和普通网页。标题可能含有私人信息。
 4. 点菜单栏看今天的学习时间。在 Chronicle 里按 ⌘0 打开概览，按天、周、月或年查看。点数字、柱形或课程名可核对原始时段。
 
-支持 macOS 14 及以上，兼容 Apple 芯片和 Intel。把两个下载文件放在同一目录，在该目录运行 `shasum -a 256 -c Chronicle-v1.2.0.dmg.sha256` 校验，版本号请换成实际下载的版本。如果首次打开被拦截，请先看 [Apple 的安全打开说明](https://support.apple.com/zh-cn/102445)。
+支持 macOS 14 及以上，兼容 Apple 芯片和 Intel。把两个下载文件放在同一目录，在该目录运行 `shasum -a 256 -c Chronicle-v1.2.0.dmg.sha256` 校验，版本号请换成实际下载的版本。
 
 ## 三个数字分别怎么算
 

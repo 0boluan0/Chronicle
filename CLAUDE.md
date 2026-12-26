@@ -1,12 +1,12 @@
 # Chronicle Repository Guide
 
-Chronicle is a fully offline native macOS automatic work log. It converts local Activity Evidence into editable Work Blocks, then freezes user-confirmed ranges as immutable Review Snapshots. The encrypted Chronicle archive is authoritative; Markdown and CSV exports are optional, one way, and plaintext outside the archive.
+Chronicle is a fully offline native macOS automatic work log. Time overview calculates estimates directly from retained Activity Evidence, even without a review. The journal converts evidence into editable Work Blocks and freezes user-confirmed ranges as immutable Review Snapshots. The encrypted Chronicle archive is authoritative. Markdown and CSV exports are optional, one way, and plaintext outside the archive.
 
 ## Sources of truth
 
 Read these before changing product behavior:
 
-- [docs/product-constitution.md](docs/product-constitution.md) — binding product scope and five-page information architecture.
+- [docs/product-constitution.md](docs/product-constitution.md) — binding product scope and six-page information architecture.
 - [CONTEXT.md](CONTEXT.md) — canonical domain language.
 - [docs/adr/0001-separate-evidence-work-blocks-and-review-snapshots.md](docs/adr/0001-separate-evidence-work-blocks-and-review-snapshots.md) — evidence/review model.
 - [docs/adr/0002-local-archive-with-one-way-managed-markdown-export.md](docs/adr/0002-local-archive-with-one-way-managed-markdown-export.md) — archive and export ownership.
@@ -29,7 +29,7 @@ Run isolated unit tests through the repository wrapper:
 ./script/run_unit_tests.sh
 ```
 
-Run UI automation separately on a prepared macOS UI runner:
+Use disposable hosted Macs for UI automation. Run the scripts below only on a dedicated GUI runner.
 
 ```sh
 ./script/run_ui_smoke.sh all
@@ -54,12 +54,12 @@ The unit and UI wrappers enforce isolated Application Support and preferences st
 - `Chronicle/Services/Database` — SQLCipher keying, fail-closed archive opening, schema and cross-directory migrations, and domain persistence.
 - `Chronicle/Services/Tracking` — foreground-app, idle, and explicitly allowlisted window-title evidence.
 - `Chronicle/Services/Reports` — Markdown/CSV generation, managed blocks, coordinated writes, and export settings.
-- `Chronicle/Views` — menu-bar controller, Pending Review, Timeline, Notes, Insights, Export & Integrations, Settings, onboarding, and recovery UI.
+- `Chronicle/Views` — menu-bar controller, Time overview, Pending Review, Timeline, Notes, Insights, Export & Integrations, Settings, onboarding, and recovery UI.
 - `Chronicle/DesignSystem` — shared visual and interaction primitives.
 - `ChronicleTests` and `ChronicleUITests` — unit, migration, privacy, export, and bilingual runtime UI coverage.
 - `script` and `scripts` — verification, release policy, upgrade drill, and packaging entrypoints.
 
-The main window destinations are Pending Review, Timeline, Notes, Insights, and Export & Integrations. The menu-bar popover stays a light controller. Settings contains General, Privacy, Tags, and Support. `DashboardView` and some legacy filenames remain implementation names, not the current product taxonomy.
+The main window destinations are Time overview (default), Pending Review, Timeline, Notes, Insights, and Export & Integrations. The menu-bar popover stays a light controller. Settings contains General, Privacy, Tags, and Support. `DashboardView` and some legacy filenames remain implementation names, not the current product taxonomy.
 
 ## Non-negotiable implementation rules
 
@@ -76,4 +76,4 @@ The main window destinations are Pending Review, Timeline, Notes, Insights, and 
 
 ## Release boundary
 
-GitHub Releases is the public artifact source of truth. A dry-run DMG is not a public release. Stable publication requires the full bilingual UI gate, a selected reviewed source license, Developer ID signing, notarization, stapling, and public asset verification. Do not invent a license or mark release notes final without maintainer authorization and completed evidence.
+GitHub Releases is the public artifact source of truth. A dry-run DMG is not a public release. Follow the [stable release checklist](docs/stable-release-checklist.md). Use the full bilingual UI suite, the reviewed license, Developer ID signing and public asset verification. Report the actual notarization, stapling and Gatekeeper results. Keep the stricter [protected staging workflow](docs/protected-release-workflow.md) separate.
