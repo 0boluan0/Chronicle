@@ -594,6 +594,85 @@ extension TimeEstimateTests {
         }
     }
 
+    @MainActor
+    func testWelcomeExampleFitsBothWindowWidthsAndMatchesTheStudyTotal() throws {
+        let language = AppLanguageManager.shared
+        let saved = language.currentLanguage
+        defer { language.currentLanguage = saved }
+        XCTAssertEqual(WelcomeGuide.sample.reduce(0) { $0 + $1.seconds }, 3 * 3_600 + 40 * 60)
+        XCTAssertTrue(WelcomeGuide.sample.allSatisfy { $0.byKind.keys.allSatisfy(\.isLearning) })
+        for id in ["en", "zh-Hans"] {
+            language.currentLanguage = id
+            for size in [AppWindowMetrics.welcomeMinimum, AppWindowMetrics.welcomeDefault] {
+                let small = size.width < 800
+                let dark = (id == "en") != small
+                let rail = max(172, size.width / 4)
+                let inset = CGFloat(small ? 20 : 36)
+                let guide = WelcomeGuide()
+                    .padding(.horizontal, inset)
+                    .frame(width: size.width - rail)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .environment(\.locale, language.currentLocale)
+                XCTAssertLessThanOrEqual(NSHostingView(rootView: guide).fittingSize.height, small ? 620 : 457)
+                let view = HStack(spacing: 0) {
+                    WelcomeSidebar(selected: .constant(.value), visited: [.value],
+                                   focusTitle: "onboarding.v2.focus.value.title",
+                                   focusDetail: "onboarding.v2.focus.value.detail")
+                        .frame(width: rail)
+                    VStack(spacing: small ? 14 : 24) {
+                        WelcomeHeading(title: "onboarding.v2.value.title", summary: "onboarding.v2.value.summary",
+                                       compact: small)
+                            .padding(.horizontal, inset)
+                        ScrollView { guide }
+                    }
+                    .padding(.top, inset)
+                }
+                .frame(width: size.width, height: size.height)
+                .background(DesignSystem.Colors.paper)
+                .environment(\.colorScheme, dark ? .dark : .light)
+                .environment(\.locale, language.currentLocale)
+                try capture(view, name: "\(id)-welcome-\(Int(size.width))", dark: dark, width: size.width,
+                            heights: size.height...size.height)
+            }
+        }
+    }
+
+    @MainActor
+    func testJournalEmptyStatesFitNarrowColumnsInEachAppearance() throws {
+        let language = AppLanguageManager.shared
+        let saved = language.currentLanguage
+        defer { language.currentLanguage = saved }
+        let asset = try XCTUnwrap(NSImage(named: "Vignettes"))
+        XCTAssertEqual(asset.size.width, asset.size.height)
+        for id in ["en", "zh-Hans"] {
+            language.currentLanguage = id
+            for dark in [false, true] {
+                let page = Grid(horizontalSpacing: 22, verticalSpacing: 14) {
+                    GridRow {
+                        PagePlaceholder(title: "notes.library.empty", detail: "notes.library.empty_detail",
+                                        icon: "note.text", vignette: .notebook)
+                        PagePlaceholder(title: "timeline.work_blocks.empty", detail: "timeline.work_blocks.empty_detail",
+                                        icon: "clock", vignette: .watch)
+                    }
+                    GridRow {
+                        PagePlaceholder(title: "pending_review.empty.title", detail: "pending_review.empty.paused_detail",
+                                        icon: "pause.circle", tone: .warning, vignette: .postcards)
+                        PagePlaceholder(title: "insights.work_blocks.empty", detail: "insights.work_blocks.empty_detail",
+                                        icon: "chart.xyaxis.line", vignette: .telescope)
+                    }
+                }
+                .frame(width: 636)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(12)
+                .background(DesignSystem.Colors.paper)
+                .environment(\.colorScheme, dark ? .dark : .light)
+                .environment(\.locale, language.currentLocale)
+                try capture(page, name: "\(id)-empty-\(dark ? "dark" : "light")", dark: dark, width: 660,
+                            heights: 405...562)
+            }
+        }
+    }
+
     /// Render the real overview without ordering a window on screen or sending input.
     @MainActor
     func testTimeOverviewFitsNarrowAndWideWindowsInBothLanguages() throws {

@@ -75,7 +75,7 @@ struct DateNavigationHeader: View {
 
     private var titleText: some View {
         Text(title)
-            .font(DesignSystem.Typography.title)
+            .font(DesignSystem.Typography.pageTitle)
             .foregroundStyle(DesignSystem.Colors.primaryText)
             .accessibilityAddTraits(.isHeader)
             .lineLimit(2)

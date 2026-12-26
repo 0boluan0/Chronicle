@@ -57,7 +57,8 @@ struct WorkBlockInsightsView: View {
                         .frame(maxWidth: .infinity, minHeight: 260)
                     } else if !isLoading, summary.blockCount == 0 {
                         PagePlaceholder(title: "insights.work_blocks.empty",
-                                        detail: "insights.work_blocks.empty_detail", icon: "chart.xyaxis.line")
+                                        detail: "insights.work_blocks.empty_detail", icon: "chart.xyaxis.line",
+                                        vignette: .telescope)
                         .frame(maxWidth: .infinity, minHeight: 260)
                     } else {
                         metricGrid

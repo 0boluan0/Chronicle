@@ -1367,12 +1367,6 @@ struct ContentView: View {
     }
 }
 
-#Preview {
-    ContentView()
-        .environmentObject(AppState.shared)
-        .environmentObject(AppLanguageManager.shared)
-}
-
 private struct MenuActionStyle: ButtonStyle {
     var compact = false
     @Environment(\.isEnabled) private var enabled
@@ -1409,4 +1403,10 @@ private struct MenuActionStyle: ButtonStyle {
                 .onHover { hovered = $0 }
         }
     }
+}
+
+#Preview {
+    ContentView()
+        .environmentObject(AppState.shared)
+        .environmentObject(AppLanguageManager.shared)
 }

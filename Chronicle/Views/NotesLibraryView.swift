@@ -125,7 +125,8 @@ struct NotesLibraryView: View {
                         PagePlaceholder(
                             title: searchText.isEmpty ? "notes.library.empty" : "notes.library.no_results",
                             detail: searchText.isEmpty ? "notes.library.empty_detail" : "notes.library.no_results_detail",
-                            icon: searchText.isEmpty ? "note.text" : "magnifyingglass"
+                            icon: searchText.isEmpty ? "note.text" : "magnifyingglass",
+                            vignette: searchText.isEmpty ? .notebook : .telescope
                         )
                         .frame(minHeight: 240)
                     } else {

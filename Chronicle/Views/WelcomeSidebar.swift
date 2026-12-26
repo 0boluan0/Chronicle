@@ -12,9 +12,9 @@ struct WelcomeSidebar: View {
     var body: some View {
         GeometryReader { space in
             let compact = space.size.height < 550 || space.size.width < 208
-            let landscape: CGFloat = compact ? 0 : min(120, space.size.height * 0.18)
+            let landscape: CGFloat = compact ? 0 : min(170, space.size.height * 0.24, space.size.width * 0.57)
             ScrollView {
-                VStack(alignment: .leading, spacing: compact ? 14 : 24) {
+                VStack(alignment: .leading, spacing: compact ? 14 : 22) {
                     identity
                     VStack(alignment: .leading, spacing: compact ? 2 : 6) {
                         ForEach(Step.allCases) { step in
@@ -28,7 +28,7 @@ struct WelcomeSidebar: View {
                             .font(.body.weight(.semibold))
                         Text(LocalizedStringKey(focusDetail))
                             .font(DesignSystem.Typography.caption)
-                            .foregroundStyle(.white.opacity(0.81))
+                            .foregroundStyle(DesignSystem.Colors.secondaryText)
                             .lineSpacing(3)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -46,26 +46,30 @@ struct WelcomeSidebar: View {
                 }
                 .padding(.horizontal, compact ? 10 : 16)
                 .padding(.top, compact ? 18 : 32)
-                .padding(.bottom, landscape + (compact ? 18 : 8))
+                .padding(.bottom, landscape + (compact ? 18 : 3))
                 .frame(maxWidth: .infinity, minHeight: space.size.height, alignment: .topLeading)
                 .background(alignment: .bottom) {
                     if !compact {
-                        DawnIllustration(bleedsToEdge: true)
-                            .frame(height: landscape)
-                            .offset(x: -4, y: 5)
+                        Image("Lake")
+                            .resizable()
+                            .interpolation(.high)
+                            .frame(width: landscape * 3, height: landscape)
+                            .frame(width: space.size.width, alignment: .trailing)
+                            .clipped()
+                            .mask {
+                                LinearGradient(stops: [
+                                    .init(color: .clear, location: 0),
+                                    .init(color: .white, location: 0.32)
+                                ], startPoint: .top, endPoint: .bottom)
+                            }
+                            .accessibilityHidden(true)
+                            .allowsHitTesting(false)
                     }
                 }
             }
-            .foregroundStyle(.white)
         }
-        .background(
-            LinearGradient(
-                colors: [Color(red: 0.061, green: 0.106, blue: 0.209),
-                         Color(red: 0.135, green: 0.23, blue: 0.411),
-                         Color(red: 0.211, green: 0.359, blue: 0.603)],
-                startPoint: .topLeading, endPoint: .bottomTrailing
-            )
-        )
+        .foregroundStyle(DesignSystem.Colors.primaryText)
+        .background(LakeScene.sky)
     }
 
     private var identity: some View {
@@ -75,10 +79,10 @@ struct WelcomeSidebar: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text("app.name")
-                    .font(.system(size: 17, weight: .semibold, design: .rounded))
+                    .font(DesignSystem.Typography.wordmark)
                 Text("onboarding.v2.rail.subtitle")
                     .font(DesignSystem.Typography.caption)
-                    .foregroundStyle(.white.opacity(0.77))
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
             }
         }
         .padding(.leading, 5)
@@ -97,27 +101,27 @@ struct WelcomeSidebar: View {
             HStack(spacing: 10) {
                 ZStack {
                     if active {
-                        Circle().fill(.white)
+                        Circle().fill(DesignSystem.Colors.primaryText)
                     } else {
-                        Circle().strokeBorder(.white.opacity(0.5))
+                        Circle().strokeBorder(DesignSystem.Colors.secondaryText.opacity(0.55))
                     }
                     Text(verbatim: "\(number)")
                         .font(.system(size: 12, weight: .semibold, design: .rounded))
-                        .foregroundStyle(active ? Color(red: 0.075, green: 0.138, blue: 0.27) : .white)
+                        .foregroundStyle(active ? LakeScene.sky : DesignSystem.Colors.secondaryText)
                 }
                 .frame(width: 22, height: 22)
                 Text(verbatim: title)
                     .font(.system(size: 13, weight: active ? .semibold : .regular))
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                    .foregroundStyle(.white.opacity(active ? 1 : 0.86))
+                    .foregroundStyle(active ? DesignSystem.Colors.primaryText : DesignSystem.Colors.secondaryText)
                 Spacer(minLength: 0)
                 if state == .viewed {
-                    Image(systemName: "eye").font(.caption).foregroundStyle(.white.opacity(0.72))
+                    Image(systemName: "eye").font(.caption).foregroundStyle(DesignSystem.Colors.secondaryText)
                 }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 10)
-            .background(Color.white.opacity(active ? 0.14 : hovered == step ? 0.08 : 0),
+            .background(DesignSystem.Colors.primaryText.opacity(active ? 0.09 : hovered == step ? 0.05 : 0),
                         in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .contentShape(Rectangle())
         }
@@ -138,6 +142,6 @@ struct WelcomeSidebar: View {
             Text(key).fixedSize(horizontal: false, vertical: true)
         }
         .font(DesignSystem.Typography.caption)
-        .foregroundStyle(.white.opacity(0.86))
+        .foregroundStyle(DesignSystem.Colors.secondaryText)
     }
 }

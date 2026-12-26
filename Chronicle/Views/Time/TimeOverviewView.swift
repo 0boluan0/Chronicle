@@ -171,7 +171,7 @@ struct TimeOverviewView: View {
     private var emptyCopy: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("time.empty")
-                .font(DesignSystem.Typography.title)
+                .font(DesignSystem.Typography.pageTitle)
                 .foregroundStyle(DesignSystem.Colors.primaryText)
                 .accessibilityAddTraits(.isHeader)
             Text(showingCurrentPeriod && appState.captureRuntimePresentationState == .recording

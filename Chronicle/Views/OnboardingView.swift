@@ -255,9 +255,6 @@ struct OnboardingView: View {
     private var privacyContent: some View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.lg) {
             VStack(alignment: .leading, spacing: 15) {
-                Text("onboarding.v2.privacy.default.title")
-                    .font(DesignSystem.Typography.panelTitle)
-                    .accessibilityAddTraits(.isHeader)
                 VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
                     Button {
                         allowedAppSelectionState.invalidatePendingResult()
@@ -276,7 +273,7 @@ struct OnboardingView: View {
                             }
                             Spacer(minLength: 0)
                             StatusPill(
-                                L("onboarding.v2.recommended"),
+                                L(usesWindowTitles ? "onboarding.v2.privacy.app_only.choose" : "onboarding.v2.accessibility.selected"),
                                 systemImage: usesWindowTitles ? nil : "checkmark",
                                 tone: usesWindowTitles ? .neutral : .success
                             )
@@ -285,7 +282,7 @@ struct OnboardingView: View {
                         .padding(.vertical, 10)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(SubtleButtonStyle())
                     .accessibilityValue(
                         L(
                             usesWindowTitles
@@ -346,6 +343,7 @@ struct OnboardingView: View {
             }
 
             windowTitleStorageSummary
+                .padding(.leading, 48)
 
             if allowedWindowTitleApps.isEmpty {
                 Text("onboarding.v2.privacy.titles.empty")
@@ -532,7 +530,9 @@ struct OnboardingView: View {
                         Text("preferences.setup.launch.detail")
                             .font(DesignSystem.Typography.caption)
                             .foregroundStyle(DesignSystem.Colors.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .toggleStyle(.switch)

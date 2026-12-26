@@ -336,7 +336,8 @@ struct ExportIntegrationsView: View {
                     .frame(minHeight: 160)
                 } else if snapshots.isEmpty {
                     PagePlaceholder(title: "integrations.snapshots.empty",
-                                    detail: "integrations.snapshots.empty_detail", icon: "checkmark.seal")
+                                    detail: "integrations.snapshots.empty_detail", icon: "checkmark.seal",
+                                    vignette: .postcards, compact: true)
                         .frame(minHeight: 142)
                 } else {
                     StatusBannerView(

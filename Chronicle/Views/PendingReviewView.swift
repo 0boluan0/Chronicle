@@ -944,7 +944,8 @@ struct PendingReviewView: View {
                 PagePlaceholder(title: LocalizedStringKey(emptyCaptureTitleKey),
                                 detail: LocalizedStringKey(emptyCaptureDetailKey),
                                 icon: emptyCaptureSystemImage,
-                                tone: emptyCaptureMode == .captureFailed ? .critical : emptyCaptureMode == .paused ? .warning : .info)
+                                tone: emptyCaptureMode == .captureFailed ? .critical : emptyCaptureMode == .paused ? .warning : .info,
+                                vignette: emptyCaptureMode == .captureFailed ? nil : .postcards)
                 HStack(spacing: 12) {
                     if emptyCaptureMode == .captureFailed {
                         Button {

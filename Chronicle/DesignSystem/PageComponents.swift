@@ -43,7 +43,7 @@ struct PageHeading: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
-                .font(DesignSystem.Typography.title)
+                .font(DesignSystem.Typography.pageTitle)
                 .foregroundStyle(DesignSystem.Colors.primaryText)
                 .accessibilityAddTraits(.isHeader)
             Text(detail)
@@ -104,25 +104,65 @@ struct AdaptiveRow: Layout {
     }
 }
 
+/// Each illustration has a clear margin inside its own quarter of the asset.
+/// Clip before drawing so the surrounding paper follows the window appearance.
+enum JournalVignette: CaseIterable {
+    case notebook, watch, postcards, telescope
+
+    private var corner: Alignment {
+        switch self {
+        case .notebook: .topLeading
+        case .watch: .topTrailing
+        case .postcards: .bottomLeading
+        case .telescope: .bottomTrailing
+        }
+    }
+
+    func image(side: CGFloat) -> some View {
+        Image("Vignettes")
+            .resizable()
+            .interpolation(.high)
+            .frame(width: 2 * side, height: 2 * side)
+            .frame(width: side, height: side, alignment: corner)
+            .clipped()
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+    }
+}
+
 struct PagePlaceholder: View {
     let title: LocalizedStringKey
     let detail: LocalizedStringKey
     let icon: String
     var tone: DesignSystem.StatusTone = .info
+    var vignette: JournalVignette?
+    var compact = false
 
     var body: some View {
-        VStack(spacing: 9) {
-            Image(systemName: icon)
-                .font(.system(size: 25, weight: .medium))
-                .foregroundStyle(tone.color)
-                .frame(width: 56, height: 56)
-                .background(tone.color.opacity(0.085), in: Circle())
-                .padding(.bottom, 4)
-                .accessibilityHidden(true)
-            Text(title)
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(DesignSystem.Colors.primaryText)
-                .accessibilityAddTraits(.isHeader)
+        VStack(spacing: compact ? 6 : 9) {
+            if let vignette {
+                vignette.image(side: compact ? 76 : 112)
+            } else {
+                Image(systemName: icon)
+                    .font(.system(size: 25, weight: .medium))
+                    .foregroundStyle(tone.color)
+                    .frame(width: 56, height: 56)
+                    .background(tone.color.opacity(0.085), in: Circle())
+                    .padding(.bottom, 4)
+                    .accessibilityHidden(true)
+            }
+            HStack(spacing: 7) {
+                if vignette != nil && tone == .warning {
+                    Image(systemName: icon)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(tone.color)
+                        .accessibilityHidden(true)
+                }
+                Text(title)
+                    .font(.system(size: compact ? 17 : 20, weight: .semibold, design: .serif))
+                    .foregroundStyle(DesignSystem.Colors.primaryText)
+                    .accessibilityAddTraits(.isHeader)
+            }
             Text(detail)
                 .font(.body)
                 .lineSpacing(3)

@@ -166,33 +166,43 @@ struct TimeSubjectList: View {
 
     private func subject(_ item: SubjectTotal) -> some View {
         Button { open(item.subject) } label: {
-            VStack(spacing: 6) {
-                HStack(spacing: 8) {
-                    Text(TimeText.subject(item.subject)).lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: 0)
-                    Text(TimeText.duration(item.seconds, compact: true))
-                        .font(.system(size: 13, weight: .medium))
-                        .monospacedDigit().fixedSize()
-                }
-                GeometryReader { geo in
-                    Capsule().fill(DesignSystem.Colors.hairline.opacity(0.76))
-                        .overlay(alignment: .leading) {
-                            HStack(spacing: 0) {
-                                ForEach(TimeKind.allCases.filter(\.isInvested)) { kind in
-                                    let seconds = item.byKind[kind, default: 0]
-                                    if seconds > 0 {
-                                        TimeKindFill(kind: kind)
-                                            .frame(width: geo.size.width * CGFloat(seconds) / CGFloat(max(data.invested, 1)))
-                                    }
-                                }
-                            }
-                            .clipShape(Capsule())
-                        }
-                }.frame(height: 4)
-            }.contentShape(Rectangle())
+            SubjectMeasure(item: item, total: data.invested)
         }
         .buttonStyle(SubtleButtonStyle())
         .help(TimeText.subject(item.subject))
         .accessibilityIdentifier("time.subject")
+    }
+}
+
+/// A labelled share of the total, also used in the static first-run example.
+struct SubjectMeasure: View {
+    let item: SubjectTotal
+    let total: Int64
+
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 8) {
+                Text(TimeText.subject(item.subject)).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 0)
+                Text(TimeText.duration(item.seconds, compact: true))
+                    .font(.system(size: 13, weight: .medium))
+                    .monospacedDigit().fixedSize()
+            }
+            GeometryReader { geo in
+                Capsule().fill(DesignSystem.Colors.hairline.opacity(0.76))
+                    .overlay(alignment: .leading) {
+                        HStack(spacing: 0) {
+                            ForEach(TimeKind.allCases.filter(\.isInvested)) { kind in
+                                let seconds = item.byKind[kind, default: 0]
+                                if seconds > 0 {
+                                    TimeKindFill(kind: kind)
+                                        .frame(width: geo.size.width * CGFloat(seconds) / CGFloat(max(total, 1)))
+                                }
+                            }
+                        }
+                        .clipShape(Capsule())
+                    }
+            }.frame(height: 4)
+        }.contentShape(Rectangle())
     }
 }

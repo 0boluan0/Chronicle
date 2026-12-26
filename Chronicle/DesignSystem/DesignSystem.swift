@@ -25,12 +25,6 @@ enum DesignSystem {
             })
         }
 
-        static let horizon = LinearGradient(
-            colors: [Color(red: 0.062, green: 0.108, blue: 0.218),
-                     Color(red: 0.162, green: 0.288, blue: 0.515)],
-            startPoint: .leading, endPoint: .trailing
-        )
-
         static let background = adaptive(0xF5F6F9, 0x17191F)
         static let paper = adaptive(0xFFFFFF, 0x1C1F26)
         static let cardBackground = adaptive(0xFFFFFF, 0x22252E)
@@ -48,6 +42,7 @@ enum DesignSystem {
     }
 
     enum Typography {
+        static let pageTitle = Font.system(size: 24, weight: .semibold, design: .serif)
         static let wordmark = Font.system(size: 18, weight: .bold, design: .serif)
         static let title = Font.system(size: 21, weight: .semibold)
         static let sectionHeader = Font.system(size: 14, weight: .semibold)
@@ -523,7 +518,8 @@ struct MetricValueView: View {
             }
 
             Text(value)
-                .font(.system(size: 18, weight: .semibold, design: .rounded))
+                .font(value.contains(where: \.isNumber) ?
+                      .system(size: 22, weight: .medium, design: .serif) : .system(size: 18, weight: .semibold))
                 .foregroundColor(DesignSystem.Colors.primaryText)
                 .monospacedDigit()
                 .lineLimit(2)

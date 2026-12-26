@@ -30,7 +30,7 @@ struct TimeOverviewHeader: View {
     private var dateButton: some View {
         Button { calendarShown.toggle() } label: {
             HStack(spacing: 7) {
-                Text(dateHeading).font(.system(size: 19, weight: .semibold)).foregroundStyle(DesignSystem.Colors.primaryText).fixedSize()
+                Text(dateHeading).font(.system(size: 21, weight: .semibold, design: .serif)).foregroundStyle(DesignSystem.Colors.primaryText).fixedSize()
                 Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(DesignSystem.Colors.secondaryText)
             }
         }

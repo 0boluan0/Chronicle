@@ -74,7 +74,7 @@ struct WorkBlockTimelineView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if filteredEntries.isEmpty {
                 PagePlaceholder(title: "timeline.work_blocks.empty",
-                                detail: "timeline.work_blocks.empty_detail", icon: "clock")
+                                detail: "timeline.work_blocks.empty_detail", icon: "clock", vignette: .watch)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollViewReader { proxy in
