@@ -4784,6 +4784,39 @@ final class ChronicleTests: XCTestCase {
         XCTAssertTrue(topApps.allSatisfy { $0.name != "Idle" })
     }
 
+    func testPopoverCanChainSummaryTagsAndAppsAcrossColdAndWarmCaches() throws {
+        let db = makeTestDatabase("popover-chained-summary")
+        _ = try awaitResult("insert popover fixture") { done in
+            db.insertActivity(start: 1_000, end: 1_060, appName: "Reader", windowTitle: nil,
+                              isIdle: false, tagId: nil, completion: done)
+        }.get()
+        let service = AggregationService.makeTestInstance(database: db)
+        // Each callback immediately asks for the next value, just as the popover
+        // does for a nonempty day. Do not hop queues between the reads here.
+        for pass in 1...2 {
+            let finished = expectation(description: "chained popover reads \(pass)")
+            service.computeSummary(rangeStart: 1_000, rangeEnd: 1_100, filters: .default) { current in
+                XCTAssertEqual(try? current.get().activeSeconds, 60)
+                service.computeSummary(rangeStart: 900, rangeEnd: 1_000, filters: .default) { previous in
+                    XCTAssertEqual(try? previous.get().activeSeconds, 0)
+                    service.computeTopTags(rangeStart: 1_000, rangeEnd: 1_100, filters: .default,
+                                           limit: 5, includeIdle: false) { tags in
+                        XCTAssertEqual(try? tags.get().first?.durationSeconds, 60)
+                        service.computeTopApps(rangeStart: 1_000, rangeEnd: 1_100, filters: .default,
+                                               limit: 1, includeIdle: false) { apps in
+                            XCTAssertEqual(try? apps.get().first?.name, "Reader")
+                            service.computeSummary(rangeStart: 1_000, rangeEnd: 1_100, filters: .default) { cached in
+                                XCTAssertEqual(try? cached.get(), try? current.get())
+                                finished.fulfill()
+                            }
+                        }
+                    }
+                }
+            }
+            wait(for: [finished], timeout: 5)
+        }
+    }
+
     func testAggregationCacheSupportsConcurrentReadsAndInvalidation() {
         let db = makeTestDatabase("aggregation-concurrency")
         let inserted = expectation(description: "insert activity for concurrent aggregation")

@@ -181,7 +181,7 @@ final class AggregationService {
         let startTime = Date()
         let key = CacheKey(rangeStart: rangeStart, rangeEnd: rangeEnd, filters: filters, limit: nil)
         if let cached = queue.sync(execute: { cachedValue(from: summaryCache, key: key) }) {
-            completion(.success(cached))
+            Self.deliver(.success(cached), to: completion)
             return
         }
         let perfToken = RuntimePerformanceMonitor.shared.beginAggregation()
@@ -230,7 +230,7 @@ final class AggregationService {
                 RuntimePerformanceMonitor.shared.endAggregation(perfToken)
             }
             if let firstError {
-                completion(.failure(firstError))
+                Self.deliver(.failure(firstError), to: completion)
                 return
             }
 
@@ -260,7 +260,7 @@ final class AggregationService {
                 markerSessionsCount: self.applyMarkerSpanFilters(markerSpans, filters: filters).count
             )
             self.summaryCache[key] = self.cacheEntry(summary)
-            completion(.success(summary))
+            Self.deliver(.success(summary), to: completion)
 #if DEBUG
             self.logIfSlow("summary", startTime: startTime, thresholdMs: 250)
 #endif
@@ -278,7 +278,7 @@ final class AggregationService {
         let startTime = Date()
         let key = CacheKey(rangeStart: rangeStart, rangeEnd: rangeEnd, filters: filters, limit: limit, includeIdle: includeIdle)
         if let cached = queue.sync(execute: { cachedValue(from: topAppsCache, key: key) }) {
-            completion(.success(cached))
+            Self.deliver(.success(cached), to: completion)
             return
         }
         let perfToken = RuntimePerformanceMonitor.shared.beginAggregation()
@@ -287,7 +287,7 @@ final class AggregationService {
             switch result {
             case .failure(let error):
                 RuntimePerformanceMonitor.shared.endAggregation(perfToken)
-                completion(.failure(error))
+                Self.deliver(.failure(error), to: completion)
             case .success(let rows):
                 self.queue.async {
                     defer {
@@ -353,7 +353,7 @@ final class AggregationService {
                         }
 
                     self.topAppsCache[key] = self.cacheEntry(items)
-                    completion(.success(items))
+                    Self.deliver(.success(items), to: completion)
 #if DEBUG
                     self.logIfSlow("top_apps", startTime: startTime, thresholdMs: 300)
 #endif
@@ -373,7 +373,7 @@ final class AggregationService {
         let startTime = Date()
         let key = CacheKey(rangeStart: rangeStart, rangeEnd: rangeEnd, filters: filters, limit: limit, includeIdle: includeIdle)
         if let cached = queue.sync(execute: { cachedValue(from: topTagsCache, key: key) }) {
-            completion(.success(cached))
+            Self.deliver(.success(cached), to: completion)
             return
         }
         let perfToken = RuntimePerformanceMonitor.shared.beginAggregation()
@@ -410,7 +410,7 @@ final class AggregationService {
                 RuntimePerformanceMonitor.shared.endAggregation(perfToken)
             }
             if let firstError {
-                completion(.failure(firstError))
+                Self.deliver(.failure(firstError), to: completion)
                 return
             }
 
@@ -493,7 +493,7 @@ final class AggregationService {
                 }
 
             self.topTagsCache[key] = self.cacheEntry(items)
-            completion(.success(items))
+            Self.deliver(.success(items), to: completion)
 #if DEBUG
             self.logIfSlow("top_tags", startTime: startTime, thresholdMs: 300)
 #endif
@@ -563,7 +563,7 @@ final class AggregationService {
                 RuntimePerformanceMonitor.shared.endAggregation(perfToken)
             }
             if let firstError {
-                completion(.failure(firstError))
+                Self.deliver(.failure(firstError), to: completion)
                 return
             }
 
@@ -635,11 +635,21 @@ final class AggregationService {
                 )
             }
 
-            completion(.success((rows, dayLabels, dayStarts, daySeconds)))
+            Self.deliver(.success((rows, dayLabels, dayStarts, daySeconds)), to: completion)
         }
     }
 
     // MARK: - Helpers
+
+    // A consumer can immediately ask for another summary, tag or app list.
+    // Never invoke user code on the serial queue that protects the caches.
+    // Use the same asynchronous delivery for cache hits, misses and errors.
+    private static func deliver<Value>(
+        _ result: Result<Value, Error>,
+        to completion: @escaping (Result<Value, Error>) -> Void
+    ) {
+        DispatchQueue.global(qos: .userInitiated).async { completion(result) }
+    }
 
     private nonisolated struct Bucket: Hashable {
         var id: String

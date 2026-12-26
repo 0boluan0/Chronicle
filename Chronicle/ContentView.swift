@@ -331,6 +331,9 @@ struct ContentView: View {
         }
         .buttonStyle(.plain)
         .help("time.open")
+        .accessibilityLabel(Text(verbatim: timeLoader.value.map {
+            "\(L("time.popover")), \(TimeText.duration($0.learning))"
+        } ?? L("time.open")))
         .accessibilityIdentifier("popover.time")
     }
 
@@ -1189,13 +1192,16 @@ struct ContentView: View {
                     return
                 }
 
-                loadTodaySnapshotDetails(
-                    sequence: sequence,
-                    summary: summary,
-                    todayBounds: todayBounds,
-                    yesterdayBounds: yesterdayBounds,
-                    filters: filters
-                )
+                DispatchQueue.main.async {
+                    guard sequence == todayRefreshSequence else { return }
+                    loadTodaySnapshotDetails(
+                        sequence: sequence,
+                        summary: summary,
+                        todayBounds: todayBounds,
+                        yesterdayBounds: yesterdayBounds,
+                        filters: filters
+                    )
+                }
             }
         }
     }

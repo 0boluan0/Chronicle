@@ -446,6 +446,14 @@ final class ChronicleUITests: XCTestCase {
         app.terminate()
         XCTAssertTrue(waitUntil(timeout: 5) { app.state == .notRunning })
 
+        // A nonempty day exercises the chained summary → previous day →
+        // top tag → top app queries. An empty archive takes a shorter path.
+        let midnight = Int64(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970)
+        try executeFixtureSQL("""
+            INSERT INTO Activities(start_time, end_time, app_name, bundle_id, window_title, is_idle)
+            VALUES (\(midnight), \(midnight + 600), 'Reader', 'com.example.reader', 'ST447 Lecture', 0);
+            """, in: workspace.appSupportRoot.appendingPathComponent("activity.sqlite"))
+
         app = makeApp(
             route: "popover",
             language: surfaceLanguage,
@@ -455,6 +463,12 @@ final class ChronicleUITests: XCTestCase {
         )
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["popover.controller"].waitForExistence(timeout: 10))
+        let topContext = app.descendants(matching: .any)["popover.todaySummary.topContext"]
+        XCTAssertTrue(topContext.waitForExistence(timeout: 10))
+        XCTAssertTrue(accessibilityText(topContext).contains("Reader"), accessibilityText(topContext))
+        let expectedStudy = surfaceLabel(english: "10m", simplifiedChinese: "10 分")
+        let studyToday = app.buttons["popover.time"]
+        XCTAssertTrue(waitUntil(timeout: 5) { studyToday.label.contains(expectedStudy) }, studyToday.label)
         let populatedOpenPendingReview = app.buttons["popover.openPendingReview"]
         XCTAssertTrue(populatedOpenPendingReview.waitForExistence(timeout: 5))
         XCTAssertTrue(populatedOpenPendingReview.isHittable, "Pending Review must be prominent when work is waiting.")
