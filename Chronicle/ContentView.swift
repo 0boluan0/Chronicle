@@ -143,8 +143,11 @@ struct ContentView: View {
                 // Keep capture and review reachable even when media or a
                 // keep-active rule adds an explanation to the popover.
                 quickActions
+                    .padding(.bottom, 3)
+                Divider()
                 pendingReviewCard
                 idleSuppressionCard
+                Divider()
                 todaySummaryCard
             }
             .padding(DesignSystem.Spacing.lg)
@@ -159,7 +162,8 @@ struct ContentView: View {
             maxHeight: .infinity,
             alignment: .topLeading
         )
-        .background(DesignSystem.Colors.background)
+        .foregroundStyle(DesignSystem.Colors.primaryText)
+        .background(DesignSystem.Colors.paper)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("popover.controller")
         .confirmationDialog(
@@ -216,12 +220,12 @@ struct ContentView: View {
 
     private var header: some View {
         HStack(spacing: DesignSystem.Spacing.sm) {
-            Image(systemName: "clock.badge.checkmark")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(DesignSystem.Colors.accentSkyBlue)
-
+            Image(nsImage: NSApplication.shared.applicationIconImage)
+                .resizable().scaledToFit()
+                .frame(width: 26, height: 26)
+                .accessibilityHidden(true)
             Text("app.name")
-                .font(.headline.weight(.semibold))
+                .font(.system(size: 16, weight: .semibold, design: .rounded))
 
             Spacer(minLength: DesignSystem.Spacing.sm)
 
@@ -249,7 +253,9 @@ struct ContentView: View {
                 AppWindowRouter.shared.open(.settings())
             } label: {
                 Image(systemName: "gearshape")
-                    .frame(width: 18, height: 18)
+                    .font(.system(size: 15))
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
+                    .frame(width: 22, height: 22)
             }
             .buttonStyle(.plain)
             .help(L("menu.preferences"))
@@ -310,22 +316,7 @@ struct ContentView: View {
         Button {
             AppWindowRouter.shared.openDashboard(destination: .time)
         } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "chart.bar.fill").font(.title3).foregroundStyle(.indigo)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("time.popover").font(.callout).foregroundStyle(.secondary)
-                    if let value = timeLoader.value {
-                        Text(TimeText.duration(value.learning)).font(.title3.bold()).monospacedDigit()
-                    } else {
-                        Text("time.open").fontWeight(.medium)
-                    }
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
-            }
-            .padding(12)
-            .background(Color.indigo.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
-            .contentShape(Rectangle())
+            MenuStudySummary(learning: timeLoader.value?.learning)
         }
         .buttonStyle(.plain)
         .help("time.open")
@@ -336,132 +327,128 @@ struct ContentView: View {
     }
 
     private var trackingCard: some View {
-        RowSurface(tone: trackingStatusTone) {
-            HStack(spacing: DesignSystem.Spacing.md) {
-                IconWell(
-                    systemImage: trackingStatusIconName,
-                    tone: trackingStatusTone,
-                    accessibilityLabel: trackingStatusText
-                )
+        HStack(spacing: 10) {
+            IconWell(systemImage: "macwindow", accessibilityLabel: trackingStatusText)
 
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("popover.controller.current_app")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("popover.controller.current_app")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
 
-                    Text(currentAppName)
-                        .font(.body.weight(.semibold))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .accessibilityIdentifier("popover.currentApp")
-
-                    if captureRuntimeState == .captureSaveFailed {
-                        Text("popover.tracking.capture_failed_detail")
-                            .font(.caption)
-                            .foregroundStyle(DesignSystem.StatusTone.critical.color)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityIdentifier("popover.captureSaveFailure.detail")
-                    }
-                }
-                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                Text(currentAppName)
+                    .font(.body.weight(.semibold))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .accessibilityIdentifier("popover.currentApp")
 
                 if captureRuntimeState == .captureSaveFailed {
-                    Button(action: openCaptureHealth) {
-                        Label("popover.tracking.open_health", systemImage: "stethoscope")
-                            .labelStyle(.iconOnly)
-                            .frame(width: 18, height: 18)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(DesignSystem.StatusTone.critical.color)
-                    .help(L("popover.tracking.open_health"))
-                    .accessibilityLabel(L("popover.tracking.open_health"))
-                    .accessibilityIdentifier("popover.captureHealth")
+                    Text("popover.tracking.capture_failed_detail")
+                        .font(.caption)
+                        .foregroundStyle(DesignSystem.StatusTone.critical.color)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("popover.captureSaveFailure.detail")
                 }
-
-                Button {
-                    toggleTracking()
-                } label: {
-                    Label(
-                        appState.trackingPaused ? L("menu.resume_tracking") : L("menu.pause_tracking"),
-                        systemImage: appState.trackingPaused ? "play.fill" : "pause.fill"
-                    )
-                    .labelStyle(.iconOnly)
-                    .frame(width: 18, height: 18)
-                }
-                .buttonStyle(.bordered)
-                .help(appState.trackingPaused ? L("menu.resume_tracking") : L("menu.pause_tracking"))
-                .accessibilityLabel(appState.trackingPaused ? L("menu.resume_tracking") : L("menu.pause_tracking"))
-                .accessibilityIdentifier("popover.toggleTracking")
-                .disabled(!runtimeCaptureAvailable)
             }
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+
+            if captureRuntimeState == .captureSaveFailed {
+                Button(action: openCaptureHealth) {
+                    Label("popover.tracking.open_health", systemImage: "stethoscope")
+                        .labelStyle(.iconOnly)
+                        .frame(width: 18, height: 18)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(DesignSystem.StatusTone.critical.color)
+                .help(L("popover.tracking.open_health"))
+                .accessibilityLabel(L("popover.tracking.open_health"))
+                .accessibilityIdentifier("popover.captureHealth")
+            }
+
+            Button {
+                toggleTracking()
+            } label: {
+                Label(
+                    appState.trackingPaused ? L("menu.resume_tracking") : L("menu.pause_tracking"),
+                    systemImage: appState.trackingPaused ? "play.fill" : "pause.fill"
+                )
+                .labelStyle(.iconOnly)
+                .frame(width: 18, height: 18)
+            }
+            .buttonStyle(.bordered)
+            .help(appState.trackingPaused ? L("menu.resume_tracking") : L("menu.pause_tracking"))
+            .accessibilityLabel(appState.trackingPaused ? L("menu.resume_tracking") : L("menu.pause_tracking"))
+            .accessibilityIdentifier("popover.toggleTracking")
+            .disabled(!runtimeCaptureAvailable)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("popover.tracking")
     }
 
     private var todaySummaryCard: some View {
-        RowSurface(tone: todaySnapshotError == nil ? .neutral : .warning) {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                HStack(spacing: DesignSystem.Spacing.sm) {
-                    Label("popover.daily_snapshot.title", systemImage: "chart.bar.xaxis")
-                        .font(.body.weight(.semibold))
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: DesignSystem.Spacing.sm) {
+                Text("popover.daily_snapshot.title")
+                    .font(DesignSystem.Typography.sectionHeader)
+                    .accessibilityAddTraits(.isHeader)
 
-                    Spacer(minLength: DesignSystem.Spacing.sm)
+                Spacer(minLength: DesignSystem.Spacing.sm)
 
-                    if isLoadingTodaySnapshot {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .accessibilityLabel(L("popover.daily_snapshot.refreshing.title"))
-                    } else if todaySnapshotError != nil {
-                        Button {
-                            refreshTodaySnapshot()
-                        } label: {
-                            Image(systemName: "arrow.clockwise")
-                        }
-                        .buttonStyle(.plain)
-                        .help(L("actions.retry"))
-                        .accessibilityLabel(L("actions.retry"))
-                        .accessibilityIdentifier("popover.todaySummary.retry")
-                        .disabled(!appState.archiveReady)
-                    }
-
+                if isLoadingTodaySnapshot {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .accessibilityLabel(L("popover.daily_snapshot.refreshing.title"))
+                } else if todaySnapshotError != nil {
                     Button {
-                        AppWindowRouter.shared.openDashboard(destination: .timeline)
+                        refreshTodaySnapshot()
                     } label: {
-                        Image(systemName: "arrow.right.circle")
+                        Image(systemName: "arrow.clockwise")
                     }
                     .buttonStyle(.plain)
-                    .help(L("popover.action.review_timeline"))
-                    .accessibilityLabel(L("popover.action.review_timeline"))
-                    .accessibilityIdentifier("popover.todaySummary.openTimeline")
+                    .help(L("actions.retry"))
+                    .accessibilityLabel(L("actions.retry"))
+                    .accessibilityIdentifier("popover.todaySummary.retry")
+                    .disabled(!appState.archiveReady)
                 }
 
-                if let snapshot = todaySnapshot {
-                    snapshotMetrics(snapshot)
-                    snapshotComparison(snapshot.comparison)
+                Button {
+                    AppWindowRouter.shared.openDashboard(destination: .timeline)
+                } label: {
+                    Image(systemName: "arrow.right.circle")
+                        .font(.system(size: 15))
+                        .foregroundStyle(DesignSystem.Colors.accentSkyBlue)
+                        .frame(width: 22, height: 20)
+                }
+                .buttonStyle(.plain)
+                .help(L("popover.action.review_timeline"))
+                .accessibilityLabel(L("popover.action.review_timeline"))
+                .accessibilityIdentifier("popover.todaySummary.openTimeline")
+            }
 
-                    if let todaySnapshotError {
-                        Label(todaySnapshotError, systemImage: "exclamationmark.triangle")
-                            .font(.caption)
-                            .foregroundStyle(DesignSystem.StatusTone.warning.color)
-                            .lineLimit(2)
-                    }
-                } else if isLoadingTodaySnapshot {
-                    Text("popover.daily_snapshot.refreshing.detail")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else if let todaySnapshotError {
-                    Text(todaySnapshotError)
+            if let snapshot = todaySnapshot {
+                snapshotMetrics(snapshot)
+                snapshotComparison(snapshot.comparison)
+
+                if let todaySnapshotError {
+                    Label(todaySnapshotError, systemImage: "exclamationmark.triangle")
                         .font(.caption)
                         .foregroundStyle(DesignSystem.StatusTone.warning.color)
                         .lineLimit(2)
                 }
-
-                Divider()
-
-                dailyLogStatusRow
+            } else if isLoadingTodaySnapshot {
+                Text("popover.daily_snapshot.refreshing.detail")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if let todaySnapshotError {
+                Text(todaySnapshotError)
+                    .font(.caption)
+                    .foregroundStyle(DesignSystem.StatusTone.warning.color)
+                    .lineLimit(2)
             }
+
+            Divider()
+
+            dailyLogStatusRow
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("popover.todaySummary")
@@ -470,7 +457,7 @@ struct ContentView: View {
     @ViewBuilder
     private var idleSuppressionCard: some View {
         if shouldShowIdleSuppressionCard {
-            RowSurface(tone: .info, isSelected: true) {
+            RowSurface(tone: .info) {
                 VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
                     HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
                         IconWell(
@@ -646,11 +633,11 @@ struct ContentView: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(LocalizedStringKey(title))
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+                .font(DesignSystem.Typography.caption)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
             Text(value)
-                .font(.caption.weight(.semibold))
-                .lineLimit(1)
+                .font(.system(size: 14, weight: .semibold, design: .rounded)).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.78)
                 .truncationMode(.tail)
                 .help(value)
         }
@@ -705,11 +692,11 @@ struct ContentView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text("popover.daily_log.title")
-                    .font(.caption.weight(.semibold))
+                    .font(.body.weight(.medium))
 
                 Text(dailyLogDisplayedStatusText)
-                    .font(.caption2)
-                    .foregroundStyle(dailyLogDisplayedStatusIsError ? DesignSystem.StatusTone.critical.color : .secondary)
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(dailyLogDisplayedStatusIsError ? DesignSystem.Colors.danger : DesignSystem.Colors.secondaryText)
                     .lineLimit(2)
             }
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
@@ -736,68 +723,67 @@ struct ContentView: View {
     }
 
     private var pendingReviewCard: some View {
-        RowSurface(tone: pendingReviewTone, isSelected: pendingReviewCount > 0) {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                HStack(alignment: .center, spacing: DesignSystem.Spacing.md) {
-                    IconWell(
-                        systemImage: pendingReviewCount > 0 ? "tray.full.fill" : "checkmark.circle",
-                        tone: pendingReviewTone
-                    )
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .center, spacing: DesignSystem.Spacing.md) {
+                IconWell(
+                    systemImage: pendingReviewCount > 0 ? "tray.full.fill" : "checkmark.circle",
+                    tone: pendingReviewTone
+                )
 
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("pending_review.title")
-                            .font(.body.weight(.semibold))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("pending_review.title")
+                        .font(.body.weight(.semibold))
 
-                        pendingReviewSummary
-                    }
-                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                    pendingReviewSummary
+                }
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
 
-                    HStack(spacing: DesignSystem.Spacing.xs) {
-                        Text("\(pendingReviewCount)")
-                            .font(.system(size: 28, weight: .bold, design: .rounded))
-                            .foregroundStyle(pendingReviewTone.color)
-                            .monospacedDigit()
-                            .accessibilityLabel(String(format: L("popover.controller.pending_count"), pendingReviewCount))
-                            .accessibilityIdentifier("popover.pendingReview.count")
+                HStack(spacing: DesignSystem.Spacing.xs) {
+                    Text("\(pendingReviewCount)")
+                        .font(.system(size: 22, weight: .semibold, design: .rounded))
+                        .foregroundStyle(pendingReviewCount == 0 ? DesignSystem.Colors.mutedText : pendingReviewTone.color)
+                        .monospacedDigit()
+                        .accessibilityLabel(String(format: L("popover.controller.pending_count"), pendingReviewCount))
+                        .accessibilityIdentifier("popover.pendingReview.count")
 
-                        if isLoadingReviewInbox {
-                            ProgressView()
-                                .controlSize(.mini)
-                        }
+                    if isLoadingReviewInbox {
+                        ProgressView()
+                            .controlSize(.mini)
                     }
                 }
+            }
 
-                if appState.dailyReviewReminderDue && pendingReviewCount > 0 {
-                    Label("popover.review_reminder.due", systemImage: "bell.badge.fill")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(DesignSystem.StatusTone.warning.color)
-                        .accessibilityIdentifier("popover.pendingReview.reminderDue")
-                }
+            if appState.dailyReviewReminderDue && pendingReviewCount > 0 {
+                Label("popover.review_reminder.due", systemImage: "bell.badge.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(DesignSystem.StatusTone.warning.color)
+                    .accessibilityIdentifier("popover.pendingReview.reminderDue")
+            }
 
-                if reviewInboxError != nil {
-                    Button {
-                        refreshReviewInbox()
-                    } label: {
-                        Label("actions.retry", systemImage: "arrow.clockwise")
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(isLoadingReviewInbox || !appState.archiveReady)
-                    .accessibilityIdentifier("popover.pendingReview.retry")
+            if reviewInboxError != nil {
+                Button {
+                    refreshReviewInbox()
+                } label: {
+                    Label("actions.retry", systemImage: "arrow.clockwise")
                 }
+                .buttonStyle(.bordered)
+                .disabled(isLoadingReviewInbox || !appState.archiveReady)
+                .accessibilityIdentifier("popover.pendingReview.retry")
+            }
 
-                if PopoverPendingReviewPresentation.showsOpenAction(
-                    pendingCount: pendingReviewCount
-                ) {
-                    Button {
-                        TelemetryService.shared.increment("dashboard_opened")
-                        AppWindowRouter.shared.openDashboard(destination: .pendingReview)
-                    } label: {
-                        ActionButtonLabel(LocalizedStringKey("popover.controller.open_pending"), systemImage: "arrow.right.circle.fill")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .accessibilityIdentifier("popover.openPendingReview")
+            if PopoverPendingReviewPresentation.showsOpenAction(
+                pendingCount: pendingReviewCount
+            ) {
+                Button {
+                    TelemetryService.shared.increment("dashboard_opened")
+                    AppWindowRouter.shared.openDashboard(destination: .pendingReview)
+                } label: {
+                    Text("popover.controller.open_pending")
+                        .frame(maxWidth: .infinity)
                 }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .accessibilityIdentifier("popover.openPendingReview")
             }
         }
         .accessibilityElement(children: .contain)
@@ -834,7 +820,8 @@ struct ContentView: View {
                 appState.quickMarkerAction = .toggle
                 AppWindowRouter.shared.open(.quickMarker)
             } label: {
-                ActionButtonLabel(LocalizedStringKey("popover.controller.quick_note"), systemImage: "square.and.pencil")
+                Label("popover.controller.quick_note", systemImage: "square.and.pencil")
+                    .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
             .controlSize(.large)
@@ -844,13 +831,16 @@ struct ContentView: View {
             Button {
                 AppWindowRouter.shared.openManualWorkBlock()
             } label: {
-                ActionButtonLabel(LocalizedStringKey("popover.controller.manual_work"), systemImage: "plus.rectangle.on.rectangle")
+                Label("popover.controller.manual_work", systemImage: "clock.badge.plus")
+                    .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
             .controlSize(.large)
             .accessibilityIdentifier("popover.manualWork")
             .disabled(!runtimeCaptureAvailable)
         }
+        .font(.body.weight(.medium))
+        .lineLimit(1).minimumScaleFactor(0.88)
     }
 
     private var currentAppName: String {
@@ -953,8 +943,8 @@ struct ContentView: View {
             return L("popover.controller.duration.less_than_minute")
         case .minutes(let minutes):
             return String(format: L("popover.controller.duration.minutes"), minutes)
-        case .hoursMinutes(let hours, let minutes):
-            return String(format: L("popover.controller.duration.hours_minutes"), hours, minutes)
+        case .hoursMinutes:
+            return TimeText.duration(rawSeconds, compact: true)
         }
     }
 

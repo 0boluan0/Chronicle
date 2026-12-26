@@ -362,7 +362,7 @@ final class ChronicleUITests: XCTestCase {
         let manualWork = app.buttons["popover.manualWork"]
         XCTAssertEqual(
             String(describing: pendingReviewCount.value ?? ""),
-            surfaceLabel(english: "0 work blocks pending review", simplifiedChinese: "0 个工作块待复盘")
+            surfaceLabel(english: "Pending review, 0", simplifiedChinese: "0 段待复盘")
         )
         XCTAssertFalse(openPendingReview.exists, "An empty review queue must not present a dead-end primary action.")
         XCTAssertTrue(quickNote.waitForExistence(timeout: 5))
@@ -376,7 +376,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(activeDuration.waitForExistence(timeout: 5))
         XCTAssertTrue(idleDuration.waitForExistence(timeout: 5))
         for (metric, title) in [
-            (activeDuration, surfaceLabel(english: "Active", simplifiedChinese: "活动")),
+            (activeDuration, surfaceLabel(english: "Active", simplifiedChinese: "活跃")),
             (idleDuration, surfaceLabel(english: "Idle", simplifiedChinese: "空闲"))
         ] {
             let description = accessibilityText(metric)
@@ -539,7 +539,7 @@ final class ChronicleUITests: XCTestCase {
         )
         XCTAssertFalse(
             captureFailure.label.contains(
-                surfaceLabel(english: "Tracking is running", simplifiedChinese: "追踪进行中")
+                surfaceLabel(english: "Recording", simplifiedChinese: "记录中")
             ),
             "A failed capture write must never retain the green recording claim."
         )
@@ -846,7 +846,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertFalse(onboardingApp.buttons["onboarding.finish"].exists)
         XCTAssertTrue(
             onboardingApp.descendants(matching: .any)["onboarding.header"].label.contains(
-                surfaceLabel(english: "Restore your archive before capture", simplifiedChinese: "请先恢复档案，再开始采集")
+                surfaceLabel(english: "Restore your archive first", simplifiedChinese: "需要先恢复档案")
             )
         )
         XCTAssertEqual(
@@ -1253,7 +1253,7 @@ final class ChronicleUITests: XCTestCase {
         app.typeKey("1", modifierFlags: [.command])
         XCTAssertTrue(
             app.staticTexts[
-                surfaceLabel(english: "You’re caught up", simplifiedChinese: "已经复盘完了")
+                surfaceLabel(english: "You’re caught up", simplifiedChinese: "暂无待复盘记录")
             ].waitForExistence(timeout: 5)
         )
 
@@ -1286,7 +1286,7 @@ final class ChronicleUITests: XCTestCase {
             app.staticTexts[
                 surfaceLabel(
                     english: "You’re caught up",
-                    simplifiedChinese: "已经复盘完了"
+                    simplifiedChinese: "暂无待复盘记录"
                 )
             ].exists
         )
@@ -1886,7 +1886,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(study.waitForExistence(timeout: 8))
         XCTAssertTrue(study.label.contains(surfaceLabel(english: "3h 40m", simplifiedChinese: "3 小时 40 分")))
         XCTAssertTrue(app.buttons["time.invested"].label.contains(
-            surfaceLabel(english: "5h 50m", simplifiedChinese: "5小时50分")
+            surfaceLabel(english: "5h 50m", simplifiedChinese: "5 小时 50 分")
         ))
         let main = app.windows.firstMatch
         XCTAssertEqual(app.windows.matching(NSPredicate(format: "title BEGINSWITH %@", "Chronicle")).count, 1)
@@ -2093,11 +2093,11 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(
             app.windows[
                 surfaceLabel(
-                    english: "Chronicle — Export & Integrations",
-                    simplifiedChinese: "Chronicle — 导出与联动"
+                    english: "Chronicle — Export",
+                    simplifiedChinese: "Chronicle — 导出"
                 )
             ].waitForExistence(timeout: 5),
-            "Export & Integrations should own the main-window title"
+            "Export should own the main-window title"
         )
         XCTAssertTrue(app.descendants(matching: .any)["integrations.mode"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["integrations.refresh"].waitForExistence(timeout: 5))
@@ -2228,8 +2228,8 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(
             app.windows[
                 surfaceLabel(
-                    english: "Chronicle — Export & Integrations",
-                    simplifiedChinese: "Chronicle — 导出与联动"
+                    english: "Chronicle — Export",
+                    simplifiedChinese: "Chronicle — 导出"
                 )
             ].waitForExistence(timeout: 5),
             "The restored legacy export route should update the main-window title"
@@ -2929,7 +2929,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertFalse(app.buttons["onboarding.step.exports"].exists)
         XCTAssertEqual(
             app.buttons["onboarding.next.value"].label,
-            surfaceLabel(english: "Choose Privacy", simplifiedChinese: "选择隐私范围")
+            surfaceLabel(english: "Choose What to Record", simplifiedChinese: "选择记录内容")
         )
 
         clickElement(readyStep, in: app)
@@ -2976,7 +2976,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertFalse(app.buttons["onboarding.openAccessibility"].exists)
         XCTAssertEqual(
             app.buttons["onboarding.next.privacy"].label,
-            surfaceLabel(english: "Review What’s Ready", simplifiedChinese: "查看就绪状态")
+            surfaceLabel(english: "Check Setup", simplifiedChinese: "检查设置")
         )
 
         clickElement(app.buttons["onboarding.next.privacy"], in: app)
@@ -3000,12 +3000,12 @@ final class ChronicleUITests: XCTestCase {
         ))
         XCTAssertTrue(
             accessibilityText(app.descendants(matching: .any)["onboarding.header"]).contains(
-                surfaceLabel(english: "Confirm first-day readiness", simplifiedChinese: "确认首次使用状态")
+                surfaceLabel(english: "Your setup hasn’t been checked", simplifiedChinese: "还没检查记录设置")
             )
         )
         XCTAssertEqual(
             app.buttons["onboarding.finish"].label,
-            surfaceLabel(english: "Continue Without Check", simplifiedChinese: "未检查，继续")
+            surfaceLabel(english: "Continue Without Check", simplifiedChinese: "跳过检查并继续")
         )
         XCTAssertFalse(app.buttons["onboarding.finishSetupExports"].exists)
 
@@ -3051,26 +3051,26 @@ final class ChronicleUITests: XCTestCase {
 
         try assertOnboardingHealthFixture(
             .failed,
-            headerEnglish: "The readiness check didn’t finish",
-            headerChinese: "就绪检查未能完成",
+            headerEnglish: "The check didn’t finish",
+            headerChinese: "检查未完成",
             statusEnglish: "Check failed",
             statusChinese: "检查失败",
             primaryEnglish: "Continue Without Check",
-            primaryChinese: "未检查，继续"
+            primaryChinese: "跳过检查并继续"
         )
         try assertOnboardingHealthFixture(
             .attention,
-            headerEnglish: "Chronicle is ready with warnings",
-            headerChinese: "Chronicle 已就绪，但有警告",
+            headerEnglish: "Review warnings before you start",
+            headerChinese: "开始前，请留意这些警告",
             statusEnglish: "Review warnings",
             statusChinese: "请查看警告",
-            primaryEnglish: "Continue with Warnings",
-            primaryChinese: "带着警告继续"
+            primaryEnglish: "Continue Anyway",
+            primaryChinese: "仍然继续"
         )
         try assertOnboardingHealthFixture(
             .ready,
-            headerEnglish: "Chronicle is ready",
-            headerChinese: "Chronicle 已就绪",
+            headerEnglish: "Ready to record",
+            headerChinese: "可以开始记录了",
             statusEnglish: "Ready",
             statusChinese: "已就绪",
             primaryEnglish: "Open Time Overview",

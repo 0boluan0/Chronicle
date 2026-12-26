@@ -191,7 +191,8 @@ extension TimeEstimateTests {
         let report = TimeText.report(time, dateLabel: "Selected week", mode: .week)
         XCTAssertTrue(report.contains("Selected week"))
         XCTAssertTrue(report.contains("ST447"))
-        XCTAssertTrue(report.contains("1h 00m"))
+        XCTAssertTrue(report.contains("ST447  1h\n"))
+        XCTAssertFalse(report.contains("1h 00m"))
         XCTAssertFalse(report.contains("PRIVATE"))
         XCTAssertFalse(report.contains("hidden.example"))
         XCTAssertFalse(report.contains("\n- Injected heading"))
@@ -296,16 +297,24 @@ extension TimeEstimateTests {
             row(9, morning + 27_600, morning + 28_800, "Safari")
         ], tags: [], start: bounds.start, end: bounds.end)
         let year = DateRangeMode.year.bounds(for: date)
+        // Force all secondary metrics to display minutes as well as four-digit hours.
+        let studyEnd = year.start + 3_950 * 3_600 + 48 * 60
+        let idleStart = year.end - 1_000 * 3_600 - 21 * 60
         let annual = TimeEstimate.calculate(activities: [
-            row(1, year.start, year.start + 3_950 * 3_600, "Safari", "ST447"),
-            row(2, year.start + 3_950 * 3_600, year.end - 1_000 * 3_600, "Xcode", "Atlas — Main.swift"),
-            row(3, year.end - 1_000 * 3_600, year.end, "Idle", idle: true)
+            row(1, year.start, studyEnd, "Safari", "ST447"),
+            row(2, studyEnd, idleStart, "Xcode", "Atlas — Main.swift"),
+            row(3, idleStart, year.end, "Idle", idle: true)
         ], tags: [], start: year.start, end: year.end)
         for id in ["en", "zh-Hans"] {
             language.currentLanguage = id
-            for width: CGFloat in [348, 368, 768] {
+            let english = id == "en"
+            XCTAssertEqual(TimeText.duration(3_600), english ? "1h" : "1 小时")
+            XCTAssertEqual(TimeText.duration(3_900, compact: true), english ? "1h 05m" : "1 小时 05 分")
+            XCTAssertEqual(TimeText.duration(0), english ? "0m" : "0 分")
+            XCTAssertEqual(TimeText.duration(42), english ? "42s" : "42 秒")
+            for width: CGFloat in [348, 368, 768, 1_000] {
                 let selectedMode: DateRangeMode = width == 348 ? .year : .day
-                let dark = (width > 500) == (id == "en")
+                let dark = (width == 768 || width == 368) == english
                 let board = VStack(alignment: .leading, spacing: 16) {
                     TimeOverviewHeader(mode: .constant(selectedMode), date: .constant(date), loading: false, reload: {})
                     TimeBreakdown(data: selectedMode == .year ? annual : data, mode: selectedMode, showAll: .constant(false),
@@ -314,31 +323,50 @@ extension TimeEstimateTests {
                 .frame(width: width, alignment: .topLeading)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(18)
-                .background(DesignSystem.Colors.background)
+                .background(DesignSystem.Colors.paper)
                 .environment(\.locale, language.currentLocale)
                 .environment(\.colorScheme, dark ? .dark : .light)
 
-                let host = NSHostingView(rootView: board)
-                host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-                let size = host.fittingSize
-                XCTAssertEqual(size.width, width + 36, accuracy: 1)
-                XCTAssertTrue((450...1_250).contains(size.height), "Unexpected board height \(size)")
-                host.frame = NSRect(origin: .zero, size: size)
-                let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
-                window.isReleasedWhenClosed = false
-                window.contentView = host
-                defer { window.close() }
-                host.layoutSubtreeIfNeeded()
-                XCTAssertFalse(window.isVisible)
-                let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-                host.cacheDisplay(in: host.bounds, to: bitmap)
-                let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-                let shot = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
-                shot.name = "Chronicle-Time-\(id)-\(Int(width))"
-                shot.lifetime = .keepAlways
-                add(shot)
+                try capture(board, name: "\(id)-\(Int(width))", dark: dark, width: width + 36, heights: 450...1_250)
             }
+            let menu = VStack(spacing: 12) {
+                MenuStudySummary(learning: nil)
+                MenuStudySummary(learning: 0)
+                MenuStudySummary(learning: 3_600 * 18 + 59 * 60)
+            }
+            .frame(width: AppWindowMetrics.popoverMinimum.width - 32)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(16)
+            .background(DesignSystem.Colors.paper)
+            .environment(\.locale, language.currentLocale)
+            .environment(\.colorScheme, english ? .dark : .light)
+            try capture(menu, name: "\(id)-menu", dark: english, width: AppWindowMetrics.popoverMinimum.width,
+                        heights: 280...360)
         }
+    }
+
+    @MainActor
+    private func capture(_ view: some View, name: String, dark: Bool, width: CGFloat,
+                         heights: ClosedRange<CGFloat>) throws {
+        let host = NSHostingView(rootView: view)
+        host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let size = host.fittingSize
+        XCTAssertEqual(size.width, width, accuracy: 1)
+        XCTAssertTrue(heights.contains(size.height), "Unexpected size for \(name): \(size)")
+        host.frame = NSRect(origin: .zero, size: size)
+        let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        host.layoutSubtreeIfNeeded()
+        XCTAssertFalse(window.isVisible)
+        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        let shot = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
+        shot.name = "Chronicle-Time-\(name)"
+        shot.lifetime = .keepAlways
+        add(shot)
     }
 }
 

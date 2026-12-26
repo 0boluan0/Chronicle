@@ -92,7 +92,7 @@ struct DashboardView: View {
             case .pendingReview: return "tray.full"
             case .timeline: return "clock"
             case .notes: return "note.text"
-            case .insights: return "chart.bar.xaxis"
+            case .insights: return "chart.xyaxis.line"
             case .integrations: return "square.and.arrow.up"
 #if DEBUG
             case .debug: return "ladybug"
@@ -217,9 +217,6 @@ struct DashboardView: View {
         NavigationSplitView {
             VStack(alignment: .leading, spacing: 0) {
                 sidebarHeader
-
-                Divider()
-                    .padding(.horizontal, DesignSystem.Spacing.md)
 
                 List(selection: Binding<Section?>(
                     get: { selectedSection },
@@ -373,14 +370,15 @@ struct DashboardView: View {
     private var sidebarHeader: some View {
         HStack(spacing: 9) {
             Image(nsImage: NSApp.applicationIconImage)
-                .resizable().scaledToFit().frame(width: 36, height: 36)
+                .resizable().scaledToFit().frame(width: 39, height: 39)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text("app.name").font(.system(size: 16, weight: .semibold))
+                Text("app.name").font(.system(size: 17, weight: .semibold, design: .rounded))
                 HStack(spacing: 5) {
-                    Circle().fill(recordingIndicator.color).frame(width: 6, height: 6)
+                    Circle().fill(recordingIndicator.color).frame(width: 7, height: 7)
+                        .accessibilityHidden(true)
                     Text(recordingIndicator.title)
-                        .font(.caption)
+                        .font(DesignSystem.Typography.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -388,19 +386,20 @@ struct DashboardView: View {
             }
         }
         .padding(.horizontal, 15)
-        .padding(.vertical, 16)
+        .padding(.top, 10)
+        .padding(.bottom, 16)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("dashboard.sidebar.header")
     }
 
     private var recordingIndicator: (title: LocalizedStringKey, color: Color) {
         switch appState.captureRuntimePresentationState {
-        case .recording: return ("menu.status.recording", .green)
-        case .paused: return ("menu.status.paused", .orange)
+        case .recording: return ("menu.status.recording", DesignSystem.Colors.positive)
+        case .paused: return ("menu.status.paused", DesignSystem.Colors.caution)
         case .archivePreparing: return ("popover.tracking.archive_preparing", .secondary)
-        case .archiveUnavailable: return ("popover.tracking.archive_unavailable", .red)
-        case .captureSaveFailed: return ("popover.tracking.capture_failed", .red)
-        case .setupRequired: return ("popover.tracking.setup_required", .orange)
+        case .archiveUnavailable: return ("popover.tracking.archive_unavailable", DesignSystem.Colors.danger)
+        case .captureSaveFailed: return ("popover.tracking.capture_failed", DesignSystem.Colors.danger)
+        case .setupRequired: return ("popover.tracking.setup_required", DesignSystem.Colors.caution)
         }
     }
 
@@ -408,11 +407,11 @@ struct DashboardView: View {
         let isSelected = selectedSection == section
         return HStack(spacing: 10) {
             Image(systemName: section.systemImage)
-                .font(.system(size: 14, weight: .medium))
+                .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                .frame(width: 18)
+                .frame(width: 20)
             Text(section.titleKey)
-                .fontWeight(isSelected ? .semibold : .regular)
+                .font(.system(size: 13.5, weight: isSelected ? .semibold : .regular))
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -425,16 +424,18 @@ struct DashboardView: View {
     }
 
     private var sidebarQuickActions: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Divider().padding(.bottom, 4)
+        VStack(alignment: .leading, spacing: 4) {
+            Divider().padding(.bottom, 10)
             Text("dashboard.sidebar.actions")
-                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                .font(DesignSystem.Typography.smallLabel)
+                .foregroundStyle(.secondary)
+                .padding(.bottom, 3)
             Button { openQuickNote() } label: {
                 Label("popover.controller.quick_note", systemImage: "square.and.pencil")
             }
             .accessibilityIdentifier("dashboard.sidebar.quickNote")
             Button { AppWindowRouter.shared.openManualWorkBlock() } label: {
-                Label("popover.controller.manual_work", systemImage: "plus.square")
+                Label("popover.controller.manual_work", systemImage: "clock.badge.plus")
             }
             .accessibilityIdentifier("dashboard.sidebar.manualWork")
             Button { requestNavigation(to: .pendingReview) } label: {
@@ -442,8 +443,8 @@ struct DashboardView: View {
             }
             .accessibilityIdentifier("dashboard.sidebar.pendingReview")
         }
-        .buttonStyle(.borderless)
-        .foregroundStyle(.primary)
+        .labelStyle(.titleAndIcon)
+        .buttonStyle(SidebarActionStyle())
         .disabled(!appState.archiveReady)
         .padding(.horizontal, 18)
         .padding(.bottom, 18)
@@ -881,4 +882,20 @@ struct DashboardView: View {
 #Preview {
     DashboardView()
         .environmentObject(AppState.shared)
+}
+
+private struct SidebarActionStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13))
+            .foregroundStyle(.primary)
+            .frame(maxWidth: .infinity, minHeight: 25, alignment: .leading)
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.56 : 1)
+            .background {
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(.primary.opacity(configuration.isPressed ? 0.08 : 0))
+                    .padding(.horizontal, -5)
+            }
+    }
 }

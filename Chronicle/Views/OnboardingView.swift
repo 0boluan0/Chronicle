@@ -157,7 +157,6 @@ struct OnboardingView: View {
 
     @State private var step: Step = .value
     @State private var visitedSteps: Set<Step> = [.value]
-    @State private var hoveredRailStep: Step?
     @State private var launchAtLoginStatus: LaunchAtLoginStatus = .disabled
     @State private var launchAtLoginMessage: String?
     @State private var allowedAppSelectionError: String?
@@ -167,27 +166,41 @@ struct OnboardingView: View {
     let onClose: () -> Void
 
     var body: some View {
-        HStack(spacing: 0) {
-            setupRail
-
-            Divider()
-
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.lg) {
-                header
-
-                ScrollView {
-                    content
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
+        GeometryReader { space in
+            let compact = space.size.width < 800 || space.size.height < 560
+            let margin: CGFloat = compact ? 20 : 36
+            HStack(spacing: 0) {
+                WelcomeSidebar(selected: $step, visited: visitedSteps,
+                               focusTitle: stepFocusTitleKey, focusDetail: stepFocusDetailKey)
+                    .frame(width: min(252, max(172, space.size.width * 0.25)))
+                VStack(spacing: 0) {
+                    WelcomeHeading(title: stepTitleKey, summary: stepSummaryKey, compact: compact)
+                        .accessibilityFocused($isHeaderAccessibilityFocused)
+                        .padding(.top, compact ? 20 : 36)
+                        .padding(.horizontal, margin)
+                        .padding(.bottom, compact ? 14 : 24)
+                    ScrollView {
+                        content
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
+                            .padding(.horizontal, margin)
+                            .padding(.top, 3)
+                            .padding(.bottom, 16)
+                    }
+                    .id(step)
+                    .scrollIndicators(.automatic)
+                    Rectangle().fill(DesignSystem.Colors.hairline).frame(height: 1)
+                        .padding(.horizontal, margin)
+                    footer
+                        .controlSize(compact ? .regular : .large)
+                        .padding(.horizontal, margin)
+                        .padding(.vertical, compact ? 13 : 19)
                 }
-                .scrollIndicators(.automatic)
-
-                footer
+                .frame(maxWidth: 820, maxHeight: .infinity, alignment: .topLeading)
+                .frame(maxWidth: .infinity)
             }
-            .padding(DesignSystem.Spacing.xl)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(DesignSystem.Colors.background)
+        .background(DesignSystem.Colors.paper)
         .onAppear {
             refreshReadinessInputs()
             focusCurrentStepHeader()
@@ -227,155 +240,11 @@ struct OnboardingView: View {
         .onExitCommand(perform: onClose)
     }
 
-    private var header: some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-            IconWell(systemImage: stepIconName, tone: stepTone)
-
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
-                Text(LocalizedStringKey(stepTitleKey))
-                    .font(DesignSystem.Typography.title)
-                    .foregroundStyle(.primary)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Text(LocalizedStringKey(stepSummaryKey))
-                    .font(DesignSystem.Typography.body)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(L(stepTitleKey)). \(L(stepSummaryKey))")
-        .accessibilityAddTraits(.isHeader)
-        .accessibilityFocused($isHeaderAccessibilityFocused)
-        .accessibilityIdentifier("onboarding.header")
-    }
-
-    private var setupRail: some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.lg) {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
-                Text("app.name")
-                    .font(.title3.weight(.semibold))
-                Text("onboarding.v2.rail.subtitle")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("\(L("app.name")). \(L("onboarding.v2.rail.subtitle"))")
-            .accessibilityIdentifier("onboarding.rail.header")
-
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                ForEach(Step.allCases) { flowStep in
-                    railStep(flowStep)
-                }
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("onboarding.rail.steps")
-
-            RowSurface(tone: .info) {
-                VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
-                    Text(LocalizedStringKey(stepFocusTitleKey))
-                        .font(.caption.weight(.semibold))
-                    Text(LocalizedStringKey(stepFocusDetailKey))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .accessibilityIdentifier("onboarding.rail.focus")
-
-            Spacer(minLength: 0)
-
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                trustRow("onboarding.v2.trust.local", systemImage: "internaldrive")
-                trustRow("onboarding.v2.trust.no_account", systemImage: "person.crop.circle.badge.xmark")
-                trustRow("onboarding.v2.trust.no_network", systemImage: "network.slash")
-            }
-            .padding(DesignSystem.Spacing.sm)
-            .background(
-                RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                    .fill(DesignSystem.Colors.background.opacity(0.55))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                    .stroke(DesignSystem.Colors.separator.opacity(0.30), lineWidth: 1)
-            )
-            .accessibilityIdentifier("onboarding.rail.trust")
-        }
-        .padding(DesignSystem.Spacing.lg)
-        .frame(width: 220, alignment: .topLeading)
-        .frame(maxHeight: .infinity, alignment: .topLeading)
-        .background(DesignSystem.Colors.cardBackground.opacity(0.55))
-    }
-
-    private func railStep(_ flowStep: Step) -> some View {
-        let progressState = OnboardingStepProgressState.resolve(
-            isCurrent: flowStep == step,
-            hasBeenVisited: visitedSteps.contains(flowStep)
-        )
-        let isCurrent = progressState == .current
-        let isViewed = progressState == .viewed
-        let isHovering = hoveredRailStep == flowStep
-
-        return Button {
-            step = flowStep
-        } label: {
-            HStack(spacing: DesignSystem.Spacing.sm) {
-                Image(systemName: isViewed ? "eye.circle.fill" : railIcon(for: flowStep))
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(isCurrent || isViewed ? DesignSystem.Colors.accentSkyBlue : DesignSystem.Colors.secondaryText)
-                    .frame(width: 20)
-                    .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(LocalizedStringKey(railTitleKey(for: flowStep)))
-                        .font(.caption.weight(isCurrent ? .semibold : .regular))
-                        .foregroundStyle(.primary)
-                    Text(String(format: L("onboarding.v2.rail.step"), stepIndex(flowStep) + 1, Step.allCases.count))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
-                    .fill(isCurrent ? DesignSystem.Colors.accentSkyBlue.opacity(0.10) : (isHovering ? DesignSystem.Colors.separator.opacity(0.12) : .clear))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
-                    .stroke(isCurrent ? DesignSystem.Colors.accentSkyBlue.opacity(0.28) : .clear, lineWidth: 1)
-            )
-        }
-        .buttonStyle(.plain)
-        .onHover { hoveredRailStep = $0 ? flowStep : nil }
-        .accessibilityValue(L(progressState.accessibilityLocalizationKey))
-        .accessibilityAddTraits(isCurrent ? .isSelected : [])
-        .accessibilityRemoveTraits(isCurrent ? [] : .isSelected)
-        .accessibilityIdentifier("onboarding.step.\(flowStep.rawValue)")
-    }
-
-    private func trustRow(_ titleKey: LocalizedStringKey, systemImage: String) -> some View {
-        HStack(spacing: 7) {
-            Image(systemName: systemImage)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(DesignSystem.StatusTone.success.color)
-                .frame(width: 15)
-            Text(titleKey)
-                .font(.caption)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
     @ViewBuilder
     private var content: some View {
         switch step {
         case .value:
-            valueContent
+            WelcomeGuide()
         case .privacy:
             privacyContent
         case .ready:
@@ -383,118 +252,12 @@ struct OnboardingView: View {
         }
     }
 
-    private var valueContent: some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.lg) {
-            SectionCard {
-                VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                    HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-                        IconWell(systemImage: "lock.doc", tone: .success)
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text("onboarding.v2.value.truth.title")
-                                .font(.title3.weight(.semibold))
-                            Text("onboarding.v2.value.truth.detail")
-                                .font(.body)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-
-                    Divider()
-
-                    valueFlow
-                }
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("onboarding.value.truth")
-
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 190), spacing: DesignSystem.Spacing.md)],
-                alignment: .leading,
-                spacing: DesignSystem.Spacing.md
-            ) {
-                valueCard(
-                    titleKey: "onboarding.v2.value.local.title",
-                    detailKey: "onboarding.v2.value.local.detail",
-                    systemImage: "internaldrive",
-                    id: "onboarding.value.local"
-                )
-                valueCard(
-                    titleKey: "onboarding.v2.value.blocks.title",
-                    detailKey: "onboarding.v2.value.blocks.detail",
-                    systemImage: "rectangle.stack.badge.plus",
-                    id: "onboarding.value.blocks"
-                )
-                valueCard(
-                    titleKey: "onboarding.v2.value.review.title",
-                    detailKey: "onboarding.v2.value.review.detail",
-                    systemImage: "checkmark.seal",
-                    id: "onboarding.value.review"
-                )
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("onboarding.value.cards")
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("onboarding.page.value")
-    }
-
-    private var valueFlow: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: DesignSystem.Spacing.sm) {
-                flowStage("onboarding.v2.flow.capture", systemImage: "record.circle")
-                Image(systemName: "chevron.right")
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
-                flowStage("onboarding.v2.flow.blocks", systemImage: "rectangle.stack")
-                Image(systemName: "chevron.right")
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
-                flowStage("onboarding.v2.flow.review", systemImage: "tray.full")
-            }
-
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                flowStage("onboarding.v2.flow.capture", systemImage: "record.circle")
-                flowStage("onboarding.v2.flow.blocks", systemImage: "rectangle.stack")
-                flowStage("onboarding.v2.flow.review", systemImage: "tray.full")
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("onboarding.value.flow")
-    }
-
-    private func flowStage(_ titleKey: LocalizedStringKey, systemImage: String) -> some View {
-        Label(titleKey, systemImage: systemImage)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(DesignSystem.Colors.accentSkyBlue)
-            .padding(.horizontal, DesignSystem.Spacing.sm)
-            .padding(.vertical, 7)
-            .background(
-                Capsule().fill(DesignSystem.Colors.accentSkyBlue.opacity(0.08))
-            )
-    }
-
-    private func valueCard(titleKey: String, detailKey: String, systemImage: String, id: String) -> some View {
-        RowSurface(tone: .info) {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                Image(systemName: systemImage)
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(DesignSystem.Colors.accentSkyBlue)
-                Text(LocalizedStringKey(titleKey))
-                    .font(.headline)
-                Text(LocalizedStringKey(detailKey))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(L(titleKey)). \(L(detailKey))")
-        .accessibilityIdentifier(id)
-    }
-
     private var privacyContent: some View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.lg) {
-            SectionCard(title: "onboarding.v2.privacy.default.title") {
+            VStack(alignment: .leading, spacing: 15) {
+                Text("onboarding.v2.privacy.default.title")
+                    .font(DesignSystem.Typography.panelTitle)
+                    .accessibilityAddTraits(.isHeader)
                 VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
                     Button {
                         allowedAppSelectionState.invalidatePendingResult()
@@ -502,22 +265,24 @@ struct OnboardingView: View {
                         AccessibilityPermissionManager.shared.syncAppState(appState)
                     } label: {
                         HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-                            IconWell(systemImage: "app.badge.checkmark", tone: .success)
+                            IconWell(systemImage: "macwindow", tone: usesWindowTitles ? .neutral : .info)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("onboarding.v2.privacy.app_only.title")
                                     .font(.headline)
                                 Text("onboarding.v2.privacy.app_only.detail")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .font(DesignSystem.Typography.caption)
+                                    .foregroundStyle(DesignSystem.Colors.secondaryText)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
-                            Spacer(minLength: DesignSystem.Spacing.sm)
+                            Spacer(minLength: 0)
                             StatusPill(
                                 L("onboarding.v2.recommended"),
                                 systemImage: usesWindowTitles ? nil : "checkmark",
                                 tone: usesWindowTitles ? .neutral : .success
                             )
+                            .fixedSize()
                         }
+                        .padding(.vertical, 10)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -534,7 +299,7 @@ struct OnboardingView: View {
 
                     Divider()
 
-                    windowTitleAllowlist
+                    windowTitleAllowlist.padding(.top, 8)
                 }
             }
 
@@ -556,8 +321,8 @@ struct OnboardingView: View {
                     Text("onboarding.v2.privacy.titles.title")
                         .font(.headline)
                     Text("onboarding.v2.privacy.titles.detail")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(DesignSystem.Typography.caption)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: DesignSystem.Spacing.sm)
@@ -567,13 +332,14 @@ struct OnboardingView: View {
                     Label("onboarding.v2.privacy.titles.add", systemImage: "plus")
                 }
                 .buttonStyle(.bordered)
+                .fixedSize()
                 .disabled(allowedAppSelectionState.isPresentingPanel)
                 .accessibilityIdentifier("onboarding.addWindowTitleApp")
             }
 
             if let allowedAppSelectionError {
                 Text(allowedAppSelectionError)
-                    .font(.caption)
+                    .font(DesignSystem.Typography.caption)
                     .foregroundStyle(DesignSystem.StatusTone.warning.color)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("onboarding.addWindowTitleApp.error")
@@ -583,9 +349,9 @@ struct OnboardingView: View {
 
             if allowedWindowTitleApps.isEmpty {
                 Text("onboarding.v2.privacy.titles.empty")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, 50)
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
+                    .padding(.leading, 48)
             } else {
                 Toggle("onboarding.v2.privacy.titles.enable", isOn: windowTitleCaptureBinding)
                     .toggleStyle(.switch)
@@ -604,7 +370,7 @@ struct OnboardingView: View {
                                     .font(.subheadline.weight(.semibold))
                                 Text(item.bundleId)
                                     .font(.caption2)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(DesignSystem.Colors.secondaryText)
                             }
                             Spacer(minLength: DesignSystem.Spacing.sm)
                             Button {
@@ -628,35 +394,49 @@ struct OnboardingView: View {
     }
 
     private var windowTitleStorageSummary: some View {
-        RowSurface(tone: windowTitleStorageTone) {
-            HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
-                Image(systemName: windowTitleStorageIconName)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(windowTitleStorageTone.color)
-                    .frame(width: 18, height: 18)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("onboarding.v2.privacy.titles.storage.title")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(DesignSystem.Colors.primaryText)
-
-                    Text("onboarding.v2.privacy.titles.storage.detail")
-                        .font(.caption2)
-                        .foregroundStyle(DesignSystem.Colors.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                Picker("preferences.window_titles.privacy_mode", selection: $appState.windowTitlePrivacyMode) {
-                    ForEach(WindowTitlePrivacyMode.allCases) { mode in
-                        Text(LocalizedStringKey(mode.titleKey)).tag(mode)
-                    }
-                }
-                .labelsHidden().fixedSize()
-                .accessibilityIdentifier("onboarding.windowTitleMode")
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 14) {
+                storageDescription.frame(minWidth: 250, idealWidth: 302, maxWidth: .infinity, alignment: .leading)
+                storagePicker
+            }
+            VStack(alignment: .leading, spacing: 9) {
+                storageDescription
+                storagePicker
             }
         }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(DesignSystem.Colors.inset, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.vertical, 4)
         .accessibilityIdentifier("onboarding.privacy.storageMode")
+    }
+
+    private var storageDescription: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: windowTitleStorageIconName)
+                .foregroundStyle(windowTitleStorageTone.color)
+                .frame(width: 18, height: 18)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 5) {
+                Text("onboarding.v2.privacy.titles.storage.title")
+                    .font(.body.weight(.medium))
+                Text("onboarding.v2.privacy.titles.storage.detail")
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var storagePicker: some View {
+        Picker("preferences.window_titles.privacy_mode", selection: $appState.windowTitlePrivacyMode) {
+            ForEach(WindowTitlePrivacyMode.allCases) { mode in
+                Text(LocalizedStringKey(mode.titleKey)).tag(mode)
+            }
+        }
+        .labelsHidden().fixedSize()
+        .accessibilityIdentifier("onboarding.windowTitleMode")
     }
 
     private var windowTitleStorageTone: DesignSystem.StatusTone {
@@ -682,29 +462,29 @@ struct OnboardingView: View {
     }
 
     private var privacySafetyGrid: some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 180), spacing: DesignSystem.Spacing.md)],
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.md
-        ) {
-            safetyCard("onboarding.v2.privacy.no_screenshots", systemImage: "camera.badge.ellipsis", id: "onboarding.privacy.noScreenshots")
-            safetyCard("onboarding.v2.privacy.no_indexing", systemImage: "doc.text.magnifyingglass", id: "onboarding.privacy.noIndexing")
-            safetyCard("onboarding.v2.privacy.no_network", systemImage: "network.slash", id: "onboarding.privacy.noNetwork")
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 24) { safetyLabels }
+            VStack(alignment: .leading, spacing: 8) { safetyLabels }
         }
+        .padding(.top, 6)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("onboarding.privacy.safety")
     }
 
-    private func safetyCard(_ titleKey: String, systemImage: String, id: String) -> some View {
-        RowSurface(tone: .success) {
-            Label(LocalizedStringKey(titleKey), systemImage: systemImage)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(DesignSystem.StatusTone.success.color)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(L(titleKey))
-        .accessibilityIdentifier(id)
+    @ViewBuilder private var safetyLabels: some View {
+        safetyLabel("onboarding.v2.privacy.no_screenshots", icon: "camera", id: "noScreenshots")
+        safetyLabel("onboarding.v2.privacy.no_indexing", icon: "doc.text.magnifyingglass", id: "noIndexing")
+        safetyLabel("onboarding.v2.privacy.no_network", icon: "network.slash", id: "noNetwork")
+    }
+
+    private func safetyLabel(_ titleKey: String, icon: String, id: String) -> some View {
+        Label(LocalizedStringKey(titleKey), systemImage: icon)
+            .font(DesignSystem.Typography.caption)
+            .foregroundStyle(DesignSystem.Colors.secondaryText)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(L(titleKey))
+            .accessibilityIdentifier("onboarding.privacy.\(id)")
     }
 
     private var permissionRow: some View {
@@ -720,8 +500,8 @@ struct OnboardingView: View {
                     Text(appState.accessibilityAuthorized
                          ? LocalizedStringKey("onboarding.v2.privacy.permission.granted")
                          : LocalizedStringKey("onboarding.v2.privacy.permission.detail"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(DesignSystem.Typography.caption)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: DesignSystem.Spacing.sm)
@@ -742,10 +522,56 @@ struct OnboardingView: View {
 
     private var readyContent: some View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.lg) {
+            firstUseHealthCard
+
+            VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
+                Toggle(isOn: launchAtLoginBinding) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("preferences.setup.launch_at_login")
+                            .font(.headline)
+                        Text("preferences.setup.launch.detail")
+                            .font(DesignSystem.Typography.caption)
+                            .foregroundStyle(DesignSystem.Colors.secondaryText)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .toggleStyle(.switch)
+                .disabled(launchAtLoginStatus == .requiresApproval)
+                .accessibilityIdentifier("onboarding.launchAtLogin")
+
+                if let launchAtLoginMessage {
+                    Text(launchAtLoginMessage)
+                        .font(DesignSystem.Typography.caption)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
+                        .textSelection(.enabled)
+                }
+
+                if launchAtLoginStatus == .requiresApproval {
+                    HStack(spacing: DesignSystem.Spacing.sm) {
+                        Button {
+                            LaunchAtLoginManager.shared.openSystemSettings()
+                        } label: {
+                            Label("login_items.open_settings", systemImage: "gearshape")
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("onboarding.launchAtLogin.openSettings")
+
+                        Button {
+                            updateLaunchAtLogin(false)
+                        } label: {
+                            Label("login_items.cancel_pending", systemImage: "xmark.circle")
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("onboarding.launchAtLogin.cancelPending")
+                    }
+                }
+            }
+
+            Divider()
             LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 220), spacing: DesignSystem.Spacing.md)],
+                columns: [GridItem(.adaptive(minimum: 260), spacing: 24)],
                 alignment: .leading,
-                spacing: DesignSystem.Spacing.md
+                spacing: 18
             ) {
                 readyCard(
                     titleKey: "onboarding.v2.ready.menu_bar.title",
@@ -775,59 +601,11 @@ struct OnboardingView: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("onboarding.ready.capabilities")
 
-            firstUseHealthCard
-
-            SectionCard(title: "onboarding.v2.ready.startup.title") {
-                VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                    Toggle(isOn: launchAtLoginBinding) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("preferences.setup.launch_at_login")
-                                .font(.headline)
-                            Text("preferences.setup.launch.detail")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .toggleStyle(.switch)
-                    .disabled(launchAtLoginStatus == .requiresApproval)
-                    .accessibilityIdentifier("onboarding.launchAtLogin")
-
-                    if let launchAtLoginMessage {
-                        Text(launchAtLoginMessage)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                    }
-
-                    if launchAtLoginStatus == .requiresApproval {
-                        HStack(spacing: DesignSystem.Spacing.sm) {
-                            Button {
-                                LaunchAtLoginManager.shared.openSystemSettings()
-                            } label: {
-                                Label("login_items.open_settings", systemImage: "gearshape")
-                            }
-                            .buttonStyle(.bordered)
-                            .accessibilityIdentifier("onboarding.launchAtLogin.openSettings")
-
-                            Button {
-                                updateLaunchAtLogin(false)
-                            } label: {
-                                Label("login_items.cancel_pending", systemImage: "xmark.circle")
-                            }
-                            .buttonStyle(.bordered)
-                            .accessibilityIdentifier("onboarding.launchAtLogin.cancelPending")
-                        }
-                    }
-                }
-            }
-
-            RowSurface(tone: .neutral) {
-                Label("onboarding.v2.ready.exports_later", systemImage: "square.and.arrow.up")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .accessibilityIdentifier("onboarding.ready.exportsLater")
+            Label("onboarding.v2.ready.exports_later", systemImage: "square.and.arrow.up")
+                .font(DesignSystem.Typography.caption)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("onboarding.ready.exportsLater")
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("onboarding.page.ready")
@@ -839,19 +617,22 @@ struct OnboardingView: View {
         systemImage: String,
         id: String
     ) -> some View {
-        RowSurface(tone: firstUseHealthTone) {
-            HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-                IconWell(systemImage: systemImage, tone: firstUseHealthTone)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(LocalizedStringKey(titleKey))
-                        .font(.headline)
-                    Text(LocalizedStringKey(detailKey))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: systemImage)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(DesignSystem.Colors.accentSkyBlue)
+                .frame(width: 20, height: 18)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(LocalizedStringKey(titleKey))
+                    .font(.body.weight(.semibold))
+                Text(LocalizedStringKey(detailKey))
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(L(titleKey)). \(L(detailKey))")
         .accessibilityIdentifier(id)
@@ -864,7 +645,7 @@ struct OnboardingView: View {
                 // A real cancel action closes it without completing first-run setup.
                 Button("actions.close", role: .cancel, action: onClose)
                     .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
                     .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("onboarding.close")
             } else {
@@ -880,10 +661,8 @@ struct OnboardingView: View {
             Spacer(minLength: DesignSystem.Spacing.md)
 
             if step == .value, !appState.onboardingCompleted {
-                Button {
+                Button("onboarding.v2.skip") {
                     useRecommendedDefaultsAndReviewReadiness()
-                } label: {
-                    ActionButtonLabel(L("onboarding.v2.skip"), systemImage: "forward.end", fillsWidth: false)
                 }
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier("onboarding.skipSetup")
@@ -893,20 +672,19 @@ struct OnboardingView: View {
             case .value:
                 nextButton(
                     titleKey: "onboarding.v2.next.privacy",
-                    systemImage: "hand.raised",
+                    systemImage: "arrow.right",
                     id: "onboarding.next.value"
                 )
             case .privacy:
                 nextButton(
                     titleKey: "onboarding.v2.next.ready",
-                    systemImage: "checkmark.seal",
+                    systemImage: "arrow.right",
                     id: "onboarding.next.privacy"
                 )
             case .ready:
                 readyPrimaryAction
             }
         }
-        .padding(.top, DesignSystem.Spacing.sm)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("onboarding.footer")
     }
@@ -915,7 +693,11 @@ struct OnboardingView: View {
         Button {
             goNext()
         } label: {
-            ActionButtonLabel(L(titleKey), systemImage: systemImage, fillsWidth: false)
+            HStack(spacing: 7) {
+                Text(LocalizedStringKey(titleKey))
+                    .lineLimit(1).minimumScaleFactor(0.85)
+                Image(systemName: systemImage).accessibilityHidden(true)
+            }
         }
         .buttonStyle(.borderedProminent)
         .tint(DesignSystem.Colors.accentSkyBlue)
@@ -998,7 +780,7 @@ struct OnboardingView: View {
             } label: {
                 ActionButtonLabel(
                     L("onboarding.v2.finish"),
-                    systemImage: "tray.full",
+                    systemImage: "chart.bar",
                     fillsWidth: false
                 )
             }
@@ -1188,16 +970,10 @@ struct OnboardingView: View {
         SectionCard(title: "onboarding.v2.ready.health.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
                 HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-                    IconWell(
-                        systemImage: firstUseHealthIconName,
-                        tone: firstUseHealthTone,
-                        accessibilityLabel: L("onboarding.v2.ready.health.title")
-                    )
-
                     VStack(alignment: .leading, spacing: 4) {
                         Text(LocalizedStringKey(firstUseHealthDetailKey))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(DesignSystem.Typography.caption)
+                            .foregroundStyle(DesignSystem.Colors.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
 
                         if firstUseHealthState == .archiveBlocked,
@@ -1217,6 +993,7 @@ struct OnboardingView: View {
                         systemImage: firstUseHealthIconName,
                         tone: firstUseHealthTone
                     )
+                    .fixedSize()
                 }
 
                 HStack(spacing: DesignSystem.Spacing.sm) {
@@ -1244,8 +1021,8 @@ struct OnboardingView: View {
                 ProgressView()
                     .controlSize(.small)
                 Text("onboarding.v2.ready.health.status.preparing")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("onboarding.ready.health.preparing")
@@ -1263,8 +1040,8 @@ struct OnboardingView: View {
                 ProgressView()
                     .controlSize(.small)
                 Text("onboarding.v2.ready.health.status.running")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("onboarding.ready.health.running")
@@ -1394,41 +1171,6 @@ struct OnboardingView: View {
         } else {
             healthCheckService.runQuickChecksIfNeeded()
         }
-    }
-
-    private func stepIndex(_ flowStep: Step) -> Int {
-        Step.allCases.firstIndex(of: flowStep) ?? 0
-    }
-
-    private func railTitleKey(for flowStep: Step) -> String {
-        switch flowStep {
-        case .value: return "onboarding.v2.rail.value"
-        case .privacy: return "onboarding.v2.rail.privacy"
-        case .ready: return "onboarding.v2.rail.ready"
-        }
-    }
-
-    private func railIcon(for flowStep: Step) -> String {
-        switch flowStep {
-        case .value: return "lock.doc"
-        case .privacy: return "hand.raised"
-        case .ready: return "checkmark.seal"
-        }
-    }
-
-    private var stepIconName: String {
-        guard step == .ready else { return railIcon(for: step) }
-        switch firstUseHealthState {
-        case .preparing, .running: return "waveform.path.ecg"
-        case .archiveBlocked, .failed, .blocked: return "exclamationmark.triangle.fill"
-        case .notRun: return "stethoscope"
-        case .attention: return "exclamationmark.circle.fill"
-        case .ready: return "checkmark.seal"
-        }
-    }
-
-    private var stepTone: DesignSystem.StatusTone {
-        step == .ready ? firstUseHealthTone : .info
     }
 
     private var stepTitleKey: String {

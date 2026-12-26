@@ -4,6 +4,9 @@ import Foundation
 enum TimeText {
     static func duration(_ seconds: Int64, compact: Bool = false) -> String {
         if seconds >= 3_600 {
+            if seconds % 3_600 < 60 {
+                return String(format: L("time.duration.hours"), seconds / 3_600)
+            }
             return String(format: L(compact ? "time.duration.compact" : "time.duration.long"),
                           seconds / 3_600, (seconds % 3_600) / 60)
         }

@@ -75,15 +75,28 @@ struct TimeRecordsView: View {
         let rows = matches
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text(title).font(.title2.bold()).lineLimit(1)
-                Text(TimeText.duration(rows.reduce(0) { $0 + $1.seconds })).monospacedDigit().foregroundStyle(.secondary)
+                Text(title)
+                    .font(DesignSystem.Typography.title)
+                    .lineLimit(1).truncationMode(.middle)
+                    .help(title).accessibilityAddTraits(.isHeader)
+                DurationLabel(seconds: rows.reduce(0) { $0 + $1.seconds }, size: 19,
+                              color: DesignSystem.Colors.accentSkyBlue)
+                    .fixedSize().padding(.leading, 4)
                 Spacer()
                 Button("time.evidence.done") { dismiss() }.keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("time.records.done")
             }
-            TextField("time.evidence.search", text: $query).textFieldStyle(.roundedBorder)
-                .accessibilityIdentifier("time.records.search")
-                .onChange(of: query) { _, _ in limit = 100 }
+            HStack(spacing: 7) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(DesignSystem.Colors.mutedText)
+                    .accessibilityHidden(true)
+                TextField("time.evidence.search", text: $query)
+                    .textFieldStyle(.plain)
+                    .accessibilityIdentifier("time.records.search")
+                    .onChange(of: query) { _, _ in limit = 100 }
+            }
+            .padding(9)
+            .background(DesignSystem.Colors.inset, in: RoundedRectangle(cornerRadius: 8))
             if rows.isEmpty {
                 ContentUnavailableView("time.evidence.none", systemImage: "magnifyingglass")
             } else {
@@ -102,6 +115,7 @@ struct TimeRecordsView: View {
             }
         }
         .padding(20).frame(minWidth: 530, idealWidth: 660, minHeight: 380, idealHeight: 510)
+        .background(DesignSystem.Colors.paper)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("time.records.page")
         .sheet(item: $editing) { item in
@@ -117,21 +131,24 @@ struct TimeRecordsView: View {
             Circle().fill(kind.tint).frame(width: 9, height: 9).padding(.top, 4)
             VStack(alignment: .leading, spacing: 4) {
                 Text(kind == .idle ? TimeText.kind(kind) : TimeText.subject(item.label.subject))
-                    .fontWeight(.semibold).lineLimit(1)
-                Text(recorded).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                    .font(DesignSystem.Typography.sectionHeader).lineLimit(1)
+                    .truncationMode(.middle).foregroundStyle(DesignSystem.Colors.primaryText)
+                Text(recorded).font(DesignSystem.Typography.caption.monospacedDigit())
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
                 if let title = TimeClassifier.readable(item.source.windowTitle) {
-                    Text(verbatim: title).lineLimit(2).truncationMode(.middle).textSelection(.enabled)
+                    Text(verbatim: title)
+                        .lineLimit(2).truncationMode(.middle).textSelection(.enabled)
+                        .padding(.vertical, 2)
                 }
-                HStack(spacing: 6) {
-                    if !item.source.isIdle { Text(verbatim: item.source.appName) }
-                    Text(TimeText.kind(kind))
-                    Text(TimeText.reason(item.label.basis))
-                }
-                .font(.caption).foregroundStyle(.secondary)
+                Text(verbatim: metadata(item))
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 6)
             VStack(alignment: .trailing, spacing: 6) {
-                Text(TimeText.duration(item.seconds)).monospacedDigit().fontWeight(.medium)
+                DurationLabel(seconds: item.seconds, size: 16, compact: true)
+                    .fixedSize()
                 if let checkpoint, item.source.startTime < checkpoint {
                     Text("time.evidence.reviewed").font(.caption).foregroundStyle(.secondary)
                 } else if !item.source.isIdle {
@@ -139,8 +156,21 @@ struct TimeRecordsView: View {
                         .buttonStyle(.link).accessibilityIdentifier("time.records.correct")
                 }
             }
+            .fixedSize()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 3)
+    }
+
+    private func metadata(_ item: TimeSlice) -> String {
+        let kind = TimeText.kind(item.label.kind)
+        var parts = [String]()
+        if !item.source.isIdle, item.source.appName != TimeText.subject(item.label.subject) {
+            parts.append(item.source.appName)
+        }
+        if item.label.kind != .idle { parts.append(kind) }
+        parts.append(TimeText.reason(item.label.basis))
+        return parts.joined(separator: " · ")
     }
 }
 
@@ -163,13 +193,22 @@ private struct TimeCorrectionView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("time.evidence.correct").font(.title2.bold())
-            Text(verbatim: item.source.appName).font(.headline)
-            if let title = TimeClassifier.readable(item.source.windowTitle) {
-                Text(verbatim: title).lineLimit(3).textSelection(.enabled)
+            Text("time.evidence.edit")
+                .font(DesignSystem.Typography.title)
+                .accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(verbatim: item.source.appName).font(.body.weight(.medium))
+                if let title = TimeClassifier.readable(item.source.windowTitle) {
+                    Text(verbatim: title)
+                        .lineLimit(3).truncationMode(.middle).textSelection(.enabled)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .background(DesignSystem.Colors.inset, in: RoundedRectangle(cornerRadius: 10))
             if item.start != item.source.startTime || item.end != item.source.endTime {
-                Text("time.evidence.coverage").foregroundStyle(.orange)
+                Label("time.evidence.coverage", systemImage: "exclamationmark.triangle").foregroundStyle(DesignSystem.Colors.caution)
             }
             Picker("time.evidence.kind", selection: $kind) {
                 ForEach(TimeKind.allCases.filter { $0 != .idle }) { kind in Text(TimeText.kind(kind)).tag(kind) }
@@ -180,10 +219,16 @@ private struct TimeCorrectionView: View {
                     .accessibilityIdentifier("time.correction.subject")
             }
             if let title = item.source.windowTitle, TimeClassifier.readable(title) == title {
-                Toggle("time.evidence.repeat", isOn: $remember).accessibilityIdentifier("time.correction.remember")
-                Text("time.evidence.repeat.detail").foregroundStyle(.secondary).font(.callout)
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("time.evidence.repeat", isOn: $remember).accessibilityIdentifier("time.correction.remember")
+                    Text("time.evidence.repeat.detail")
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
+                        .font(DesignSystem.Typography.caption)
+                        .lineSpacing(2).padding(.leading, 20)
+                }
             }
-            if let error { Text(error).foregroundStyle(.red) }
+            if let error { Text(error).foregroundStyle(DesignSystem.Colors.danger) }
+            Divider()
             HStack {
                 if item.source.userTagOverrideId != nil {
                     Button("time.evidence.undo") { save(.automatic) }
@@ -198,6 +243,7 @@ private struct TimeCorrectionView: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .padding(22).frame(width: 470)
+        .background(DesignSystem.Colors.paper)
         .disabled(saving)
         .interactiveDismissDisabled(saving)
     }
@@ -238,20 +284,30 @@ struct TimeReportView: View {
     var body: some View {
         let text = TimeText.report(data, dateLabel: dateLabel, mode: mode, includeAll: includeAll)
         VStack(alignment: .leading, spacing: 14) {
-            Text(mode == .week ? "time.report.week" : "time.report").font(.title2.bold())
+            Text(mode == .week ? "time.report.week" : "time.report")
+                .font(DesignSystem.Typography.title)
+                .accessibilityAddTraits(.isHeader)
             Toggle("time.report.includeAll", isOn: $includeAll)
                 .onChange(of: includeAll) { _, _ in copied = nil }
                 .accessibilityIdentifier("time.report.includeAll")
-            Text("time.report.details").font(.callout).foregroundStyle(.secondary)
             ScrollView {
-                Text(verbatim: text).font(.body.monospacedDigit()).lineSpacing(4).textSelection(.enabled)
+                Text(verbatim: text)
+                    .font(.body.monospacedDigit())
+                    .foregroundStyle(DesignSystem.Colors.primaryText)
+                    .lineSpacing(5).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(14)
                     .accessibilityIdentifier("time.report.body")
             }
-            .background(DesignSystem.Colors.cardBackground, in: RoundedRectangle(cornerRadius: 10))
+            .background(DesignSystem.Colors.paper, in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(DesignSystem.Colors.hairline))
+            Label("time.report.details", systemImage: "lock")
+                .font(DesignSystem.Typography.caption)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
             HStack {
                 if let copied {
-                    Text(copied ? "time.report.copied" : "time.report.failed").foregroundStyle(.secondary)
+                    Text(copied ? "time.report.copied" : "time.report.failed")
+                        .foregroundStyle(copied ? DesignSystem.Colors.positive : DesignSystem.Colors.danger)
                 }
                 Spacer()
                 Button("time.evidence.done") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -261,5 +317,6 @@ struct TimeReportView: View {
             }
         }
         .padding(22).frame(minWidth: 490, idealWidth: 580, minHeight: 360, idealHeight: 510)
+        .background(DesignSystem.Colors.background)
     }
 }

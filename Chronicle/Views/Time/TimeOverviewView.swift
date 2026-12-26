@@ -73,6 +73,9 @@ struct TimeOverviewView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             TimeOverviewHeader(mode: $mode, date: $date, loading: loader.loading) { load(checkpoint: true) }
+                .frame(maxWidth: 1000)
+                .padding(.trailing, 6)
+                .frame(maxWidth: .infinity)
             Group {
                 if let error = loader.error {
                     RecoverableContentUnavailableView(
@@ -80,27 +83,31 @@ struct TimeOverviewView: View {
                         retryAccessibilityIdentifier: "time.retry", onRetry: { load(checkpoint: true) }
                     )
                 } else if let data = loader.value {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 14) {
-                            trackingNotice
-                            if data.observed > 0 {
-                                TimeBreakdown(data: data, mode: mode, showAll: $showAll, inspect: {
-                                    showRecords(data, filter: $0)
-                                }, openReport: {
-                                    selectedSheet = .report(data, mode.displaySubtitle(for: date), mode)
-                                }, drill: drill)
-                            } else {
-                                empty
+                    GeometryReader { viewport in
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 14) {
+                                trackingNotice
+                                if data.observed > 0 {
+                                    TimeBreakdown(data: data, mode: mode, showAll: $showAll, inspect: {
+                                        showRecords(data, filter: $0)
+                                    }, openReport: {
+                                        selectedSheet = .report(data, mode.displaySubtitle(for: date), mode)
+                                    }, drill: drill, compactHeight: viewport.size.height < 605)
+                                } else {
+                                    empty
+                                }
+                                if needsTitleGuidance { privacyNotice }
+                                method(data)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 5)
                             }
-                            if needsTitleGuidance { privacyNotice }
-                            method(data)
+                            .frame(maxWidth: 1000, alignment: .leading)
+                            .padding(.bottom, 16)
+                            .frame(maxWidth: .infinity)
                         }
-                        .frame(maxWidth: 1000, alignment: .leading)
-                        .padding(.bottom, 16)
-                        .frame(maxWidth: .infinity)
+                        .contentMargins(.trailing, 6, for: .scrollContent)
+                        .id("\(mode.rawValue)-\(data.start)")
                     }
-                    .contentMargins(.trailing, 6, for: .scrollContent)
-                    .id("\(mode.rawValue)-\(data.start)")
                 } else {
                     ProgressView()
                 }
@@ -110,7 +117,7 @@ struct TimeOverviewView: View {
         .padding(.leading, 22)
         .padding(.trailing, 16)
         .padding(.top, 18)
-        .background(DesignSystem.Colors.background)
+        .background(DesignSystem.Colors.paper)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("time.page")
         .onAppear { visible = true; load(checkpoint: true) }
@@ -145,13 +152,26 @@ struct TimeOverviewView: View {
     }
 
     private var empty: some View {
-        ContentUnavailableView {
-            Label("time.empty", systemImage: "clock")
-        } description: {
+        VStack(spacing: 9) {
+            DawnIllustration()
+                .frame(maxWidth: 368, maxHeight: 95)
+                .frame(height: 98)
+                .padding(.bottom, 5)
+            Text("time.empty")
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(DesignSystem.Colors.primaryText)
+                .accessibilityAddTraits(.isHeader)
             Text(showingCurrentPeriod && appState.captureRuntimePresentationState == .recording
                  ? "time.empty.detail" : "time.empty.other")
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
+                .lineSpacing(3)
+                .frame(maxWidth: 354)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .frame(maxWidth: .infinity, minHeight: 210)
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 34)
+        .accessibilityElement(children: .combine)
         .accessibilityIdentifier("time.empty")
     }
 
@@ -190,52 +210,94 @@ struct TimeOverviewView: View {
     private func notice(_ text: LocalizedStringKey, icon: String, action: LocalizedStringKey,
                         identifier: String, perform: @escaping () -> Void) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: icon).foregroundStyle(.orange)
-            Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
+            Image(systemName: icon)
+                .font(.system(size: 16))
+                .foregroundStyle(DesignSystem.Colors.caution)
+                .accessibilityHidden(true)
+            Text(text).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             Button(action, action: perform).accessibilityIdentifier(identifier)
         }
+        .padding(13)
+        .background(DesignSystem.Colors.caution.opacity(0.075), in: RoundedRectangle(cornerRadius: 12))
     }
 
     private var privacyNotice: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "lock.shield").font(.title3).foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("time.notice.titles").font(.subheadline.bold())
-                Text("time.notice.detail").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 14) {
+                privacyCopy.frame(minWidth: 255, idealWidth: 345, maxWidth: .infinity, alignment: .leading)
+                privacyButton.fixedSize()
             }
-            Spacer(minLength: 4)
-            Button("time.notice.action") { AppWindowRouter.shared.open(.settings(.privacy)) }
-                .accessibilityIdentifier("time.privacy")
+            VStack(alignment: .leading, spacing: 10) {
+                privacyCopy
+                privacyButton
+            }
         }
-        .padding(.vertical, 5)
+        .padding(15)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(DesignSystem.Colors.inset, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private var privacyCopy: some View {
+        HStack(alignment: .top, spacing: 11) {
+            Image(systemName: "lock.shield")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(DesignSystem.Colors.accentSkyBlue)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 5) {
+                Text("time.notice.titles")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(DesignSystem.Colors.primaryText)
+                Text("time.notice.detail")
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var privacyButton: some View {
+        Button("time.notice.action") { AppWindowRouter.shared.open(.settings(.privacy)) }
+            .accessibilityIdentifier("time.privacy")
     }
 
     private func method(_ data: TimeEstimate) -> some View {
         DisclosureGroup {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
                 Text("time.method.explain")
                 Text("time.method.context")
                 Text("time.method.reading")
-                Toggle("time.strict", isOn: $includeReading).accessibilityIdentifier("time.includeReading")
+                Toggle("time.strict", isOn: $includeReading)
+                    .font(.body).foregroundStyle(DesignSystem.Colors.primaryText)
+                    .accessibilityIdentifier("time.includeReading")
                 Text("time.method.limit")
             }
-            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            .padding(.top, 6).frame(maxWidth: .infinity, alignment: .leading)
+            .lineSpacing(3)
+            .font(DesignSystem.Typography.caption)
+            .foregroundStyle(DesignSystem.Colors.secondaryText)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
         } label: {
-            HStack(spacing: 12) {
-                Text("time.method").fontWeight(.medium)
-                if data.reading > 0 {
-                    Text(String(format: L("time.report.reading"), TimeText.duration(data.reading)))
-                        .foregroundStyle(.secondary)
-                }
-                if data.contextual > 0 {
-                    Text(String(format: L("time.report.context"), TimeText.duration(data.contextual)))
-                        .foregroundStyle(.secondary)
-                }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 14) { methodLabel(data) }
+                VStack(alignment: .leading, spacing: 5) { methodLabel(data) }
             }
+            .font(DesignSystem.Typography.caption)
+            .foregroundStyle(DesignSystem.Colors.secondaryText)
         }
         .accessibilityIdentifier("time.method")
+    }
+
+    @ViewBuilder private func methodLabel(_ data: TimeEstimate) -> some View {
+        Text("time.method").fontWeight(.medium)
+        if data.reading > 0 {
+            Text(String(format: L("time.report.reading"), TimeText.duration(data.reading)))
+        }
+        if data.contextual > 0 {
+            Text(String(format: L("time.report.context"), TimeText.duration(data.contextual)))
+        }
     }
 
     private var showingCurrentPeriod: Bool {
