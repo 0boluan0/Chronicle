@@ -191,7 +191,7 @@ struct ArchiveRecoveryNoticeView: View {
             Label("archive.recovery_notice.open_health", systemImage: "stethoscope")
         }
         .buttonStyle(.borderedProminent)
-        .tint(DesignSystem.StatusTone.warning.color)
+        .tint(DesignSystem.StatusTone.warning.buttonFill)
         .accessibilityIdentifier("archive.recoveryNotice.openHealth")
 
         Button {

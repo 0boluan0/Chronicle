@@ -2355,7 +2355,7 @@ struct ReportsWorkspaceView: View {
                     reportActionButtonLabel(L("reports.reselect_folder"), systemImage: "folder.badge.plus")
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(DesignSystem.Colors.accentSkyBlue)
+                .tint(DesignSystem.StatusTone.info.buttonFill)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }

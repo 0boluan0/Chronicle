@@ -496,7 +496,7 @@ struct PrivacyPreferencesView: View {
             )
         }
         .buttonStyle(.borderedProminent)
-        .tint(DesignSystem.Colors.accentSkyBlue)
+        .tint(DesignSystem.StatusTone.info.buttonFill)
         .disabled(
             !canBeginPortableArchiveOperation
                 || portableArchiveOperation.requiresRestart
@@ -757,7 +757,7 @@ struct PrivacyPreferencesView: View {
                 )
             }
             .buttonStyle(.borderedProminent)
-            .tint(DesignSystem.Colors.accentSkyBlue)
+            .tint(DesignSystem.StatusTone.info.buttonFill)
             .disabled(isExportingDiagnostics)
             .accessibilityIdentifier("privacy.exportDiagnostics")
         }

@@ -433,6 +433,13 @@ extension TimeEstimateTests {
         for dark in [false, true] {
             let appearance = try XCTUnwrap(NSAppearance(named: dark ? .darkAqua : .aqua))
             appearance.performAsCurrentDrawingAppearance {
+                for tone in DesignSystem.StatusTone.allCases {
+                    let fill = tone.buttonFill
+                    XCTAssertGreaterThanOrEqual(contrast(.white, fill), 4.5, "Button label on \(tone)")
+                    for background in [Colors.paper, Colors.cardBackground] {
+                        XCTAssertGreaterThanOrEqual(contrast(fill, background), 3, "Button boundary for \(tone)")
+                    }
+                }
                 for label in [Colors.primaryText, Colors.secondaryText, Colors.accentSkyBlue] {
                     XCTAssertGreaterThanOrEqual(contrast(label, LakeScene.sky), 4.5)
                 }

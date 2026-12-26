@@ -128,7 +128,7 @@ struct DebugPreferencesView: View {
             debugActionLabel(L("preferences.debug.action.open_support"), systemImage: "stethoscope")
         }
         .buttonStyle(.borderedProminent)
-        .tint(DesignSystem.Colors.accentSkyBlue)
+        .tint(DesignSystem.StatusTone.info.buttonFill)
         .accessibilityIdentifier("preferences.debug.openSupport")
     }
 

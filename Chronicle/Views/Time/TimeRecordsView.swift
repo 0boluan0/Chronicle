@@ -135,7 +135,8 @@ struct TimeRecordsView: View {
     private func record(_ item: TimeSlice, last: Bool) -> some View {
         let kind = item.label.kind
         let stamps = clock.stamps(for: item)
-        let name = kind == .idle ? TimeText.kind(kind) : TimeText.subject(item.label.subject)
+        let rawTitle = TimeClassifier.readable(item.source.windowTitle)
+        let name = recordName(item, title: rawTitle)
         return HStack(alignment: .top, spacing: 13) {
             VStack(alignment: .trailing, spacing: 5) {
                 Text(stamps.start).fontWeight(.medium).foregroundStyle(DesignSystem.Colors.primaryText)
@@ -171,7 +172,7 @@ struct TimeRecordsView: View {
                     .font(DesignSystem.Typography.caption)
                     .foregroundStyle(DesignSystem.Colors.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
-                if let title = TimeClassifier.readable(item.source.windowTitle), title != name {
+                if let title = rawTitle, title != name {
                     Text(verbatim: title)
                         .lineLimit(2).truncationMode(.middle)
                         .textSelection(.enabled)
@@ -196,6 +197,16 @@ struct TimeRecordsView: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .padding(.bottom, last ? 21 : 26)
+    }
+
+    /// If a recognised topic and the window title differ only in case, keep
+    /// the original title selectable once. Never recase a custom name.
+    private func recordName(_ item: TimeSlice, title: String?) -> String {
+        if item.label.kind == .idle { return TimeText.kind(.idle) }
+        let name = TimeText.subject(item.label.subject)
+        guard case .topic = item.label.subject, let title,
+              title.caseInsensitiveCompare(name) == .orderedSame else { return name }
+        return title
     }
 
     private func metadata(_ item: TimeSlice) -> String {

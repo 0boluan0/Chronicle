@@ -83,7 +83,7 @@ struct SupportPreferencesView: View {
                             supportActionLabel(L("support.actions.check_updates"), systemImage: "arrow.down.circle")
                         }
                         .buttonStyle(.borderedProminent)
-                        .tint(DesignSystem.Colors.accentSkyBlue)
+                        .tint(DesignSystem.StatusTone.info.buttonFill)
                         .accessibilityIdentifier("support.identity.checkUpdates")
 
                         Button {
@@ -196,7 +196,7 @@ struct SupportPreferencesView: View {
                             feedbackBundleActionLabel
                         }
                         .buttonStyle(.borderedProminent)
-                        .tint(DesignSystem.Colors.accentSkyBlue)
+                        .tint(DesignSystem.StatusTone.info.buttonFill)
                         .disabled(isCreatingFeedbackBundle)
                         .accessibilityIdentifier("support.feedback.createBundle")
                     }
@@ -333,7 +333,7 @@ struct SupportPreferencesView: View {
                 supportActionLabel(L("popover.self_check.run"), systemImage: "stethoscope")
             }
             .buttonStyle(.borderedProminent)
-            .tint(DesignSystem.Colors.accentSkyBlue)
+            .tint(DesignSystem.StatusTone.info.buttonFill)
             .disabled(healthCheck.isRunning)
             .accessibilityIdentifier("support.runSelfCheck")
         case .running:
@@ -350,7 +350,7 @@ struct SupportPreferencesView: View {
                 supportActionLabel(L("support.readiness.review_fixes"), systemImage: "wrench.and.screwdriver")
             }
             .buttonStyle(.borderedProminent)
-            .tint(DesignSystem.Colors.accentSkyBlue)
+            .tint(DesignSystem.StatusTone.info.buttonFill)
             .accessibilityIdentifier("support.reviewFixes")
         case .ready:
             Button {
@@ -359,7 +359,7 @@ struct SupportPreferencesView: View {
                 supportActionLabel(L("support.readiness.open_report"), systemImage: "doc.text.magnifyingglass")
             }
             .buttonStyle(.borderedProminent)
-            .tint(DesignSystem.Colors.accentSkyBlue)
+            .tint(DesignSystem.StatusTone.info.buttonFill)
             .accessibilityIdentifier("support.openHealthReport")
         }
     }

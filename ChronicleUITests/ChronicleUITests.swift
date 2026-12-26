@@ -1701,7 +1701,7 @@ final class ChronicleUITests: XCTestCase {
             app.staticTexts[
                 surfaceLabel(
                     english: "Saved reviews (1) keep the original text. Your changes apply only to Notes.",
-                    simplifiedChinese: "这条笔记已存入 1 次复盘。修改只在“笔记”中生效，那些复盘会保留原文。"
+                    simplifiedChinese: "修改只在「笔记」里生效。已有 1 次复盘保存了这条笔记的原文。"
                 )
             ].waitForExistence(timeout: 5)
         )
@@ -1736,7 +1736,7 @@ final class ChronicleUITests: XCTestCase {
         clickElement(deleteReviewedNote, in: app)
         let reviewedDeletionMessage = surfaceLabel(
             english: "“\(editedLiveNoteText)” will be deleted from Notes. Your saved review will keep its copy.",
-            simplifiedChinese: "将从“笔记”中删除“\(editedLiveNoteText)”。之前的那次复盘会保留原文。"
+            simplifiedChinese: "将从「笔记」中删除“\(editedLiveNoteText)”。已保存的那次复盘仍会保留原文。"
         )
         XCTAssertTrue(app.staticTexts[reviewedDeletionMessage].waitForExistence(timeout: 5))
         let confirmDelete = app.windows.buttons[

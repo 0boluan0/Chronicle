@@ -801,7 +801,7 @@ struct DashboardView: View {
                     )
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(DesignSystem.Colors.accentSkyBlue)
+                .tint(DesignSystem.StatusTone.info.buttonFill)
                 .accessibilityIdentifier("dashboard.retryArchive")
 
                 Button {

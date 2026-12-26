@@ -244,14 +244,14 @@ struct TimeTrend: View {
                     }
                 Color.clear.frame(width: step, height: axisHeight)
                     .overlay(alignment: .bottom) {
-                        if showLabel(index) {
+                        if showLabel(index, step: step) {
                             Text(axis[index])
                                 .font(.system(size: 11, weight: isHovered ? .semibold : .regular))
                                 .monospacedDigit()
                                 .foregroundStyle(isHovered ? DesignSystem.Colors.accentSkyBlue : DesignSystem.Colors.mutedText)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.72)
-                                .frame(width: max(step, mode == .month ? 17 : 16))
+                                .frame(width: max(step, mode == .year ? 27 : 17))
                         }
                     }
             }
@@ -274,10 +274,13 @@ struct TimeTrend: View {
         }
     }
 
-    private func showLabel(_ index: Int) -> Bool {
+    private func showLabel(_ index: Int, step: CGFloat) -> Bool {
         switch mode {
         case .day: return index.isMultiple(of: 3)
         case .month: return index.isMultiple(of: 5)
+        // Keep November and December from touching on a narrow annual plot.
+        // Every month retains its full hover text and accessibility label.
+        case .year: return step >= 29 || index.isMultiple(of: 2)
         default: return true
         }
     }

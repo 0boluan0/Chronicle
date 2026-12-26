@@ -250,9 +250,15 @@ struct TimeBreakdown: View {
     private func study(size: CGFloat? = nil) -> some View {
         Button { inspect(.learning) } label: {
             VStack(alignment: .leading, spacing: 2) {
-                Text("time.learning")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(DesignSystem.Colors.primaryText)
+                HStack(spacing: 6) {
+                    Text("time.learning")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(DesignSystem.Colors.primaryText)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
+                        .accessibilityHidden(true)
+                }
                 DurationLabel(seconds: data.learning, size: size ?? (compactHeight ? 50 : 57))
             }
         }

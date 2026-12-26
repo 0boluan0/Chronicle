@@ -26,7 +26,7 @@ struct GlobalShortcutRecorder: View {
                 .frame(minWidth: 116)
             }
             .buttonStyle(.borderedProminent)
-            .tint(isRecording ? DesignSystem.StatusTone.warning.color : DesignSystem.Colors.accentSkyBlue)
+            .tint(isRecording ? DesignSystem.StatusTone.warning.buttonFill : DesignSystem.StatusTone.info.buttonFill)
             .accessibilityLabel(L("preferences.shortcut.recorder.accessibility_label"))
             .accessibilityValue(
                 isRecording

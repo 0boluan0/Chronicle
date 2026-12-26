@@ -277,7 +277,7 @@ struct TagsManagementView: View {
                 }
             }
             .buttonStyle(.borderedProminent)
-            .tint(DesignSystem.Colors.accentSkyBlue)
+            .tint(DesignSystem.StatusTone.info.buttonFill)
             .disabled(isRestoringStarterCategories)
             .accessibilityIdentifier("tags.review.restoreStarters")
         case .ready:
@@ -287,7 +287,7 @@ struct TagsManagementView: View {
                 tagsRulesActionLabel(L("tags.review.review_apps"), systemImage: "rectangle.grid.1x2")
             }
             .buttonStyle(.borderedProminent)
-            .tint(DesignSystem.Colors.accentSkyBlue)
+            .tint(DesignSystem.StatusTone.info.buttonFill)
             .accessibilityIdentifier("tags.review.reviewApps")
         }
     }
@@ -381,7 +381,7 @@ struct TagsManagementView: View {
             }
         }
         .buttonStyle(.borderedProminent)
-        .tint(DesignSystem.Colors.accentSkyBlue)
+        .tint(DesignSystem.StatusTone.info.buttonFill)
         .disabled(createState.isSubmitting || !tagComposerHasText)
         .accessibilityLabel(L("tags.create.add"))
         .accessibilityIdentifier("tags.create.add")
@@ -879,7 +879,7 @@ struct RulesManagementView: View {
                     tagsRulesActionLabel(L("rules.review.accept_top_suggestion"), systemImage: "checkmark")
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(DesignSystem.Colors.accentSkyBlue)
+                .tint(DesignSystem.StatusTone.info.buttonFill)
                 .disabled(isCreatingSuggestedRule)
                 .accessibilityIdentifier("rules.review.acceptTopSuggestion")
             }
@@ -890,7 +890,7 @@ struct RulesManagementView: View {
                 tagsRulesActionLabel(L("rules.review.create_first"), systemImage: "plus")
             }
             .buttonStyle(.borderedProminent)
-            .tint(DesignSystem.Colors.accentSkyBlue)
+            .tint(DesignSystem.StatusTone.info.buttonFill)
             .accessibilityIdentifier("rules.review.createFirst")
         case .paused:
             Button {
@@ -899,7 +899,7 @@ struct RulesManagementView: View {
                 tagsRulesActionLabel(L("rules.recompute_range"), systemImage: "arrow.triangle.2.circlepath")
             }
             .buttonStyle(.borderedProminent)
-            .tint(DesignSystem.Colors.accentSkyBlue)
+            .tint(DesignSystem.StatusTone.info.buttonFill)
             .disabled(isRecomputingTags)
             .accessibilityIdentifier("rules.review.recompute")
         case .ready:
@@ -909,7 +909,7 @@ struct RulesManagementView: View {
                 tagsRulesActionLabel(L("rules.review.apply_now"), systemImage: "arrow.triangle.2.circlepath")
             }
             .buttonStyle(.borderedProminent)
-            .tint(DesignSystem.Colors.accentSkyBlue)
+            .tint(DesignSystem.StatusTone.info.buttonFill)
             .disabled(isRecomputingTags)
             .accessibilityIdentifier("rules.review.applyNow")
         }
@@ -1010,7 +1010,7 @@ struct RulesManagementView: View {
             }
         }
         .buttonStyle(.borderedProminent)
-        .tint(DesignSystem.Colors.accentSkyBlue)
+        .tint(DesignSystem.StatusTone.info.buttonFill)
         .disabled(createState.isSubmitting || !ruleComposerHasText)
         .accessibilityLabel(L("rules.create.add"))
         .accessibilityIdentifier("rules.create.add")
@@ -1493,7 +1493,7 @@ struct RulesManagementView: View {
             tagsRulesActionLabel(L("rules.suggestions.create"), systemImage: "plus")
         }
         .buttonStyle(.borderedProminent)
-        .tint(DesignSystem.Colors.accentSkyBlue)
+        .tint(DesignSystem.StatusTone.info.buttonFill)
         .disabled(isCreatingSuggestedRule)
         .frame(maxWidth: .infinity, minHeight: 34, alignment: .trailing)
     }
@@ -1714,7 +1714,7 @@ private struct TagEditorRow: View {
                 tagsRulesActionLabel(L("tags.row.save_category"), systemImage: "checkmark")
             }
             .buttonStyle(.borderedProminent)
-            .tint(DesignSystem.Colors.accentSkyBlue)
+            .tint(DesignSystem.StatusTone.info.buttonFill)
             .disabled(trimmedName.isEmpty)
             .accessibilityIdentifier("tags.row.save")
 
@@ -1930,7 +1930,7 @@ private struct RuleEditorRow: View {
                 Label("rules.row.save_changes", systemImage: "checkmark")
             }
             .buttonStyle(.borderedProminent)
-            .tint(DesignSystem.Colors.accentSkyBlue)
+            .tint(DesignSystem.StatusTone.info.buttonFill)
             .accessibilityIdentifier("rules.row.save")
 
             Button {

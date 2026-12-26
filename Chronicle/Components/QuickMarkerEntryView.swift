@@ -286,7 +286,7 @@ struct QuickMarkerEntryView: View {
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
-            .tint(DesignSystem.StatusTone.warning.color)
+            .tint(DesignSystem.StatusTone.warning.buttonFill)
             .disabled(isSubmitting)
             .frame(maxWidth: .infinity)
             .accessibilityIdentifier("quickMarker.activeReminder.stop")
@@ -415,7 +415,7 @@ struct QuickMarkerEntryView: View {
         }
         .buttonStyle(.borderedProminent)
         .controlSize(.regular)
-        .tint(submitButtonTone.color)
+        .tint(submitButtonTone.buttonFill)
         .disabled(isSubmitting || trimmedMarkerText.isEmpty)
         .fixedSize()
         .accessibilityIdentifier("quickMarker.submit")

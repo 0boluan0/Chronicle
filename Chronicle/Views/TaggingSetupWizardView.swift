@@ -273,7 +273,7 @@ struct TaggingSetupWizardView: View {
             wizardActionLabel(wizardPrimaryActionTitle, systemImage: wizardPrimaryActionIconName)
         }
         .buttonStyle(.borderedProminent)
-        .tint(wizardPrimaryActionTone.color)
+        .tint(wizardPrimaryActionTone.buttonFill)
         .disabled(wizardPrimaryActionIsDisabled)
         .accessibilityIdentifier("wizard.apply")
     }

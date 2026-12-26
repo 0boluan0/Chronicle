@@ -44,7 +44,7 @@ enum DesignSystem {
     enum Typography {
         static let pageTitle = Font.system(size: 24, weight: .semibold, design: .serif)
         static let wordmark = Font.system(size: 18, weight: .bold, design: .serif)
-        static let title = Font.system(size: 21, weight: .semibold)
+        static let title = Font.system(size: 21, weight: .semibold, design: .serif)
         static let sectionHeader = Font.system(size: 14, weight: .semibold)
         static let body = Font.body
         static let caption = Font.system(size: 12)
@@ -75,12 +75,32 @@ enum DesignSystem {
         }
     }
 
-    enum StatusTone: Equatable {
+    enum StatusTone: Equatable, CaseIterable {
         case neutral
         case info
         case success
         case warning
         case critical
+
+        private enum ButtonFill {
+            static let neutral = Colors.adaptive(0x566178, 0x626F88)
+            static let info = Colors.adaptive(0x335CC8, 0x406AD0)
+            static let success = Colors.adaptive(0x146F54, 0x16815E)
+            static let warning = Colors.adaptive(0x91500D, 0xA45D12)
+            static let critical = Colors.adaptive(0xB22B3A, 0xC83C4B)
+        }
+
+        /// Prominent buttons retain white labels in both appearances.
+        /// Lighter accents are intended for text drawn directly on dark paper.
+        var buttonFill: Color {
+            switch self {
+            case .neutral: return ButtonFill.neutral
+            case .info: return ButtonFill.info
+            case .success: return ButtonFill.success
+            case .warning: return ButtonFill.warning
+            case .critical: return ButtonFill.critical
+            }
+        }
 
         var color: Color {
             switch self {

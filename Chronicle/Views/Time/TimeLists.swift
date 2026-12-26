@@ -63,6 +63,7 @@ struct TimeActivityList: View {
     let data: TimeEstimate
     let compact: Bool
     let inspect: (TimeRecordFilter) -> Void
+    @State private var hoveringTotal = false
 
     var body: some View {
         let shares = ActivityShare.segments(in: data)
@@ -100,8 +101,12 @@ struct TimeActivityList: View {
             }
             .padding(.horizontal, 21)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background { ActivityDial(shares: shares) }
+            .background {
+                Circle().fill(DesignSystem.Colors.accentSkyBlue.opacity(hoveringTotal ? 0.085 : 0))
+                ActivityDial(shares: shares)
+            }
             .contentShape(Circle())
+            .onHover { hoveringTotal = $0 }
         }
         .buttonStyle(.plain)
         .help(L("time.evidence.all"))

@@ -486,6 +486,7 @@ struct PendingReviewView: View {
     @State private var initialLoadError: String?
     @State private var isCompletingReview = false
     @State private var reviewNote = ""
+    @FocusState private var reviewNoteFocused: Bool
     @State private var statusMessage: StatusMessage?
     @State private var showsManualBlockSheet = false
     @State private var isCreatingManualBlock = false
@@ -954,7 +955,7 @@ struct PendingReviewView: View {
                             Label("popover.tracking.open_health", systemImage: "stethoscope")
                         }
                         .buttonStyle(.borderedProminent)
-                        .tint(DesignSystem.StatusTone.critical.color)
+                        .tint(DesignSystem.StatusTone.critical.buttonFill)
                         .accessibilityIdentifier("pendingReview.empty.openHealth")
                     } else if emptyCaptureMode == .paused {
                         Button {
@@ -1192,7 +1193,9 @@ struct PendingReviewView: View {
 
                 TextField("pending_review.complete.note_placeholder", text: $reviewNote, axis: .vertical)
                     .lineLimit(2...5)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain)
+                    .focused($reviewNoteFocused)
+                    .modifier(WritingPaper(focused: reviewNoteFocused, inset: 10))
                     .disabled(reviewEditingDisabled)
                     .accessibilityIdentifier("pendingReview.reviewNote")
 
@@ -2997,29 +3000,50 @@ private struct ManualWorkBlockSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.lg) {
-            Text("pending_review.manual.title")
-                .font(DesignSystem.Typography.title)
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("manualBlock.heading")
-            Text("pending_review.manual.detail")
-                .font(.body)
-                .lineSpacing(2)
-                .fixedSize(horizontal: false, vertical: true)
-                .foregroundStyle(DesignSystem.Colors.secondaryText)
+            HStack(spacing: 13) {
+                JournalVignette.watch.image(side: 58)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("pending_review.manual.title")
+                        .font(DesignSystem.Typography.title)
+                        .foregroundStyle(DesignSystem.Colors.primaryText)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("manualBlock.heading")
+                    Text("pending_review.manual.detail")
+                        .font(DesignSystem.Typography.caption)
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
+                }
+            }
 
             TextField("pending_review.manual.title_placeholder", text: $title)
                 .textFieldStyle(.roundedBorder)
+                .controlSize(.large)
                 .focused($isTitleFocused)
                 .disabled(isSaving)
                 .accessibilityIdentifier("manualBlock.title")
-            DatePicker("pending_review.manual.start", selection: $start, in: allowedDateRange)
-                .disabled(isSaving)
-            DatePicker("pending_review.manual.end", selection: $end, in: allowedDateRange)
-                .disabled(isSaving)
-            Picker("pending_review.block.tag", selection: $tagID) {
-                Text("pending_review.block.no_tag").tag(nil as Int64?)
-                ForEach(tags) { tag in
-                    Text(tag.name).tag(Optional(tag.id))
+
+            Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 12) {
+                GridRow {
+                    Text("pending_review.manual.start").fontWeight(.medium).accessibilityHidden(true)
+                    DatePicker("pending_review.manual.start", selection: $start, in: allowedDateRange)
+                        .labelsHidden()
+                }
+                GridRow {
+                    Text("pending_review.manual.end").fontWeight(.medium).accessibilityHidden(true)
+                    DatePicker("pending_review.manual.end", selection: $end, in: allowedDateRange)
+                        .labelsHidden()
+                }
+                GridRow {
+                    Text("pending_review.block.tag").fontWeight(.medium).accessibilityHidden(true)
+                    Picker("pending_review.block.tag", selection: $tagID) {
+                        Text("pending_review.block.no_tag").tag(nil as Int64?)
+                        ForEach(tags) { tag in
+                            Text(tag.name).tag(Optional(tag.id))
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: 270, alignment: .leading)
                 }
             }
             .disabled(isSaving)

@@ -166,7 +166,7 @@ struct HealthCheckDetailsView: View {
                     healthActionLabel(L("popover.self_check.run"), systemImage: "waveform.path.ecg")
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(DesignSystem.Colors.accentSkyBlue)
+                .tint(DesignSystem.StatusTone.info.buttonFill)
                 .disabled(healthCheckService.isRunning)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("selfCheck.actions.run")
@@ -189,7 +189,7 @@ struct HealthCheckDetailsView: View {
                         healthActionLabel(L("onboarding.permissions.grant"), systemImage: "hand.raised")
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(DesignSystem.Colors.accentSkyBlue)
+                    .tint(DesignSystem.StatusTone.info.buttonFill)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("selfCheck.actions.grantAccessibility")
 
@@ -809,7 +809,7 @@ struct HealthCheckDetailsView: View {
         if action.isProminent {
             issueActionBaseButton(action)
                 .buttonStyle(.borderedProminent)
-                .tint(DesignSystem.Colors.accentSkyBlue)
+                .tint(DesignSystem.StatusTone.info.buttonFill)
         } else {
             issueActionBaseButton(action)
                 .buttonStyle(.bordered)

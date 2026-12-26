@@ -115,7 +115,7 @@ struct DashboardDebugView: View {
                     debugActionLabel(L("debug.issue.open_support"), systemImage: "stethoscope")
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(DesignSystem.Colors.accentSkyBlue)
+                .tint(DesignSystem.StatusTone.info.buttonFill)
                 .accessibilityIdentifier("dashboard.debug.openSupport")
             }
         }
@@ -187,7 +187,7 @@ struct DashboardDebugView: View {
                         debugActionLabel(L("debug.handoff.run_health"), systemImage: "checkmark.shield")
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(DesignSystem.Colors.accentSkyBlue)
+                    .tint(DesignSystem.StatusTone.info.buttonFill)
                     .disabled(healthCheck.isRunning)
                     .accessibilityIdentifier("dashboard.debug.handoff.runHealth")
 
@@ -379,7 +379,7 @@ struct DashboardDebugView: View {
                                 debugActionLabel(L("debug.maintenance.recompute_today"), systemImage: "tag")
                             }
                             .buttonStyle(.borderedProminent)
-                            .tint(DesignSystem.Colors.accentSkyBlue)
+                            .tint(DesignSystem.StatusTone.info.buttonFill)
                         }
                     }
                     .accessibilityIdentifier("dashboard.debug.recomputePrompt")
@@ -630,7 +630,7 @@ struct DashboardDebugView: View {
                         debugActionLabel(L("debug.health.run"), systemImage: "checkmark.shield")
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(DesignSystem.Colors.accentSkyBlue)
+                    .tint(DesignSystem.StatusTone.info.buttonFill)
                     .disabled(healthCheck.isRunning)
                     .accessibilityIdentifier("dashboard.debug.runHealthCheck")
 

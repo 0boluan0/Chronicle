@@ -700,7 +700,7 @@ struct OnboardingView: View {
             }
         }
         .buttonStyle(.borderedProminent)
-        .tint(DesignSystem.Colors.accentSkyBlue)
+        .tint(DesignSystem.StatusTone.info.buttonFill)
         .keyboardShortcut(.defaultAction)
         .accessibilityIdentifier(id)
     }
@@ -730,7 +730,7 @@ struct OnboardingView: View {
                 )
             }
             .buttonStyle(.borderedProminent)
-            .tint(DesignSystem.StatusTone.critical.color)
+            .tint(DesignSystem.StatusTone.critical.buttonFill)
             .keyboardShortcut(.defaultAction)
             .accessibilityIdentifier("onboarding.ready.openRecovery")
         case .openHealthReport:
@@ -744,7 +744,7 @@ struct OnboardingView: View {
                 )
             }
             .buttonStyle(.borderedProminent)
-            .tint(DesignSystem.StatusTone.critical.color)
+            .tint(DesignSystem.StatusTone.critical.buttonFill)
             .keyboardShortcut(.defaultAction)
             .accessibilityIdentifier("onboarding.ready.openHealthReport")
         case .continueWithoutCheck:
@@ -771,7 +771,7 @@ struct OnboardingView: View {
                 )
             }
             .buttonStyle(.borderedProminent)
-            .tint(DesignSystem.StatusTone.warning.color)
+            .tint(DesignSystem.StatusTone.warning.buttonFill)
             .keyboardShortcut(.defaultAction)
             .accessibilityIdentifier("onboarding.finish")
         case .openPendingReview:
@@ -785,7 +785,7 @@ struct OnboardingView: View {
                 )
             }
             .buttonStyle(.borderedProminent)
-            .tint(DesignSystem.Colors.accentSkyBlue)
+            .tint(DesignSystem.StatusTone.info.buttonFill)
             .keyboardShortcut(.defaultAction)
             .accessibilityIdentifier("onboarding.finish")
         }
@@ -1033,7 +1033,7 @@ struct OnboardingView: View {
                 Label("onboarding.v2.ready.health.action.retry_archive", systemImage: "arrow.clockwise")
             }
             .buttonStyle(.borderedProminent)
-            .tint(DesignSystem.StatusTone.critical.color)
+            .tint(DesignSystem.StatusTone.critical.buttonFill)
             .accessibilityIdentifier("onboarding.ready.health.retryArchive")
         case .running:
             HStack(spacing: DesignSystem.Spacing.xs) {

@@ -654,6 +654,7 @@ private struct NotesLibraryEditSheet: View {
     let onSaved: () -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @FocusState private var isTextFocused: Bool
     @State private var text: String
     @State private var startDate: Date
     @State private var endDate: Date
@@ -708,16 +709,11 @@ private struct NotesLibraryEditSheet: View {
                     .font(.headline)
                 TextEditor(text: $text)
                     .font(.body)
+                    .scrollContentBackground(.hidden)
+                    .focused($isTextFocused)
                     .frame(minHeight: 100)
-                    .padding(6)
-                    .background(
-                        RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
-                            .fill(DesignSystem.Colors.cardBackground)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
-                            .stroke(DesignSystem.Colors.separator)
-                    )
+                    .modifier(WritingPaper(focused: isTextFocused, inset: 10))
+                    .accessibilityLabel(L("notes.library.edit.text"))
                     .accessibilityIdentifier("notes.edit.text")
 
                 DatePicker(

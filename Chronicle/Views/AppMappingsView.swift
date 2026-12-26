@@ -382,7 +382,7 @@ struct AppMappingsView: View {
                 mappingActionLabel(L("apps.review.show_untagged"), systemImage: "exclamationmark.triangle.fill")
             }
             .buttonStyle(.borderedProminent)
-            .tint(DesignSystem.Colors.accentSkyBlue)
+            .tint(DesignSystem.StatusTone.info.buttonFill)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("appMappings.filterUntagged")
         } else if uncategorizedMappingCount > 0 {
@@ -392,7 +392,7 @@ struct AppMappingsView: View {
                 mappingActionLabel(L("apps.review.show_uncategorized"), systemImage: "folder.badge.questionmark")
             }
             .buttonStyle(.borderedProminent)
-            .tint(DesignSystem.Colors.accentSkyBlue)
+            .tint(DesignSystem.StatusTone.info.buttonFill)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("appMappings.filterUncategorized")
         } else {
@@ -402,7 +402,7 @@ struct AppMappingsView: View {
                 mappingActionLabel(L("apps.review.show_all"), systemImage: "rectangle.grid.1x2")
             }
             .buttonStyle(.borderedProminent)
-            .tint(DesignSystem.Colors.accentSkyBlue)
+            .tint(DesignSystem.StatusTone.info.buttonFill)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("appMappings.filterAll")
         }
@@ -701,7 +701,7 @@ struct AppMappingsView: View {
                         )
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(DesignSystem.Colors.accentSkyBlue)
+                    .tint(DesignSystem.StatusTone.info.buttonFill)
                     .disabled(isLoadingMappings)
                     .accessibilityIdentifier("appMappings.loadMore")
                 }
@@ -824,7 +824,7 @@ struct AppMappingsView: View {
                 mappingActionLabel(L("apps.empty.action.open_today"), systemImage: "rectangle.3.group")
             }
             .buttonStyle(.borderedProminent)
-            .tint(DesignSystem.Colors.accentSkyBlue)
+            .tint(DesignSystem.StatusTone.info.buttonFill)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("appMappings.emptyOpenDashboard")
         } else {
@@ -834,7 +834,7 @@ struct AppMappingsView: View {
                 mappingActionLabel(L("apps.empty.action.clear_filters"), systemImage: "line.3.horizontal.decrease.circle")
             }
             .buttonStyle(.borderedProminent)
-            .tint(DesignSystem.Colors.accentSkyBlue)
+            .tint(DesignSystem.StatusTone.info.buttonFill)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("appMappings.emptyClearFilters")
         }

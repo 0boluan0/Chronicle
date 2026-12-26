@@ -102,16 +102,17 @@ struct MetadataLine: Layout {
     }
 }
 
-/// Notes and the menu-bar composer keep the same writing surface and focus ring.
+/// Note and review editors use the same surface and focus ring.
 struct WritingPaper: ViewModifier {
     let focused: Bool
+    var inset: CGFloat = 15
     @Environment(\.colorSchemeContrast) private var contrast
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
         let edge = contrast == .increased ? DesignSystem.Colors.mutedText : DesignSystem.Colors.separator
         content
-            .padding(15)
+            .padding(inset)
             .background(LakeScene.sky, in: shape)
             .overlay {
                 shape.strokeBorder(focused ? DesignSystem.Colors.accentSkyBlue : edge,
