@@ -18,6 +18,7 @@ module ChronicleJourneyGuard
     Chronicle/Services/Reports/ReviewMarkdownExportService.swift
     Chronicle/Views/PendingReviewView.swift
     Chronicle/Views/WorkBlockTimelineView.swift
+    ChronicleUITests/ChronicleUITests.swift
     Chronicle/en.lproj/Localizable.strings
     Chronicle/zh-Hans.lproj/Localizable.strings
     script/support/clt_runtime_smoke_cases.txt
@@ -332,10 +333,14 @@ module ChronicleJourneyGuard
       end
     end
 
-    %w[
-      Chronicle/en.lproj/Localizable.strings
-      Chronicle/zh-Hans.lproj/Localizable.strings
-    ].each do |relative|
+    # The UI journey checks the visible heading independently of the stable
+    # section identifier. Catch stale expectations before launching two Macs.
+    journey = extract_swift_function(
+      code_without_comments(sources.fetch("ChronicleUITests/ChronicleUITests.swift")),
+      "testProductionLikeRuntimeReviewJourney"
+    )
+    { "en" => "english", "zh-Hans" => "simplifiedChinese" }.each do |locale, argument|
+      relative = "Chronicle/#{locale}.lproj/Localizable.strings"
       localized = code_without_comments(sources.fetch(relative))
       LOCALIZATION_KEYS.each do |key|
         count = localized.scan(/^\s*"#{Regexp.escape(key)}"\s*=/).length
@@ -343,6 +348,10 @@ module ChronicleJourneyGuard
 
         raise GateError,
               "JOURNEY-001 #{relative} must define active localized key #{key} exactly once; found #{count}"
+      end
+      heading = localized[/^\s*"pending_review\.notes\.title"\s*=\s*("(?:\\.|[^"\\])+")\s*;/, 1]
+      unless heading && journey.match?(/\b#{argument}:\s*#{Regexp.escape(heading)}/)
+        raise GateError, "JOURNEY-001 review UI test and #{locale} pending_review.notes.title disagree"
       end
     end
 

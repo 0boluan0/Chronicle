@@ -611,6 +611,11 @@ end
     line = matching_lines.fetch(0)
     mutated = source.sub(line, line.sub(/^([ \t]*)/, '\1// JOURNEY-001 mutation: '))
     expect_journey_rejection(root, "#{relative} #{key}", relative => mutated)
+    next unless key == "pending_review.notes.title"
+
+    # The key is still present. Only the visible heading has changed.
+    renamed = source.sub(line, %("#{key}" = "Updated heading";\n))
+    expect_journey_rejection(root, "#{relative} stale UI heading", relative => renamed)
   end
 end
 

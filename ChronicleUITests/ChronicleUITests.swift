@@ -1604,8 +1604,8 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(
             app.staticTexts[
                 surfaceLabel(
-                    english: "Notes in this review",
-                    simplifiedChinese: "本次复盘的笔记"
+                    english: "Notes to review",
+                    simplifiedChinese: "待复盘的笔记"
                 )
             ].waitForExistence(timeout: 5)
         )
