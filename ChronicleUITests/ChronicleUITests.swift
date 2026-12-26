@@ -3192,9 +3192,12 @@ final class ChronicleUITests: XCTestCase {
         ))
         XCTAssertTrue(
             accessibilityText(app.descendants(matching: .any)["onboarding.header"]).contains(
-                surfaceLabel(english: "Your setup hasn’t been checked", simplifiedChinese: "还没检查记录设置")
+                surfaceLabel(english: "Check your setup", simplifiedChinese: "检查记录设置")
             )
         )
+        let healthStatus = app.descendants(matching: .any)["onboarding.ready.health.status"]
+        XCTAssertTrue(healthStatus.waitForExistence(timeout: 5))
+        XCTAssertTrue(accessibilityText(healthStatus).contains(surfaceLabel(english: "Not checked", simplifiedChinese: "尚未检查")))
         XCTAssertEqual(
             app.buttons["onboarding.finish"].label,
             surfaceLabel(english: "Continue Without Check", simplifiedChinese: "跳过检查并继续")

@@ -27,31 +27,31 @@ struct WelcomeHeading: View {
 
 struct WelcomeGuide: View {
     var body: some View {
-        VStack(alignment: .leading, spacing: 26) {
+        VStack(alignment: .leading, spacing: 24) {
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 18) {
-                    sampleTotal.fixedSize(horizontal: true, vertical: false)
-                    Rectangle().fill(DesignSystem.Colors.separator).frame(width: 1, height: 82)
-                    sampleSubjects.frame(minWidth: 162)
+                HStack(spacing: 26) {
+                    sampleTotal(size: 64)
+                    Rectangle().fill(DesignSystem.Colors.hairline).frame(width: 1, height: 134)
+                    sampleSubjects.frame(minWidth: 270)
                 }
-                VStack(alignment: .leading, spacing: 18) {
-                    sampleTotal
+                VStack(alignment: .leading, spacing: 12) {
+                    sampleTotal(size: 44)
                     sampleSubjects
                 }
             }
-            .padding(.vertical, 20)
-            .padding(.horizontal, 22)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(DesignSystem.Colors.inset, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("onboarding.value.truth")
 
-            VStack(alignment: .leading, spacing: 22) {
-                note("local", icon: "lock")
-                note("blocks", icon: "books.vertical")
-                note("review", icon: "square.and.pencil")
+            Rectangle().fill(DesignSystem.Colors.hairline).frame(height: 1)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 26) {
+                    principles(inColumns: true)
+                }
+                VStack(alignment: .leading, spacing: 16) {
+                    principles(inColumns: false)
+                }
             }
-            .padding(.horizontal, 6)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("onboarding.value.cards")
         }
@@ -70,22 +70,23 @@ struct WelcomeGuide: View {
     ]
     private static let total = sample.reduce(0) { $0 + $1.seconds }
 
-    private var sampleTotal: some View {
-        VStack(alignment: .leading, spacing: 5) {
+    private func sampleTotal(size: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
             Text("onboarding.v2.value.truth.title")
-                .font(DesignSystem.Typography.caption)
+                .font(DesignSystem.Typography.smallLabel)
                 .foregroundStyle(DesignSystem.Colors.secondaryText)
-            Text("time.learning").font(DesignSystem.Typography.sectionHeader)
-            DurationLabel(seconds: Self.total, size: 46)
+            Text("time.learning").font(DesignSystem.Typography.panelTitle)
+            DurationLabel(seconds: Self.total, size: size, unitColor: DesignSystem.Colors.primaryText)
                 .accessibilityLabel(TimeText.duration(Self.total))
         }
+        .fixedSize()
         .accessibilityElement(children: .combine)
     }
 
     private var sampleSubjects: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 12) {
             ForEach(Self.sample) { item in
-                SubjectMeasure(item: item, total: Self.total)
+                SubjectMeasure(item: item, total: Self.total, showsSymbol: true)
                     .accessibilityElement(children: .combine)
             }
         }
@@ -93,26 +94,33 @@ struct WelcomeGuide: View {
         .accessibilityIdentifier("onboarding.value.flow")
     }
 
-    private func note(_ key: String, icon: String) -> some View {
+    @ViewBuilder private func principles(inColumns: Bool) -> some View {
+        note("local", icon: .notebook, inColumns: inColumns)
+        note("blocks", icon: .telescope, inColumns: inColumns)
+        note("review", icon: .watch, inColumns: inColumns)
+    }
+
+    private func note(_ key: String, icon: JournalVignette, inColumns: Bool) -> some View {
         let prefix = "onboarding.v2.value.\(key)"
         let title = L("\(prefix).title")
         let detail = L("\(prefix).detail")
-        return HStack(alignment: .top, spacing: 14) {
-            Image(systemName: icon)
-                .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(DesignSystem.Colors.accentSkyBlue)
-                .frame(width: 28, height: 22)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
+        let layout = inColumns ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                               : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+        return layout {
+            icon.image(side: inColumns ? 64 : 43)
+            VStack(alignment: .leading, spacing: 7) {
                 Text(verbatim: title)
-                    .font(DesignSystem.Typography.sectionHeader)
+                    .font(.system(size: inColumns ? 16 : 14, weight: .semibold))
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(verbatim: detail)
-                    .font(.body)
+                    .font(.system(size: inColumns ? 14 : 13))
                     .foregroundStyle(DesignSystem.Colors.secondaryText)
                     .lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .frame(minWidth: inColumns ? 182 : 0, idealWidth: inColumns ? 182 : nil,
+               maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(title)\n\(detail)")
         .accessibilityIdentifier("onboarding.value.\(key)")

@@ -265,9 +265,10 @@ struct OnboardingView: View {
                             IconWell(systemImage: "macwindow", tone: usesWindowTitles ? .neutral : .info)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("onboarding.v2.privacy.app_only.title")
-                                    .font(.headline)
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(DesignSystem.Colors.primaryText)
                                 Text("onboarding.v2.privacy.app_only.detail")
-                                    .font(DesignSystem.Typography.caption)
+                                    .font(.body).lineSpacing(3)
                                     .foregroundStyle(DesignSystem.Colors.secondaryText)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
@@ -316,9 +317,10 @@ struct OnboardingView: View {
                 IconWell(systemImage: "text.viewfinder", tone: .info)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("onboarding.v2.privacy.titles.title")
-                        .font(.headline)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(DesignSystem.Colors.primaryText)
                     Text("onboarding.v2.privacy.titles.detail")
-                        .font(DesignSystem.Typography.caption)
+                        .font(.body).lineSpacing(3)
                         .foregroundStyle(DesignSystem.Colors.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -404,7 +406,7 @@ struct OnboardingView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DesignSystem.Colors.inset, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(LakeScene.sky, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .padding(.vertical, 4)
         .accessibilityIdentifier("onboarding.privacy.storageMode")
     }
@@ -521,6 +523,7 @@ struct OnboardingView: View {
     private var readyContent: some View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.lg) {
             firstUseHealthCard
+            Divider()
 
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
                 Toggle(isOn: launchAtLoginBinding) {
@@ -967,42 +970,46 @@ struct OnboardingView: View {
     }
 
     private var firstUseHealthCard: some View {
-        SectionCard(title: "onboarding.v2.ready.health.title") {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(LocalizedStringKey(firstUseHealthDetailKey))
-                            .font(DesignSystem.Typography.caption)
-                            .foregroundStyle(DesignSystem.Colors.secondaryText)
-                            .fixedSize(horizontal: false, vertical: true)
-
-                        if firstUseHealthState == .archiveBlocked,
-                           let message = appState.archiveStartupErrorMessage,
-                           !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            Text(message)
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(DesignSystem.StatusTone.critical.color)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .accessibilityIdentifier("onboarding.ready.health.archiveError")
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
+        HStack(alignment: .top, spacing: 12) {
+            IconWell(systemImage: "stethoscope", tone: firstUseHealthTone)
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 12) {
+                    Text("onboarding.v2.ready.health.title")
+                        .font(DesignSystem.Typography.panelTitle)
+                        .foregroundStyle(DesignSystem.Colors.primaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
                     StatusPill(
                         L(firstUseHealthStatusKey),
                         systemImage: firstUseHealthIconName,
                         tone: firstUseHealthTone
                     )
                     .fixedSize()
+                    .accessibilityIdentifier("onboarding.ready.health.status")
                 }
 
-                HStack(spacing: DesignSystem.Spacing.sm) {
+                Text(LocalizedStringKey(firstUseHealthDetailKey))
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .lineSpacing(3)
+                if firstUseHealthState == .archiveBlocked,
+                   let message = appState.archiveStartupErrorMessage,
+                   !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text(message)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(DesignSystem.StatusTone.critical.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("onboarding.ready.health.archiveError")
+                }
+
+                HStack(spacing: 10) {
                     firstUseHealthPrimaryAction
 
                     Button {
                         AppWindowRouter.shared.open(.settings(.supportHealth))
                     } label: {
-                        Label("onboarding.v2.ready.health.action.details", systemImage: "stethoscope")
+                        Label("onboarding.v2.ready.health.action.details", systemImage: "info.circle")
                     }
                     .buttonStyle(.bordered)
                     .accessibilityIdentifier("onboarding.ready.health.details")

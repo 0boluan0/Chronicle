@@ -8,11 +8,13 @@ struct WelcomeSidebar: View {
     let focusTitle: String
     let focusDetail: String
     @State private var hovered: Step?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         GeometryReader { space in
             let compact = space.size.height < 550 || space.size.width < 208
-            let landscape: CGFloat = compact ? 0 : min(170, space.size.height * 0.24, space.size.width * 0.57)
+            let landscape: CGFloat = compact ? 0 : min(170, space.size.height * 0.24, space.size.width * 0.60)
             ScrollView {
                 VStack(alignment: .leading, spacing: compact ? 14 : 22) {
                     identity
@@ -53,7 +55,7 @@ struct WelcomeSidebar: View {
                         Image("Lake")
                             .resizable()
                             .interpolation(.high)
-                            .frame(width: landscape * 3, height: landscape)
+                            .frame(width: landscape * LakeScene.aspect, height: landscape)
                             .frame(width: space.size.width, alignment: .trailing)
                             .clipped()
                             .mask {
@@ -101,32 +103,43 @@ struct WelcomeSidebar: View {
             HStack(spacing: 10) {
                 ZStack {
                     if active {
-                        Circle().fill(DesignSystem.Colors.primaryText)
+                        Circle().fill(DesignSystem.Colors.accentSkyBlue)
                     } else {
                         Circle().strokeBorder(DesignSystem.Colors.secondaryText.opacity(0.55))
                     }
                     Text(verbatim: "\(number)")
                         .font(.system(size: 12, weight: .semibold, design: .rounded))
-                        .foregroundStyle(active ? LakeScene.sky : DesignSystem.Colors.secondaryText)
+                        .foregroundStyle(active ? DesignSystem.Colors.paper : DesignSystem.Colors.secondaryText)
                 }
-                .frame(width: 22, height: 22)
+                .frame(width: 24, height: 24)
                 Text(verbatim: title)
-                    .font(.system(size: 13, weight: active ? .semibold : .regular))
+                    .font(.system(size: 14, weight: active ? .semibold : .regular))
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                    .foregroundStyle(active ? DesignSystem.Colors.primaryText : DesignSystem.Colors.secondaryText)
+                    .foregroundStyle(active ? DesignSystem.Colors.accentSkyBlue : DesignSystem.Colors.primaryText)
                 Spacer(minLength: 0)
                 if state == .viewed {
-                    Image(systemName: "eye").font(.caption).foregroundStyle(DesignSystem.Colors.secondaryText)
+                    Image(systemName: "eye").font(.caption).foregroundStyle(DesignSystem.Colors.mutedText)
+                        .accessibilityHidden(true)
                 }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 10)
-            .background(DesignSystem.Colors.primaryText.opacity(active ? 0.09 : hovered == step ? 0.05 : 0),
+            .background(active ? DesignSystem.Colors.accentWash : DesignSystem.Colors.secondaryText.opacity(hovered == step ? 0.09 : 0),
                         in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay {
+                if active && contrast == .increased {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(DesignSystem.Colors.accentSkyBlue, lineWidth: 1.5)
+                }
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered == step)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hovered = $0 ? step : nil }
+        .onHover { over in
+            if over { hovered = step }
+            else if hovered == step { hovered = nil }
+        }
         .accessibilityLabel("\(title), \(position)")
         .accessibilityValue(L(state.accessibilityLocalizationKey))
         .accessibilityAddTraits(active ? .isSelected : [])
