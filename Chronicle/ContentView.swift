@@ -831,7 +831,7 @@ struct ContentView: View {
             Button {
                 AppWindowRouter.shared.openManualWorkBlock()
             } label: {
-                Label("popover.controller.manual_work", systemImage: "clock.badge.plus")
+                Label("popover.controller.manual_work", systemImage: "calendar.badge.plus")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)

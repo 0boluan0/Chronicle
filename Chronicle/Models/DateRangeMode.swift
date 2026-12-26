@@ -90,18 +90,16 @@ enum DateRangeMode: String, CaseIterable, Identifiable {
             formatter.calendar = calendar
             formatter.locale = locale
             formatter.timeZone = calendar.timeZone
-            formatter.dateStyle = .medium
-            formatter.timeStyle = .none
+            formatter.setLocalizedDateFormatFromTemplate("yMMMd")
             return formatter.string(from: date)
         case .week:
             let interval = dateInterval(for: date, calendar: calendar)
             let inclusiveEnd = calendar.date(byAdding: .second, value: -1, to: interval.end) ?? interval.end
             let formatter = DateIntervalFormatter()
+            formatter.locale = AppLanguageLocale.intervalLocale(locale)
             formatter.calendar = calendar
-            formatter.locale = locale
             formatter.timeZone = calendar.timeZone
-            formatter.dateStyle = .medium
-            formatter.timeStyle = .none
+            formatter.dateTemplate = "yMMMd"
             return formatter.string(from: interval.start, to: inclusiveEnd)
         case .month:
             let formatter = DateFormatter()

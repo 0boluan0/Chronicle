@@ -1122,6 +1122,31 @@ final class ChronicleTests: XCTestCase {
         }
     }
 
+    func testWeekAndActivityDatesUseReadableMonthsInBothLanguages() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let date = try XCTUnwrap(calendar.date(from: DateComponents(
+            year: 2026, month: 12, day: 16, hour: 13, minute: 5
+        )))
+        for region in ["en_US", "en_GB"] {
+            for language in ["en", "zh-Hans"] {
+                let locale = AppLanguageLocale.resolve(
+                    languageIdentifier: language, preserving: Locale(identifier: region)
+                )
+                let week = DateRangeMode.week.displaySubtitle(for: date, calendar: calendar, locale: locale)
+                let month = language == "en" ? "Dec" : "12月"
+                XCTAssertTrue(week.contains(month), week)
+                let formatter = AppLanguageLocale.activityIntervalFormatter(locale: locale)
+                formatter.timeZone = calendar.timeZone
+                let range = formatter.string(from: date, to: date.addingTimeInterval(3600))
+                XCTAssertTrue(range.contains(month), range)
+                XCTAssertTrue(range.contains(region == "en_GB" ? "13:05" : "1:05"), range)
+                XCTAssertEqual(formatter.locale.region, locale.region)
+                XCTAssertEqual(formatter.locale.hourCycle, locale.hourCycle)
+            }
+        }
+    }
+
     func testDateAndCSVRangeBoundariesRespectExplicitTimeZoneDSTAndISOWeeks() throws {
         let losAngeles = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
         var localCalendar = Calendar(identifier: .gregorian)

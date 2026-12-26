@@ -435,7 +435,7 @@ struct DashboardView: View {
             }
             .accessibilityIdentifier("dashboard.sidebar.quickNote")
             Button { AppWindowRouter.shared.openManualWorkBlock() } label: {
-                Label("popover.controller.manual_work", systemImage: "clock.badge.plus")
+                Label("popover.controller.manual_work", systemImage: "calendar.badge.plus")
             }
             .accessibilityIdentifier("dashboard.sidebar.manualWork")
             Button { requestNavigation(to: .pendingReview) } label: {
@@ -879,11 +879,6 @@ struct DashboardView: View {
     }
 }
 
-#Preview {
-    DashboardView()
-        .environmentObject(AppState.shared)
-}
-
 private struct SidebarActionStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -898,4 +893,9 @@ private struct SidebarActionStyle: ButtonStyle {
                     .padding(.horizontal, -5)
             }
     }
+}
+
+#Preview {
+    DashboardView()
+        .environmentObject(AppState.shared)
 }

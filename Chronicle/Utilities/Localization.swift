@@ -45,6 +45,24 @@ nonisolated enum AppLanguageLocale {
 
         return Locale(components: components)
     }
+
+    /// DateIntervalFormatter can fall back to root month codes ("M12") when
+    /// passed a locale with many unrelated keywords. Keep only date preferences.
+    static func intervalLocale(_ locale: Locale) -> Locale {
+        var components = Locale.Components()
+        components.languageComponents = Locale.Components(locale: locale).languageComponents
+        components.calendar = locale.calendar.identifier
+        components.hourCycle = locale.hourCycle
+        components.numberingSystem = locale.numberingSystem
+        return Locale(components: components)
+    }
+
+    static func activityIntervalFormatter(locale: Locale) -> DateIntervalFormatter {
+        let formatter = DateIntervalFormatter()
+        formatter.locale = intervalLocale(locale)
+        formatter.dateTemplate = "yMMMdjm"
+        return formatter
+    }
 }
 
 /// Foundation formatters do not inherit SwiftUI's `EnvironmentValues.locale`.
@@ -66,9 +84,7 @@ extension AppLanguageManager {
     }
 
     func makeDateIntervalFormatter() -> DateIntervalFormatter {
-        let formatter = DateIntervalFormatter()
-        formatter.locale = currentLocale
-        return formatter
+        AppLanguageLocale.activityIntervalFormatter(locale: currentLocale)
     }
 }
 
