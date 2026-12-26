@@ -151,7 +151,8 @@ def cleanup_test_entries_until_stable(
   use_defaults: true,
   attempts: 20,
   stable_passes_required: 6,
-  interval_seconds: 0.5
+  interval_seconds: 0.5,
+  wait_between_checks: Kernel.method(:sleep)
 )
   seen_names = {}
   removed_names = {}
@@ -189,13 +190,14 @@ def cleanup_test_entries_until_stable(
     end
 
     remaining = preference_entries(preferences_directory)
-    if remaining.empty? && readable_domains.empty?
+    # Finding a test file restarts the quiet window even if we removed it.
+    if entries.empty? && remaining.empty? && readable_domains.empty?
       stable_passes += 1
       break if stable_passes >= stable_passes_required
     else
       stable_passes = 0
     end
-    sleep interval_seconds if interval_seconds.positive?
+    wait_between_checks.call(interval_seconds) if interval_seconds.positive?
   end
 
   remaining = snapshot(preferences_directory)
@@ -300,20 +302,23 @@ def self_test
 
     late = "chronicle-tests-window-title-#{SecureRandom.uuid}.plist"
     late_path = File.join(directory, late)
-    writer = Thread.new do
-      sleep 0.06
-      File.binwrite(late_path, "late cfprefsd-style rewrite")
+    # Simulate a rewrite just before the last clean scan. A real thread can
+    # miss the entire polling window when a hosted Mac is under load.
+    waits = 0
+    rewrite = lambda do |_seconds|
+      waits += 1
+      File.binwrite(late_path, "late cfprefsd-style rewrite") if waits == 2
     end
     late_removed = cleanup_test_entries_until_stable(
       directory,
       use_defaults: false,
-      attempts: 12,
+      attempts: 6,
       stable_passes_required: 3,
-      interval_seconds: 0.05
+      wait_between_checks: rewrite
     )
-    writer.join
     fail_guard("self-test missed a late test preference rewrite") unless late_removed == 1
     fail_guard("self-test left the late test preference behind") if File.exist?(late_path)
+    fail_guard("self-test counted a removal as a clean scan") unless waits == 5
   end
 
   puts "test preferences guard: self-test passed"
