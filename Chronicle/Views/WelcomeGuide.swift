@@ -19,7 +19,7 @@ struct WelcomeHeading: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(L(title)). \(L(summary))")
+        .accessibilityLabel("\(L(title))\n\(L(summary))")
         .accessibilityAddTraits(.isHeader)
         .accessibilityIdentifier("onboarding.header")
     }
@@ -107,7 +107,7 @@ struct WelcomeGuide: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(title). \(detail)")
+        .accessibilityLabel("\(title)\n\(detail)")
         .accessibilityIdentifier("onboarding.value.\(key)")
     }
 }
