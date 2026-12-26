@@ -2477,10 +2477,10 @@
 "Apply Mode All" = "应用模式到全部时间";
 /* 工作块复盘 */
 "pending_review.title" = "待复盘";
-"pending_review.subtitle" = "这里汇总了上次复盘以来的活动和笔记。";
+"pending_review.subtitle" = "上次复盘以来的活动和笔记。";
 "pending_review.metric.blocks" = "工作时段";
 "pending_review.metric.notes" = "笔记";
-"pending_review.metric.days" = "天数";
+"pending_review.metric.days" = "有工作时段的天数";
 "pending_review.metric.time" = "总时长";
 "pending_review.loading" = "正在整理记录…";
 "pending_review.empty.title" = "暂无待复盘记录";
@@ -2495,10 +2495,10 @@
 "pending_review.error.title" = "暂时无法读取待复盘记录";
 "pending_review.error.detail" = "请刷新后重试。";
 "pending_review.day.block_count" = "%d 段";
-"pending_review.complete.title" = "完成本次复盘";
-"pending_review.complete.detail" = "Chronicle 会为这次复盘保存一份时段和笔记的副本。下次只显示新记录。";
-"pending_review.notes.title" = "本次复盘的笔记";
-"pending_review.notes.detail" = "复盘完成后，即使修改或删除笔记，这次复盘也会保留原文。";
+"pending_review.complete.title" = "复盘备注";
+"pending_review.complete.detail" = "完成后会保留本次记录的副本。下次复盘只显示新记录。";
+"pending_review.notes.title" = "待复盘的笔记";
+"pending_review.notes.detail" = "复盘后再修改或删除笔记，这里保存的原文也会保留。";
 "pending_review.notes.point" = "笔记";
 "pending_review.notes.interval" = "专注时段";
 "pending_review.complete.note_placeholder" = "写下想记住的事…";
@@ -2534,7 +2534,7 @@
 "pending_review.evidence.count" = "%d 条应用记录";
 "pending_review.manual.add" = "补记时间";
 "pending_review.manual.title" = "补记离开 Mac 时的工作";
-"pending_review.manual.detail" = "补记的时间会出现在「待复盘」和「时间线」里。「时间概览」只统计这台 Mac 自动记录的活动。";
+"pending_review.manual.detail" = "补记的时间会出现在「待复盘」和「时间线」中。「时间概览」只统计这台 Mac 自动记录的活动。";
 "pending_review.manual.title_placeholder" = "这段时间做了什么？";
 "pending_review.manual.start" = "开始";
 "pending_review.manual.end" = "结束";
@@ -2715,7 +2715,7 @@
 "insights.work_blocks.weekly_structure.axis_category" = "分类";
 "insights.work_blocks.weekly_structure.other" = "其他";
 /* 待复盘结构编辑 */
-"pending_review.structure.hint" = "选中时段可批量分类。首尾相接的时段可以合并。";
+"pending_review.structure.hint" = "勾选多个时段可一起分类。首尾相接的时段还可以合并。";
 "pending_review.selection.count" = "已选 %d 段";
 "pending_review.selection.add" = "选中此时段";
 "pending_review.selection.remove" = "取消选中";
@@ -3067,3 +3067,5 @@
 "onboarding.v2.privacy.app_only.choose" = "改用此方式";
 "time.evidence.noCategory" = "换个日期或活动类型看看。";
 "time.evidence.noMatch" = "试试更短的关键词，或清空搜索框。";
+"pending_review.notes.one" = "%d 条笔记";
+"pending_review.notes.count" = "%d 条笔记";

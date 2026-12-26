@@ -683,9 +683,10 @@ struct PendingReviewView: View {
                         refreshProjection()
                     } label: {
                         Label("actions.refresh", systemImage: "arrow.clockwise")
-                            .labelStyle(.iconOnly)
+                            .labelStyle(.iconOnly).frame(width: 24, height: 24)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(SubtleButtonStyle())
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
                     .help(L("actions.refresh"))
                     .disabled(reviewEditingDisabled || hasUncommittedBlockEdits)
                     .accessibilityIdentifier("pendingReview.refresh")
@@ -707,33 +708,19 @@ struct PendingReviewView: View {
                 }
             }
 
-            if let inbox, !inbox.isEmpty {
-                SummaryGrid(minimum: 128) {
-                    MetricValueView(
-                        title: "pending_review.metric.blocks",
-                        value: "\(inbox.blocks.count)",
-                        systemImage: "rectangle.stack", tone: .info
-                    )
-                    MetricValueView(
-                        title: "pending_review.metric.notes",
-                        value: "\(inbox.notes.count)",
-                        systemImage: "note.text", tone: .info
-                    )
-                    MetricValueView(
-                        title: "pending_review.metric.days",
-                        value: "\(dayGroups.count)",
-                        systemImage: "calendar", tone: .info
-                    )
-                    MetricValueView(
-                        title: "pending_review.metric.time",
-                        value: Self.durationText(inbox.pendingSeconds),
-                        systemImage: "clock", tone: .info
-                    )
+            if let inbox, !inbox.blocks.isEmpty {
+                SessionFigures(seconds: inbox.pendingSeconds, count: inbox.blocks.count,
+                               context: .review(days: dayGroups.count, notes: inbox.notes.count))
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("pendingReview.sessionFigures")
+                if !selectedBlockIDs.isEmpty {
+                    structuralEditToolbar
+                } else if inbox.blocks.count > 1 {
+                    Text("pending_review.structure.hint")
+                        .font(DesignSystem.Typography.caption)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(14)
-                .background(LakeScene.sky, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-                structuralEditToolbar
             }
 
             if isRepairingPendingOverlap {
@@ -788,42 +775,35 @@ struct PendingReviewView: View {
                 .font(DesignSystem.Typography.caption)
                 .foregroundStyle(DesignSystem.Colors.secondaryText)
 
-                Button {
-                    presentMergeSheet()
-                } label: {
-                    Label("pending_review.merge.action", systemImage: "rectangle.on.rectangle")
-                }
-                .buttonStyle(.bordered)
-                .disabled(
-                    !canMergeSelectedBlocks
-                        || reviewEditingDisabled
-                        || isRepairingPendingOverlap
-                        || isApplyingStructuralEdit
-                        || hasUncommittedBlockEdits
-                )
-                .accessibilityIdentifier("pendingReview.mergeSelected")
-
-                if !selectedBlockIDs.isEmpty {
-                    Button("pending_review.selection.clear") {
-                        selectedBlockIDs.removeAll()
+                if (inbox?.blocks.count ?? 0) > 1 {
+                    Button {
+                        presentMergeSheet()
+                    } label: {
+                        Label("pending_review.merge.action", systemImage: "rectangle.on.rectangle")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.bordered)
                     .disabled(
-                        reviewEditingDisabled
+                        !canMergeSelectedBlocks
+                            || reviewEditingDisabled
                             || isRepairingPendingOverlap
                             || isApplyingStructuralEdit
+                            || hasUncommittedBlockEdits
                     )
+                    .accessibilityIdentifier("pendingReview.mergeSelected")
                 }
-
-                Spacer()
-                Text("pending_review.structure.hint")
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundStyle(DesignSystem.Colors.secondaryText)
+                Spacer(minLength: 0)
+                Button("pending_review.selection.clear") {
+                    selectedBlockIDs.removeAll()
+                }
+                .buttonStyle(.plain)
+                .disabled(
+                    reviewEditingDisabled
+                        || isRepairingPendingOverlap
+                        || isApplyingStructuralEdit
+                )
             }
 
-            if !selectedBlockIDs.isEmpty {
-                batchCategoryControls
-            }
+            batchCategoryControls
 
             if mergeSelectionNeedsAttention {
                 Label(
@@ -1085,6 +1065,7 @@ struct PendingReviewView: View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
             HStack(alignment: .firstTextBaseline) {
                 Text(group.title)
+                    .foregroundStyle(DesignSystem.Colors.primaryText)
                     .font(DesignSystem.Typography.panelTitle)
                     .accessibilityAddTraits(.isHeader)
                 Text(String(format: L(group.blocks.count == 1
@@ -1093,9 +1074,9 @@ struct PendingReviewView: View {
                     .font(DesignSystem.Typography.caption)
                     .foregroundStyle(DesignSystem.Colors.secondaryText)
                 Spacer()
-                Text(Self.durationText(group.blocks.reduce(0) { $0 + $1.durationSeconds }))
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(DesignSystem.Colors.secondaryText)
+                DurationLabel(seconds: group.blocks.reduce(0) { $0 + $1.durationSeconds },
+                              size: 17, compact: true)
+                    .fixedSize()
             }
 
             ForEach(Array(group.blocks.enumerated()), id: \.element.id) { index, block in
@@ -1138,64 +1119,67 @@ struct PendingReviewView: View {
     }
 
     private func reviewNotesSection(_ notes: [ReviewInboxNote]) -> some View {
-        SectionCard(title: "pending_review.notes.title") {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                Text("pending_review.notes.detail")
-                    .font(DesignSystem.Typography.caption)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 9) {
+                Text("pending_review.notes.title")
+                    .font(DesignSystem.Typography.panelTitle)
+                    .foregroundStyle(DesignSystem.Colors.primaryText)
+                    .accessibilityAddTraits(.isHeader)
+                Text(String(format: L(notes.count == 1 ? "pending_review.notes.one" : "pending_review.notes.count"), notes.count))
+                    .font(.body.monospacedDigit())
                     .foregroundStyle(DesignSystem.Colors.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                ForEach(notes) { note in
-                    RowSurface(tone: .info) {
-                        HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-                            IconWell(
-                                systemImage: note.kind == .point ? "note.text" : "timer",
-                                tone: .info,
-                                accessibilityLabel: L(
-                                    note.kind == .point
-                                        ? "pending_review.notes.point"
-                                        : "pending_review.notes.interval"
-                                )
-                            )
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(note.text)
-                                    .font(.body)
-                                    .textSelection(.enabled)
-                                HStack(spacing: 8) {
-                                    Text(LocalizedStringKey(
-                                        note.kind == .point
-                                            ? "pending_review.notes.point"
-                                            : "pending_review.notes.interval"
-                                    ))
-                                    Text(Self.noteRangeText(note))
-                                }
-                                .font(DesignSystem.Typography.caption)
-                                .foregroundStyle(DesignSystem.Colors.secondaryText)
-                            }
-                            Spacer(minLength: DesignSystem.Spacing.sm)
+                    .accessibilityIdentifier("pendingReview.notes.count")
+            }
+            Text("pending_review.notes.detail")
+                .font(DesignSystem.Typography.caption)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            ForEach(notes) { note in
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: note.kind == .point ? "note.text" : "timer")
+                        .foregroundStyle(DesignSystem.Colors.accentSkyBlue)
+                        .font(.system(size: 16))
+                        .frame(width: 22, height: 20)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(verbatim: note.text)
+                            .font(.system(size: 15)).lineSpacing(4)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .foregroundStyle(DesignSystem.Colors.primaryText)
+                            .textSelection(.enabled)
+                        MetadataLine {
+                            Text(note.kind == .point ? "pending_review.notes.point" : "pending_review.notes.interval")
+                            Text(Self.noteRangeText(note)).monospacedDigit()
                         }
+                        .font(DesignSystem.Typography.caption)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
                     }
-                    .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier("pendingReview.note.\(note.id)")
                 }
+                .padding(.vertical, 8)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("pendingReview.note.\(note.id)")
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pendingReview.notes")
     }
 
     private var completionSection: some View {
-        SectionCard(title: "pending_review.complete.title") {
+        JournalSection(title: "pending_review.complete.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
                 Text("pending_review.complete.detail")
-                    .font(DesignSystem.Typography.caption)
+                    .font(.body)
+                    .fixedSize(horizontal: false, vertical: true)
                     .foregroundStyle(DesignSystem.Colors.secondaryText)
 
                 TextField("pending_review.complete.note_placeholder", text: $reviewNote, axis: .vertical)
+                    .font(.system(size: 15)).lineSpacing(3)
+                    .foregroundStyle(DesignSystem.Colors.primaryText)
                     .lineLimit(2...5)
                     .textFieldStyle(.plain)
                     .focused($reviewNoteFocused)
-                    .modifier(WritingPaper(focused: reviewNoteFocused, inset: 10))
+                    .modifier(WritingPaper(focused: reviewNoteFocused, inset: 14))
                     .disabled(reviewEditingDisabled)
                     .accessibilityIdentifier("pendingReview.reviewNote")
 
@@ -2225,16 +2209,18 @@ private struct PendingReviewBlockRow: View {
     }
 
     var body: some View {
-        SectionCard {
+        JournalRow(highlighted: isSelectedForMerge) {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
                 AdaptiveRow(leadingWidth: 340, spacing: 15, alignTop: true) {
                     HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
                         Button(action: onToggleSelection) {
                             Image(systemName: isSelectedForMerge ? "checkmark.circle.fill" : "circle")
                                 .font(.title3)
-                                .foregroundStyle(isSelectedForMerge ? DesignSystem.Colors.accentSkyBlue : Color.secondary)
+                                .foregroundStyle(isSelectedForMerge ? DesignSystem.Colors.accentSkyBlue : DesignSystem.Colors.mutedText)
+                                .frame(width: 24, height: 24)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(SubtleButtonStyle())
+                        .accessibilityAddTraits(isSelectedForMerge ? [.isSelected] : [])
                         .disabled(interactionDisabled || isOverlapRecoveryMode)
                         .help(L(isSelectedForMerge ? "pending_review.selection.remove" : "pending_review.selection.add"))
                         .accessibilityLabel(L(isSelectedForMerge ? "pending_review.selection.remove" : "pending_review.selection.add"))
@@ -2253,7 +2239,7 @@ private struct PendingReviewBlockRow: View {
                                 .onChange(of: title) { _, _ in notifyDraftState() }
                                 .accessibilityIdentifier("workBlock.\(block.id).title")
 
-                            HStack(spacing: 8) {
+                            MetadataLine(spacing: 8) {
                                 Label(
                                     sourceLabel,
                                     systemImage: block.source == .manual ? "person.fill" : "sparkles"

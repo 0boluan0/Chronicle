@@ -37,7 +37,7 @@ struct DateNavigationHeader: View {
 
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 14) {
-                    if availableRangeModes.count > 1 { rangePicker.fixedSize() }
+                    if availableRangeModes.count > 1 { rangePicker.controlSize(.large).fixedSize() }
                     navigation
                 }
                 HStack(spacing: 8) {
@@ -53,11 +53,14 @@ struct DateNavigationHeader: View {
 
     private var navigation: some View {
         HStack(spacing: 5) {
-            ControlGroup {
+            HStack(spacing: 4) {
                 previousButton
                 todayButton
                 nextButton
             }
+            .buttonStyle(SubtleButtonStyle(tint: DesignSystem.Colors.secondaryText))
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(DesignSystem.Colors.primaryText)
             refreshButton
             if isLoading { loadingIndicator }
         }
@@ -69,8 +72,10 @@ struct DateNavigationHeader: View {
         if let onRefresh {
             Button(action: onRefresh) {
                 Image(systemName: "arrow.clockwise")
-                    .frame(width: 18, height: 18)
+                    .frame(width: 24, height: 24)
             }
+            .buttonStyle(SubtleButtonStyle())
+            .foregroundStyle(DesignSystem.Colors.secondaryText)
             .disabled(isLoading)
             .help(L("actions.refresh"))
             .accessibilityLabel(L("actions.refresh"))
@@ -103,7 +108,7 @@ struct DateNavigationHeader: View {
     private var previousButton: some View {
         Button(action: onPreviousDay) {
             Image(systemName: "chevron.left")
-                .frame(width: 18, height: 18)
+                .frame(width: 24, height: 24)
         }
         .accessibilityLabel(previousRangeLabel)
         .help(previousRangeLabel)
@@ -113,7 +118,7 @@ struct DateNavigationHeader: View {
     private var nextButton: some View {
         Button(action: onNextDay) {
             Image(systemName: "chevron.right")
-                .frame(width: 18, height: 18)
+                .frame(width: 24, height: 24)
         }
         .accessibilityLabel(nextRangeLabel)
         .help(nextRangeLabel)
@@ -155,7 +160,7 @@ struct DateNavigationHeader: View {
                     .foregroundStyle(DesignSystem.Colors.secondaryText)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SubtleButtonStyle())
         .accessibilityLabel(Text(verbatim: "\(L("date_navigation.pick_date")), \(displaySubtitle)"))
         .accessibilityHint(L(rangeContextDetailKey))
         .help(L("date_navigation.pick_date"))
@@ -173,6 +178,7 @@ struct DateNavigationHeader: View {
     private var todayButton: some View {
         Button(action: onToday) {
             Text(L("date_navigation.today"))
+                .padding(.horizontal, 5).frame(height: 24)
         }
         .disabled(dateRangeMode == .day ? isTodaySelected : selectedRangeContainsToday)
         .help(L("date_navigation.today_help"))

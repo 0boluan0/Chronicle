@@ -396,6 +396,10 @@ final class ChronicleUITests: XCTestCase {
         clickElement(pending, in: menu)
         XCTAssertTrue(menu.descendants(matching: .any)["pendingReview.notes"].waitForExistence(timeout: 10))
         XCTAssertTrue(menu.staticTexts[relabeledStarterText].waitForExistence(timeout: 5))
+        XCTAssertFalse(menu.descendants(matching: .any)["pendingReview.sessionFigures"].exists)
+        XCTAssertFalse(menu.buttons["pendingReview.mergeSelected"].exists)
+        let notesCount = menu.descendants(matching: .any)["pendingReview.notes.count"]
+        XCTAssertTrue(accessibilityText(notesCount).contains(surfaceLabel(english: "1 note", simplifiedChinese: "1 条笔记")))
         recordWindow(menu, "56-note-review")
         menu.terminate()
     }
@@ -1122,6 +1126,8 @@ final class ChronicleUITests: XCTestCase {
         )
 
         XCTAssertTrue(app.buttons["pendingReview.addManualBlock"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["pendingReview.sessionFigures"].exists)
+        XCTAssertFalse(app.buttons["pendingReview.mergeSelected"].exists)
         XCTAssertFalse(app.buttons["pendingReview.empty.addManualBlock"].exists)
         XCTAssertFalse(app.buttons["dashboard.toolbar.manualWork"].exists)
         XCTAssertTrue(app.staticTexts[surfaceLabel(english: "1 session", simplifiedChinese: "1 段")].exists)

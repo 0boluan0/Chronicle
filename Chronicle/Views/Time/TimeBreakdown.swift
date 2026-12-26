@@ -127,7 +127,7 @@ struct DurationLabel: View {
 
     private var attributed: AttributedString {
         let text = TimeText.duration(seconds, compact: compact)
-        let numeral = Font.system(size: size, weight: size > 36 ? .medium : .semibold, design: size > 36 ? .serif : .default)
+        let numeral = Font.system(size: size, weight: size >= 28 ? .medium : .semibold, design: size >= 28 ? .serif : .default)
         let unit = Font.system(size: max(12, size * 0.30), weight: .medium)
         var result = AttributedString()
         var remaining = text[...]

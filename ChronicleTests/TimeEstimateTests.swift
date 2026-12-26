@@ -845,6 +845,19 @@ extension TimeEstimateTests {
                 .environment(\.colorScheme, dark ? .dark : .light)
                 try capture(content, name: "\(id)-sessions-\(Int(width))", dark: dark,
                             width: width + 32, heights: 170...325)
+                let figures = VStack(spacing: 16) {
+                    SessionFigures(seconds: 25_000, count: 8, context: .history(average: 3_125, reviewed: 5))
+                    SessionFigures(seconds: 10_593_400, count: 12_547, context: .review(days: 243, notes: 18))
+                }
+                .frame(width: width)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(16)
+                .background(DesignSystem.Colors.paper)
+                .environment(\.locale, language.currentLocale)
+                .environment(\.colorScheme, dark ? .dark : .light)
+                let compact = width < 500
+                try capture(figures, name: "\(id)-figures-\(Int(width))", dark: dark,
+                            width: width + 32, heights: compact ? 300...382 : 170...238)
             }
         }
     }

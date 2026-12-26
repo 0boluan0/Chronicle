@@ -196,7 +196,12 @@ struct PageSearchField: View {
                 .focused($focused)
                 .accessibilityIdentifier(fieldID)
             if let clearID, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                Button {
+                    query = ""
+                    focused = true
+                } label: {
+                    Image(systemName: "xmark.circle.fill").frame(width: 20, height: 22)
+                }
                     .buttonStyle(.plain)
                     .foregroundStyle(DesignSystem.Colors.secondaryText)
                     .help(L("actions.clear_search"))
@@ -262,16 +267,28 @@ struct SubtleButtonStyle: ButtonStyle {
         let pressed: Bool
         let tint: Color
         @State private var hovering = false
+        @Environment(\.isEnabled) private var enabled
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.colorSchemeContrast) private var contrast
 
         var body: some View {
             label
                 .contentShape(Rectangle())
                 .background {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(tint.opacity(pressed ? 0.15 : hovering ? 0.085 : 0))
+                    let visible = enabled && (pressed || hovering)
+                    let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    shape.fill(tint.opacity(visible ? (pressed ? 0.16 : 0.085) : 0))
+                        .overlay {
+                            if visible && contrast == .increased {
+                                shape.strokeBorder(tint, lineWidth: 1)
+                            }
+                        }
                         .padding(.horizontal, -6)
                         .padding(.vertical, -3)
+                        .animation(reduceMotion || pressed ? nil : .easeOut(duration: 0.12), value: visible)
+                        .allowsHitTesting(false)
                 }
+                .opacity(enabled ? 1 : 0.5)
                 .onHover { hovering = $0 }
         }
     }

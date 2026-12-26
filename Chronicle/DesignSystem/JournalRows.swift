@@ -1,5 +1,87 @@
 import SwiftUI
 
+/// Groups on a continuous page. Keep the controls that belong to a single
+/// record together, with a single rule where a new topic starts.
+struct JournalSection<Content: View>: View {
+    let title: LocalizedStringKey
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Rectangle().fill(DesignSystem.Colors.hairline).frame(height: 1)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(DesignSystem.Typography.panelTitle)
+                .foregroundStyle(DesignSystem.Colors.primaryText)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.top, 4)
+            content()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// The first two figures describe the same quantities in both work views.
+/// Do not use session figures for a review that only contains notes.
+struct SessionFigures: View {
+    enum Context {
+        case review(days: Int, notes: Int)
+        case history(average: Int64, reviewed: Int)
+    }
+    let seconds: Int64
+    let count: Int
+    let context: Context
+
+    var body: some View {
+        SummaryGrid(minimum: 128) {
+            duration("insights.work_blocks.metric.time", seconds)
+            number("pending_review.metric.blocks", "\(count)")
+            switch context {
+            case .review(let days, let notes):
+                number("pending_review.metric.days", "\(days)")
+                number("pending_review.metric.notes", "\(notes)")
+            case .history(let average, let reviewed):
+                duration("insights.work_blocks.metric.average", average)
+                number("insights.work_blocks.metric.reviewed", "\(reviewed)/\(count)")
+            }
+        }
+        .padding(.vertical, 10)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(DesignSystem.Colors.hairline).frame(height: 1)
+        }
+    }
+
+    private func duration(_ title: LocalizedStringKey, _ value: Int64) -> some View {
+        column(title, reading: TimeText.duration(value)) {
+            DurationLabel(seconds: value, size: 28, compact: true)
+        }
+    }
+
+    private func number(_ title: LocalizedStringKey, _ text: String) -> some View {
+        column(title, reading: text) {
+            Text(verbatim: text)
+                .font(.system(size: 28, weight: .medium, design: .serif).monospacedDigit())
+                .foregroundStyle(DesignSystem.Colors.primaryText)
+                .lineLimit(1).minimumScaleFactor(0.72)
+        }
+    }
+
+    private func column(_ title: LocalizedStringKey, reading: String, @ViewBuilder value: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            value()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(Text(verbatim: reading))
+    }
+}
+
 /// Align dates between the overview's detail sheet and the timeline.
 struct JournalDayHeading: View {
     let title: String

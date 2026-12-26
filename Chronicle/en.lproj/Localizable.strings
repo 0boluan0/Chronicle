@@ -2481,7 +2481,7 @@
 "pending_review.subtitle" = "Activity and notes since your last review.";
 "pending_review.metric.blocks" = "Sessions";
 "pending_review.metric.notes" = "Notes";
-"pending_review.metric.days" = "Days";
+"pending_review.metric.days" = "Days with sessions";
 "pending_review.metric.time" = "Total time";
 "pending_review.loading" = "Preparing activity…";
 "pending_review.empty.title" = "You’re caught up";
@@ -2496,10 +2496,10 @@
 "pending_review.error.title" = "Couldn’t load your review";
 "pending_review.error.detail" = "Refresh and try again.";
 "pending_review.day.block_count" = "%d sessions";
-"pending_review.complete.title" = "Finish this review";
-"pending_review.complete.detail" = "Chronicle saves a copy of these sessions and notes. Your next review begins with new activity.";
-"pending_review.notes.title" = "Notes in this review";
-"pending_review.notes.detail" = "This review keeps the original text even if you later edit or delete the note.";
+"pending_review.complete.title" = "Review note";
+"pending_review.complete.detail" = "Chronicle keeps a copy of these records. Your next review starts with new activity.";
+"pending_review.notes.title" = "Notes to review";
+"pending_review.notes.detail" = "Once saved, this review keeps the original text even if you edit or delete a note.";
 "pending_review.notes.point" = "Note";
 "pending_review.notes.interval" = "Focus session";
 "pending_review.complete.note_placeholder" = "Anything to remember about this work?";
@@ -2535,7 +2535,7 @@
 "pending_review.evidence.count" = "App records · %d";
 "pending_review.manual.add" = "Add Offline Time";
 "pending_review.manual.title" = "Add work away from your Mac";
-"pending_review.manual.detail" = "Offline work appears in Pending Review and Timeline. Overview counts only activity recorded automatically on this Mac.";
+"pending_review.manual.detail" = "Added time appears in Pending Review and Timeline. Overview counts only activity recorded automatically on this Mac.";
 "pending_review.manual.title_placeholder" = "What did you work on?";
 "pending_review.manual.start" = "Start";
 "pending_review.manual.end" = "End";
@@ -2716,7 +2716,7 @@
 "insights.work_blocks.weekly_structure.axis_category" = "Category";
 "insights.work_blocks.weekly_structure.other" = "Other";
 /* Pending-review structural editing */
-"pending_review.structure.hint" = "Select sessions to change their category. You can merge adjacent sessions.";
+"pending_review.structure.hint" = "Select sessions to change their category together. You can merge consecutive sessions.";
 "pending_review.selection.count" = "%d selected";
 "pending_review.selection.add" = "Select session";
 "pending_review.selection.remove" = "Deselect session";
@@ -3068,3 +3068,5 @@
 "onboarding.v2.privacy.app_only.choose" = "Use this option";
 "time.evidence.noCategory" = "Try another date or activity.";
 "time.evidence.noMatch" = "Try a shorter name or clear the search.";
+"pending_review.notes.one" = "%d note";
+"pending_review.notes.count" = "%d notes";

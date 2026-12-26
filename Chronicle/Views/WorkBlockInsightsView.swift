@@ -116,23 +116,12 @@ struct WorkBlockInsightsView: View {
     }
 
     private var metricGrid: some View {
-        SummaryGrid {
-            MetricValueView(title: "insights.work_blocks.metric.time", value: duration(summary.totalSeconds),
-                            systemImage: "clock", tone: .info)
-            MetricValueView(title: "insights.work_blocks.metric.blocks", value: "\(summary.blockCount)",
-                            systemImage: "rectangle.stack", tone: .info)
-            MetricValueView(title: "insights.work_blocks.metric.average", value: duration(summary.averageBlockSeconds),
-                            systemImage: "timer", tone: .info)
-            MetricValueView(title: "insights.work_blocks.metric.reviewed",
-                            value: "\(summary.reviewedBlockCount)/\(summary.blockCount)",
-                            systemImage: "checkmark.seal", tone: .info)
-        }
-        .padding(16)
-        .background(LakeScene.sky, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        SessionFigures(seconds: summary.totalSeconds, count: summary.blockCount,
+                       context: .history(average: summary.averageBlockSeconds, reviewed: summary.reviewedBlockCount))
     }
 
     private var dailyTrendCard: some View {
-        SectionCard(title: trendTitleKey) {
+        JournalSection(title: trendTitleKey) {
             if trendBuckets.isEmpty {
                 Text("insights.work_blocks.no_data")
                     .foregroundStyle(DesignSystem.Colors.secondaryText)
@@ -197,13 +186,12 @@ struct WorkBlockInsightsView: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .padding(.horizontal, 6)
         .padding(.vertical, 5)
         .accessibilityIdentifier("insights.workBlocks.focus.card")
     }
 
     private var weeklyStructureCard: some View {
-        SectionCard(title: "insights.work_blocks.weekly_structure.title") {
+        JournalSection(title: "insights.work_blocks.weekly_structure.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
                 Text("insights.work_blocks.weekly_structure.detail")
                     .font(DesignSystem.Typography.caption)
@@ -290,7 +278,7 @@ struct WorkBlockInsightsView: View {
     }
 
     private var categoryCard: some View {
-        SectionCard(title: "insights.work_blocks.categories.title") {
+        JournalSection(title: "insights.work_blocks.categories.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
                 Text("insights.work_blocks.categories.detail")
                     .font(DesignSystem.Typography.caption)
@@ -325,7 +313,7 @@ struct WorkBlockInsightsView: View {
     }
 
     private var switchingCard: some View {
-        SectionCard(title: "insights.work_blocks.switching.title") {
+        JournalSection(title: "insights.work_blocks.switching.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
                 HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
                     IconWell(systemImage: "arrow.left.arrow.right", tone: .neutral, accessibilityLabel: nil)
