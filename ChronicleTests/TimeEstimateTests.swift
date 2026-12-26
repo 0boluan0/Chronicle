@@ -427,9 +427,15 @@ extension TimeEstimateTests {
                 .padding(18)
                 .background(DesignSystem.Colors.paper)
                 .environment(\.locale, language.currentLocale)
-                .environment(\.colorScheme, dark ? .dark : .light)
 
-                try capture(board, name: "\(id)-\(Int(width))", dark: dark, width: width + 36, heights: 450...1_250)
+                let size = try capture(board.environment(\.colorScheme, dark ? .dark : .light),
+                                       name: "\(id)-\(Int(width))", dark: dark, width: width + 36, heights: 450...1_250)
+                if width == 768 {
+                    let alternate = try capture(board.environment(\.colorScheme, dark ? .light : .dark),
+                                                name: "\(id)-768-\(dark ? "light" : "dark")",
+                                                dark: !dark, width: width + 36, heights: 450...1_250)
+                    XCTAssertEqual(size, alternate, "Switching appearance should not move the chart or the lists")
+                }
             }
             let menu = VStack(spacing: 12) {
                 MenuStudySummary(learning: nil)
@@ -448,8 +454,9 @@ extension TimeEstimateTests {
     }
 
     @MainActor
+    @discardableResult
     private func capture(_ view: some View, name: String, dark: Bool, width: CGFloat,
-                         heights: ClosedRange<CGFloat>) throws {
+                         heights: ClosedRange<CGFloat>) throws -> NSSize {
         let host = NSHostingView(rootView: view)
         host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         let size = host.fittingSize
@@ -469,6 +476,7 @@ extension TimeEstimateTests {
         shot.name = "Chronicle-Time-\(name)"
         shot.lifetime = .keepAlways
         add(shot)
+        return size
     }
 }
 
