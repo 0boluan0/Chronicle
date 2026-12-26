@@ -302,9 +302,39 @@ cleanup_on_exit() {
 }
 
 usage() {
-  echo "usage: $0 [all|public|full|full-en|full-zh-Hans|surface|overview|en|zh-Hans]" >&2
+  echo "usage: $0 [all|public|full|full-en|full-zh-Hans|focused-en|focused-zh-Hans|surface|overview|en|zh-Hans]" >&2
+  echo "env: UI_SMOKE_FOCUS=<space-separated shared test names> (focused-* only)" >&2
   echo "env: UI_SMOKE_TIMEOUT_SECONDS=<seconds> (default: 1800, 0 disables)" >&2
   echo "env: UI_SMOKE_CLONED_SOURCE_PACKAGES_DIR=<path> (optional verified SwiftPM cache)" >&2
+}
+
+# Only pass exact references already in the shared release manifest to xcodebuild.
+# Focused runs have separate evidence and never change the full release plans.
+select_focused_tests() {
+  local names name reference found seen=" "
+  local -a requested
+  FOCUSED_TESTS=()
+  names="${UI_SMOKE_FOCUS:-}"
+  if [[ ! "$names" =~ ^[A-Za-z0-9_\ ]+$ || ! "$names" =~ [A-Za-z] ]]; then
+    echo "Supply space-separated UI surface test names." >&2
+    return 2
+  fi
+  read -r -a requested <<< "$names"
+  for name in "${requested[@]}"; do
+    found=""
+    for reference in "${SURFACE_TESTS[@]}"; do
+      if [[ "${reference##*/}" == "$name" ]]; then
+        found="$reference"
+        break
+      fi
+    done
+    if [[ -z "$found" || "$seen" == *" $name "* ]]; then
+      echo "Unknown or repeated UI surface test." >&2
+      return 2
+    fi
+    FOCUSED_TESTS+=("$found")
+    seen+="$name "
+  done
 }
 
 validate_timeout() {
@@ -320,6 +350,9 @@ selected_result_bundles() {
   case "$LANGUAGE" in
     all|public)
       printf '%s\n' "${RESULTS_DIR}/public-en.xcresult" "${RESULTS_DIR}/public-zh-Hans.xcresult"
+      ;;
+    focused-en|focused-zh-Hans)
+      printf '%s\n' "${RESULTS_DIR}/selected-${LANGUAGE#focused-}.xcresult"
       ;;
     full-en|full-zh-Hans)
       printf '%s\n' "${RESULTS_DIR}/${LANGUAGE}.xcresult"
@@ -665,7 +698,7 @@ run_case() {
 
 main() {
   case "$LANGUAGE" in
-    all|public|full|full-en|full-zh-Hans|surface|overview|en|zh-Hans)
+    all|public|full|full-en|full-zh-Hans|focused-en|focused-zh-Hans|surface|overview|en|zh-Hans)
       ;;
     *)
       usage
@@ -674,6 +707,9 @@ main() {
   esac
 
   validate_timeout
+  if [[ "$LANGUAGE" == focused-* ]]; then
+    select_focused_tests
+  fi
   prepare_selected_result_bundles
   prepare_ui_test_defaults
   trap cleanup_on_exit EXIT
@@ -683,6 +719,9 @@ main() {
     all|public)
       run_case en public "${PUBLIC_TESTS_EN[@]}"
       run_case zh-Hans public "${PUBLIC_TESTS_ZH_HANS[@]}"
+      ;;
+    focused-en|focused-zh-Hans)
+      run_case "${LANGUAGE#focused-}" selected "${FOCUSED_TESTS[@]}"
       ;;
     full-en)
       run_case "en" full "${PUBLIC_TESTS_EN[@]}" "${SURFACE_TESTS[@]}"

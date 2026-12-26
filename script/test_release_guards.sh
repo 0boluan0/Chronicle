@@ -217,6 +217,25 @@ fail() {
   exit 1
 }
 
+# Exercise selection without starting XCTest, manipulating defaults, or touching a desktop.
+(
+  source "$ROOT_DIR/script/run_ui_smoke.sh"
+  UI_SMOKE_FOCUS='testTimeOverviewSmoke testProductionLikeRuntimeReviewJourney'
+  select_focused_tests || fail "the focused UI plan rejected known surfaces"
+  [[ "${#FOCUSED_TESTS[@]}" == 2 ]] || fail "unexpected focused UI count"
+  [[ "${FOCUSED_TESTS[1]}" == "ChronicleUITests/ChronicleUITests/testProductionLikeRuntimeReviewJourney" ]] \
+    || fail "focused UI plan changed an identifier"
+  for invalid in '' '   ' 'testMissing' 'testTimeOverviewSmoke testTimeOverviewSmoke' \
+    'testTimeOverviewSmoke -skip-testing:ChronicleUITests' $'testTimeOverviewSmoke\ntestMissing'; do
+    if UI_SMOKE_FOCUS="$invalid" select_focused_tests 2>/dev/null; then
+      fail "focused UI plan accepted an invalid selection"
+    fi
+  done
+  LANGUAGE=focused-zh-Hans
+  [[ "$(selected_result_bundles)" == "$RESULTS_DIR/selected-zh-Hans.xcresult" ]] \
+    || fail "focused UI evidence needs a distinct name"
+)
+
 grep -Fq 'ChronicleUISmokeManifest.release_plan' "$ROOT_DIR/script/run_release_preflight.sh" \
   || fail "release preflight does not use the active-line UI manifest parser"
 grep -Fq 'ChronicleUISmokeManifest.active_line_count' "$ROOT_DIR/script/run_release_preflight.sh" \

@@ -20,9 +20,15 @@ on:
           - all
           - full
           - surface
+          - focused
           - overview
           - en
           - zh-Hans
+
+      focus_tests:
+        description: "Focused only, space-separated test method names in SURFACE_TESTS"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -150,9 +156,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        plan: ${{ fromJSON(inputs.ui_smoke_scope == 'full' && '["full-en","full-zh-Hans"]' || '["selected"]') }}
+        plan: ${{ fromJSON(inputs.ui_smoke_scope == 'full' && '["full-en","full-zh-Hans"]' || inputs.ui_smoke_scope == 'focused' && '["focused-en","focused-zh-Hans"]' || '["selected"]') }}
     env:
       UI_SMOKE_SCOPE: ${{ matrix.plan == 'selected' && inputs.ui_smoke_scope || matrix.plan }}
+      UI_SMOKE_FOCUS: ${{ inputs.focus_tests }}
       UI_SMOKE_TIMEOUT_SECONDS: "3600"
     steps:
       - name: Checkout
@@ -185,6 +192,9 @@ jobs:
           case "$UI_SMOKE_SCOPE" in
             all|public)
               paths=(build/ui-smoke-results/public-en.xcresult build/ui-smoke-results/public-zh-Hans.xcresult)
+              ;;
+            focused-en|focused-zh-Hans)
+              paths=("build/ui-smoke-results/selected-${UI_SMOKE_SCOPE#focused-}.xcresult")
               ;;
             full-en|full-zh-Hans)
               paths=("build/ui-smoke-results/$UI_SMOKE_SCOPE.xcresult")

@@ -76,4 +76,6 @@ The encrypted Chronicle archive is authoritative. UI state may cache or project 
 - Run the bilingual public UI path with `./script/run_ui_smoke.sh all`.
 - Run the full bilingual suite on disposable Macs with `gh workflow run ci.yml --ref <branch> -f run_ui_smoke=true -f ui_smoke_scope=full`. The equivalent `./script/run_ui_smoke.sh full` requires a dedicated GUI session. XCTest takes control of input during UI automation.
 
+For targeted checks on both hosted Macs, dispatch the same workflow with `-f ui_smoke_scope=focused -f "focus_tests=testTimeOverviewSmoke testProductionLikeRuntimeReviewJourney"`. Only shared tests in the UI manifest are accepted. Focused artifacts are kept separate from release evidence.
+
 The UI runner uses isolated Application Support, export, database-key, and preferences fixtures. Passing a build-only check is not equivalent to passing runtime UI automation.
