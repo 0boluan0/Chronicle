@@ -980,6 +980,7 @@ extension TimeEstimateTests {
         let language = AppLanguageManager.shared
         let saved = language.currentLanguage
         defer { language.currentLanguage = saved }
+        XCTAssertEqual(ReportFolderKind.allCases.map(\.locationID), ["daily", "weekly", "csv"])
         let path = "/Users/Example/Library/Mobile Documents/Research/Field notes/Logs/课程与项目 🛶"
         for location in [path, "/", "/空 格/😀/🛶", "/tmp/\u{0301}.md", L("reports.folder.not_set")] {
             XCTAssertEqual(String(ExportFolderLabel(location: location).displayText.characters), location)
@@ -999,6 +1000,7 @@ extension TimeEstimateTests {
                 XCTAssertTrue(variables.contains("{{notes}}"))
                 XCTAssertTrue(variables.contains(kind == .daily ? "{{date}}" : "{{week_range}}"))
                 let sample = VStack(alignment: .leading, spacing: 18) {
+                    ExportFolderChoices { _ in }
                     ExportFolderLabel(location: path)
                     ReportComposer(kind: kind, templateText: .constant(template), notes: .constant(""),
                                    selectedPreset: .constant(preset), presetPreview: template,
@@ -1011,7 +1013,7 @@ extension TimeEstimateTests {
                 .environment(\.colorScheme, dark ? .dark : .light)
                 .environment(\.locale, language.currentLocale)
                 try capture(sample, name: "\(id)-composer-\(Int(width))", dark: dark, width: width + 40,
-                            heights: width < 400 ? 838...987 : 532...677)
+                            heights: width < 400 ? 926...1_110 : 599...759)
             }
         }
     }

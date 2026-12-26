@@ -1751,7 +1751,7 @@
 "reports.readiness.cadence.weekly_auto_on" = "自动保存";
 "reports.readiness.cadence.weekly_auto_off" = "手动保存";
 "reports.readiness.cadence.csv_manual" = "手动导出";
-"reports.readiness.compatibility.detail" = "Chronicle 会记住所选文件夹。若失去访问权限，重新选择原文件夹即可，已有文件会保留。";
+"reports.readiness.compatibility.detail" = "如果无法访问，重新选择原文件夹即可。已有文件会保留。";
 "reports.preview" = "预览";
 "reports.copy" = "复制";
 "reports.preview.copied" = "已复制到剪贴板";
@@ -3075,3 +3075,5 @@
 "time.empty.week" = "本周还没有记录";
 "time.empty.month" = "本月还没有记录";
 "time.empty.year" = "今年还没有记录";
+"reports.folder.choose_for" = "为「%@」选择文件夹";
+"reports.folder.first_use" = "选择要保存的文件类型，为它指定文件夹。";

@@ -36,6 +36,71 @@ struct ExportFolderLabel: View {
     }
 }
 
+extension ReportFolderKind {
+    var locationID: String {
+        switch self {
+        case .daily:
+            return "daily"
+        case .weekly:
+            return "weekly"
+        case .csv:
+            return "csv"
+        }
+    }
+
+    var locationTitle: String {
+        switch self {
+        case .daily:
+            return L("reports.daily.title")
+        case .weekly:
+            return L("reports.weekly.title")
+        case .csv:
+            return L("reports.csv.title")
+        }
+    }
+
+    var locationIcon: String {
+        switch self {
+        case .daily: "doc.text"
+        case .weekly: "calendar"
+        case .csv: "tablecells"
+        }
+    }
+}
+
+/// On first use each picker names the file it affects. Keep the same
+/// identities as the full rows for users who already have a destination.
+struct ExportFolderChoices: View {
+    let choose: (ReportFolderKind) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("reports.folder.first_use")
+                .font(.body)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            MetadataLine(spacing: 10, lineSpacing: 10) {
+                ForEach(ReportFolderKind.allCases, id: \.self) { kind in
+                    choice(kind)
+                }
+            }
+        }
+    }
+
+    private func choice(_ kind: ReportFolderKind) -> some View {
+        let label = String(format: L("reports.folder.choose_for"), kind.locationTitle)
+        return Button {
+            choose(kind)
+        } label: {
+            Label(kind.locationTitle + "…", systemImage: kind.locationIcon)
+        }
+        .buttonStyle(.bordered)
+        .help(Text(verbatim: label))
+        .accessibilityLabel(Text(verbatim: label))
+        .accessibilityIdentifier("reports.readiness.choose.\(kind.locationID)")
+    }
+}
+
 struct ExportFormatsAndTemplatesView: View {
     var showTitle: Bool = false
     var useScrollView: Bool = true

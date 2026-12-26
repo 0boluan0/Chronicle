@@ -1751,7 +1751,7 @@
 "reports.readiness.cadence.weekly_auto_on" = "Auto-save";
 "reports.readiness.cadence.weekly_auto_off" = "Manual";
 "reports.readiness.cadence.csv_manual" = "Manual";
-"reports.readiness.compatibility.detail" = "Chronicle remembers these folders. If it loses access, select the same folder again. Existing files stay in place.";
+"reports.readiness.compatibility.detail" = "To restore access, choose the same folder again. Existing files stay in place.";
 "reports.preview" = "Preview";
 "reports.copy" = "Copy";
 "reports.preview.copied" = "Copied to clipboard";
@@ -3076,3 +3076,5 @@
 "time.empty.week" = "No activity yet this week";
 "time.empty.month" = "No activity yet this month";
 "time.empty.year" = "No activity yet this year";
+"reports.folder.choose_for" = "Choose a folder for %@";
+"reports.folder.first_use" = "Choose a folder for each type of file you want to save.";

@@ -2282,6 +2282,11 @@ final class ChronicleUITests: XCTestCase {
 
         XCTAssertTrue(app.descendants(matching: .any)["reports.readiness"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["reports.csv.header"].waitForExistence(timeout: 5))
+        for kind in ["daily", "weekly", "csv"] {
+            let picker = app.buttons["reports.readiness.choose.\(kind)"]
+            XCTAssertTrue(picker.waitForExistence(timeout: 5) && picker.isHittable, kind)
+        }
+        XCTAssertFalse(app.buttons["reports.chooseCsvFolder"].exists)
         recordWindow(app, "24-formats")
         let csvReplacementPolicy = app.descendants(matching: .any)["reports.csv.replaceOwnedExports"]
         let reportsScroll = app.scrollViews["reports.workspace.scroll"]

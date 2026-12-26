@@ -396,34 +396,44 @@ struct ReportsWorkspaceView: View {
     }
 
     private var exportReadinessSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let firstUse = !settings.enableAutoDailyExport && !settings.enableAutoWeeklyExport &&
+            planExportFolderKinds.allSatisfy { kind in
+                settings.bookmarkData(for: kind) == nil && lastRunLine(for: kind) == nil &&
+                    diagnostics(for: kind)?.userFacingErrorMessage == nil
+            }
+        return VStack(alignment: .leading, spacing: 12) {
             AdaptiveRow(leadingWidth: 165) {
                 Text("reports.readiness.title")
                     .font(DesignSystem.Typography.panelTitle)
                     .accessibilityAddTraits(.isHeader)
-                Text(String(format: L("reports.readiness.ready_count"),
-                            planReadyExportFolderCount, planExportFolderKinds.count))
-                    .font(DesignSystem.Typography.caption.monospacedDigit())
-                    .foregroundStyle(DesignSystem.Colors.secondaryText)
+                if !firstUse {
+                    Text(String(format: L("reports.readiness.ready_count"),
+                                planReadyExportFolderCount, planExportFolderKinds.count))
+                        .font(DesignSystem.Typography.caption.monospacedDigit())
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
+                }
             }
-            exportDestination(.daily, icon: "doc.text")
-            Divider()
-            exportDestination(.weekly, icon: "calendar")
-            Divider()
-            exportDestination(.csv, icon: "tablecells")
-            Text("reports.readiness.compatibility.detail")
-                .font(DesignSystem.Typography.caption)
-                .foregroundStyle(DesignSystem.Colors.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("reports.readiness.compatibility")
+            if firstUse {
+                ExportFolderChoices(choose: chooseFolder(for:))
+            } else {
+                ForEach(planExportFolderKinds, id: \.self) { kind in
+                    if kind != planExportFolderKinds.first { Divider() }
+                    exportDestination(kind)
+                }
+                Text("reports.readiness.compatibility.detail")
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("reports.readiness.compatibility")
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("reports.readiness")
     }
 
-    private func exportDestination(_ kind: ReportFolderKind, icon: String) -> some View {
-        let name = folderKindTitle(for: kind)
-        let identifier = folderKindIdentifier(kind)
+    private func exportDestination(_ kind: ReportFolderKind) -> some View {
+        let name = kind.locationTitle
+        let identifier = kind.locationID
         let status = folderStatusLine(for: kind)
         let hasFolder = settings.bookmarkData(for: kind) != nil
         let hasIssue = hasFolder && status.isError
@@ -431,7 +441,7 @@ struct ReportsWorkspaceView: View {
 
         return AdaptiveRow(leadingWidth: 250) {
             HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-                IconWell(systemImage: icon, tone: hasIssue ? .warning : .info)
+                IconWell(systemImage: kind.locationIcon, tone: hasIssue ? .warning : .info)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .firstTextBaseline, spacing: 9) {
@@ -440,8 +450,8 @@ struct ReportsWorkspaceView: View {
                             .font(DesignSystem.Typography.caption)
                             .foregroundStyle(DesignSystem.Colors.secondaryText)
                     }
-                    ExportFolderLabel(location: hasIssue ? status.text : folderDisplayPath(for: kind),
-                                      hasIssue: hasIssue, lines: 1)
+                    ExportFolderLabel(location: hasIssue ? status.text : folderDisplayPath(for: kind), hasIssue: hasIssue)
+                        .textSelection(.enabled)
                         .accessibilityIdentifier("reports.readiness.\(identifier)")
                     if let lastRun {
                         Text(lastRun.text)
@@ -479,7 +489,7 @@ struct ReportsWorkspaceView: View {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
                 csvHeader
 
-                csvDestinationRow
+                csvReplaceOwnedToggle
 
                 Divider()
 
@@ -507,16 +517,6 @@ struct ReportsWorkspaceView: View {
             .foregroundStyle(DesignSystem.Colors.secondaryText)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("reports.csv.header")
-    }
-
-    private var csvDestinationRow: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            reportLocation(.csv, statusIdentifier: "reports.csvFolderStatus",
-                           chooseIdentifier: "reports.chooseCsvFolder")
-            csvReplaceOwnedToggle
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("reports.csv.destination")
     }
 
     private var csvReplaceOwnedToggle: some View {
@@ -1395,7 +1395,7 @@ struct ReportsWorkspaceView: View {
                 }
                 .disabled(!hasFolder)
                 .help(L("reports.open_folder"))
-                .accessibilityIdentifier("reports.\(folderKindIdentifier(kind)).openFolder")
+                .accessibilityIdentifier("reports.\(kind.locationID).openFolder")
             }
         }
     }
@@ -2179,17 +2179,6 @@ struct ReportsWorkspaceView: View {
         }
     }
 
-    private func folderKindIdentifier(_ kind: ReportFolderKind) -> String {
-        switch kind {
-        case .daily:
-            return "daily"
-        case .weekly:
-            return "weekly"
-        case .csv:
-            return "csv"
-        }
-    }
-
     private func chooseFolder(onSelect: @escaping (URL) -> Void) {
         if !AppRuntime.usesSystemPanelsInUITests,
            let uiTestFolder = AppRuntime.resolvedUITestFolderURL() {
@@ -2315,17 +2304,6 @@ struct ReportsWorkspaceView: View {
 
     private var weeklyFolderReady: Bool {
         !folderStatusLine(for: .weekly).isError
-    }
-
-    private func folderKindTitle(for kind: ReportFolderKind) -> String {
-        switch kind {
-        case .daily:
-            return L("reports.daily.title")
-        case .weekly:
-            return L("reports.weekly.title")
-        case .csv:
-            return L("reports.csv.title")
-        }
     }
 
     private func exportCadenceText(for kind: ReportFolderKind) -> String {
