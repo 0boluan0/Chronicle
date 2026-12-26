@@ -1509,6 +1509,37 @@ grep -Fq 'Third-party notices verified in Chronicle.app and at the DMG root.' "$
 grep -Fq 'Project license verified in Chronicle.app and at the DMG root.' "$rehearsal_output" \
   || fail "project license was not verified"
 
+# Release builds can still have a debug map with the signer's absolute
+# home directory. Exercise the byte scan after an embedded NUL.
+fixture_main="$FIXTURE_APP_PATH/Contents/MacOS/Chronicle"
+cp "$fixture_main" "$TEMP_ROOT/main-without-debug-map"
+printf '\0/Users/example-builder/Workspace/Chronicle/App.swift\0' >> "$fixture_main"
+expect_failure \
+  'Local build path embedded in Contents/MacOS/Chronicle' \
+  "$TEMP_ROOT/build-path.out" \
+  "${INSPECTOR_ENV[@]}" \
+  bash "$ROOT_DIR/script/inspect_release_artifact.sh" "$FIXTURE_DMG" rehearsal
+if grep -Fq 'example-builder' "$TEMP_ROOT/build-path.out"; then
+  fail "The build path diagnostic included the account name"
+fi
+cp "$TEMP_ROOT/main-without-debug-map" "$fixture_main"
+
+# A pre-signed vendor dependency can contain its own public build paths.
+# The packaging machine's home and checkout must still be absent.
+fixture_framework="$FIXTURE_APP_PATH/Contents/Frameworks/SQLCipher.framework/Versions/A/SQLCipher"
+cp "$fixture_framework" "$TEMP_ROOT/original-framework"
+printf '\0/Users/upstream-builder/workspace/PublicPackage/lib.o\0' >> "$fixture_framework"
+"${INSPECTOR_ENV[@]}" \
+  bash "$ROOT_DIR/script/inspect_release_artifact.sh" "$FIXTURE_DMG" rehearsal \
+  > "$TEMP_ROOT/vendor-map.out" 2>&1 || fail "Prebuilt framework contains only upstream paths"
+printf '\0%s/Chronicle/Private.o\0' "$ROOT_DIR" >> "$fixture_framework"
+expect_failure \
+  'Local build path embedded in Contents/Frameworks/SQLCipher.framework' \
+  "$TEMP_ROOT/framework-local-path.out" \
+  "${INSPECTOR_ENV[@]}" \
+  bash "$ROOT_DIR/script/inspect_release_artifact.sh" "$FIXTURE_DMG" rehearsal
+cp "$TEMP_ROOT/original-framework" "$fixture_framework"
+
 mv "$FIXTURE_APP_PATH/Contents/Resources/LICENSE" "$FIXTURE_APP_PATH/Contents/Resources/LICENSE.missing"
 expect_failure \
   'Release artifact is missing a safe project license: Chronicle.app/Contents/Resources/LICENSE' \

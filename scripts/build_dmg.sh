@@ -95,9 +95,16 @@ fi
 
 echo "Building ${APP_NAME} (${CONFIGURATION})..."
 rm -rf "${DERIVED_DATA}"
+# Keep paths in the separate dSYM only. A plain Release build includes
+# a linker debug map with absolute source and object paths. Let Xcode
+# remove it before any signing so the signed bytes are never patched.
 xcodebuild \
   "${XCODEBUILD_ARGS[@]}" \
   CODE_SIGNING_ALLOWED="${CODE_SIGNING_ALLOWED:-YES}" \
+  DEPLOYMENT_POSTPROCESSING=YES \
+  STRIP_INSTALLED_PRODUCT=YES \
+  STRIP_STYLE=debugging \
+  STRIP_SWIFT_SYMBOLS=NO \
   clean build
 
 APP_PATH="${DERIVED_DATA}/Build/Products/${CONFIGURATION}/${APP_NAME}.app"

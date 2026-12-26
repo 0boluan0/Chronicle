@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-Chronicle 1.1.0 includes SQLCipher Community Edition through
+Chronicle includes SQLCipher Community Edition through
 `SQLCipher.swift` 4.17.0.
 
 ## SQLCipher Community Edition

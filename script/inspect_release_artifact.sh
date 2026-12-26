@@ -248,6 +248,20 @@ validate_macho_binary() {
   local platform
   local minimum_macos
 
+  # Inspect bytes after NULs too, without printing any matching string.
+  # A prebuilt framework may contain public paths from its vendor. Check
+  # our own build roots everywhere, and any Mac debug map in our executable.
+  ruby -e '
+    file, name, root = ARGV
+    bytes = File.binread(file)
+    local = [root, Dir.home, ENV["TMPDIR"]].compact.any? do |dir|
+      dir.start_with?("/") && dir != "/" && bytes.include?(File.join(dir, "").b)
+    end
+    main_map = name.start_with?("Contents/MacOS/") &&
+               bytes.match?(%r{/(?:Users/[^/\x00\r\n]+/|private/var/folders/)}n)
+    abort "Local build path embedded in #{name}" if local || main_map
+  ' "$macho_path" "$relative_path" "$ROOT_DIR"
+
   architectures="$(lipo -archs "$macho_path")"
   read -r -a architecture_list <<< "$architectures"
   if [[ "${#architecture_list[@]}" -ne 2 ]]; then
