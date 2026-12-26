@@ -380,314 +380,93 @@ struct ReportsWorkspaceView: View {
     }
 
     private var exportReadinessSection: some View {
-        SectionCard(title: "reports.readiness.title") {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                HStack(alignment: .center, spacing: DesignSystem.Spacing.sm) {
-                    StatusPill(
-                        exportReadinessHeadline,
-                        systemImage: allExportFoldersReady ? "checkmark" : "exclamationmark.triangle.fill",
-                        tone: exportReadinessTone
-                    )
-
-                    Text(String(format: L("reports.readiness.ready_count"), readyExportFolderCount, 3))
-                        .font(DesignSystem.Typography.caption)
-                        .foregroundColor(DesignSystem.Colors.secondaryText)
-
-                    Spacer()
-                }
-
-                exportReadinessNextActionButton
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                exportCompatibilityStrip
-
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 220), spacing: DesignSystem.Spacing.md)],
-                    alignment: .leading,
-                    spacing: DesignSystem.Spacing.md
-                ) {
-                    exportReadinessTile(
-                        kind: .daily,
-                        titleKey: "reports.daily.title",
-                        systemImage: "doc.text"
-                    )
-                    exportReadinessTile(
-                        kind: .weekly,
-                        titleKey: "reports.weekly.title",
-                        systemImage: "calendar.badge.clock"
-                    )
-                    exportReadinessTile(
-                        kind: .csv,
-                        titleKey: "reports.csv.title",
-                        systemImage: "tablecells"
-                    )
-                }
+        SectionCard {
+            AdaptiveRow(leadingWidth: 165) {
+                Text("reports.readiness.title")
+                    .font(DesignSystem.Typography.sectionHeader)
+                    .accessibilityAddTraits(.isHeader)
+                Text(String(format: L("reports.readiness.ready_count"),
+                            planReadyExportFolderCount, planExportFolderKinds.count))
+                    .font(DesignSystem.Typography.caption.monospacedDigit())
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            exportDestination(.daily, icon: "doc.text")
+            Divider()
+            exportDestination(.weekly, icon: "calendar")
+            Divider()
+            exportDestination(.csv, icon: "tablecells")
+            Text("reports.readiness.compatibility.detail")
+                .font(DesignSystem.Typography.caption)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("reports.readiness.compatibility")
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("reports.readiness")
     }
 
-    private var exportCompatibilityStrip: some View {
-        RowSurface(tone: .info, isHovering: false) {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                HStack(alignment: .center, spacing: DesignSystem.Spacing.md) {
-                    IconWell(
-                        systemImage: "checkmark.shield",
-                        tone: .info,
-                        accessibilityLabel: L("reports.readiness.compatibility.title")
-                    )
+    private func exportDestination(_ kind: ReportFolderKind, icon: String) -> some View {
+        let name = folderKindTitle(for: kind)
+        let identifier = folderKindIdentifier(kind)
+        let status = folderStatusLine(for: kind)
+        let hasFolder = settings.bookmarkData(for: kind) != nil
+        let hasIssue = hasFolder && status.isError
+        let lastRun = lastRunLine(for: kind)
 
-                    VStack(alignment: .leading, spacing: 4) {
-                        exportCompatibilityHeading
-
-                        Text("reports.readiness.compatibility.detail")
+        return AdaptiveRow(leadingWidth: 250) {
+            HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
+                IconWell(systemImage: icon, tone: hasIssue ? .warning : .info)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: 9) {
+                        Text(name).font(.body.weight(.semibold))
+                        Text(exportCadenceText(for: kind))
                             .font(DesignSystem.Typography.caption)
-                            .foregroundColor(DesignSystem.Colors.secondaryText)
-                            .lineLimit(3)
+                            .foregroundStyle(DesignSystem.Colors.secondaryText)
+                    }
+                    Text(hasIssue ? status.text : folderDisplayPath(for: kind))
+                        .font(DesignSystem.Typography.caption)
+                        .foregroundStyle(hasIssue ? DesignSystem.Colors.caution : DesignSystem.Colors.secondaryText)
+                        .lineLimit(hasIssue ? nil : 1)
+                        .truncationMode(.middle)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("reports.readiness.\(identifier)")
+                    if hasExportHistory(for: kind) {
+                        Text(lastRun.text)
+                            .font(DesignSystem.Typography.caption)
+                            .foregroundStyle(lastRun.isError ? DesignSystem.Colors.danger : DesignSystem.Colors.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 190), spacing: DesignSystem.Spacing.sm)],
-                    alignment: .leading,
-                    spacing: DesignSystem.Spacing.sm
-                ) {
-                    exportCompatibilityItem(
-                        systemImage: "externaldrive",
-                        titleKey: "reports.readiness.compatibility.bookmark_title",
-                        detailKey: "reports.readiness.compatibility.bookmark_detail",
-                        accessibilityIdentifier: "reports.readiness.compatibility.bookmark"
-                    )
-
-                    exportCompatibilityItem(
-                        systemImage: "folder.badge.questionmark",
-                        titleKey: "reports.readiness.compatibility.recovery_title",
-                        detailKey: "reports.readiness.compatibility.recovery_detail",
-                        accessibilityIdentifier: "reports.readiness.compatibility.recovery"
-                    )
-
-                    exportCompatibilityItem(
-                        systemImage: "checkmark.seal",
-                        titleKey: "reports.readiness.compatibility.status_title",
-                        detailKey: "reports.readiness.compatibility.status_detail",
-                        accessibilityIdentifier: "reports.readiness.compatibility.statusItem"
-                    )
+            }
+            HStack(spacing: 8) {
+                Button(hasFolder ? L("reports.reselect_folder") : L("reports.choose_folder")) {
+                    chooseFolder(for: kind)
+                }
+                .accessibilityHint(Text(name))
+                .accessibilityIdentifier("reports.readiness.choose.\(identifier)")
+                if !status.isError {
+                    Button {
+                        openFolder(for: kind)
+                    } label: {
+                        Label("reports.open_folder", systemImage: "arrow.up.forward.square")
+                            .labelStyle(.iconOnly)
+                    }
+                    .help(L("reports.open_folder"))
+                    .accessibilityHint(Text(name))
+                    .accessibilityIdentifier("reports.readiness.open.\(identifier)")
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .accessibilityIdentifier("reports.readiness.compatibility")
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(name))
     }
 
-    private var exportCompatibilityHeading: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: DesignSystem.Spacing.xs) {
-                exportCompatibilityTitle
-                exportCompatibilityStatusPill
-            }
-
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
-                exportCompatibilityTitle
-                exportCompatibilityStatusPill
-            }
-        }
-    }
-
-    private var exportCompatibilityTitle: some View {
-        Text("reports.readiness.compatibility.title")
-            .font(.subheadline.weight(.semibold))
-            .foregroundColor(DesignSystem.Colors.primaryText)
-            .lineLimit(2)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private var exportCompatibilityStatusPill: some View {
-        StatusPill(
-            L("reports.readiness.compatibility.status"),
-            systemImage: "checkmark.shield",
-            tone: .info
-        )
-        .fixedSize(horizontal: true, vertical: false)
-    }
-
-    private func exportCompatibilityItem(
-        systemImage: String,
-        titleKey: LocalizedStringKey,
-        detailKey: LocalizedStringKey,
-        accessibilityIdentifier: String
-    ) -> some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
-            Image(systemName: systemImage)
-                .font(.caption.weight(.semibold))
-                .foregroundColor(DesignSystem.StatusTone.info.color)
-                .frame(width: 16, height: 18)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(titleKey)
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Text(detailKey)
-                    .font(.caption2)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: 58, alignment: .topLeading)
-        .accessibilityIdentifier(accessibilityIdentifier)
-    }
-
-    private var exportReadinessNextActionButton: some View {
-        HStack(spacing: DesignSystem.Spacing.sm) {
-            if let nextMissingExportFolderKind {
-                Button {
-                    chooseFolder(for: nextMissingExportFolderKind)
-                } label: {
-                    reportActionButtonLabel(L("reports.choose_folder"), systemImage: "folder.badge.plus")
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(DesignSystem.Colors.accentSkyBlue)
-                .accessibilityIdentifier("reports.readiness.chooseFolder")
-            } else {
-                Button {
-                    openFolder(for: .daily)
-                } label: {
-                    reportActionButtonLabel(L("reports.open_folder"), systemImage: "folder")
-                }
-                .buttonStyle(.bordered)
-                .accessibilityIdentifier("reports.readiness.openDailyFolder")
-            }
-        }
-    }
-
-    private func exportReadinessTile(
-        kind: ReportFolderKind,
-        titleKey: LocalizedStringKey,
-        systemImage: String
-    ) -> some View {
-        let folderStatus = folderStatusLine(for: kind)
-        let lastRun = lastRunLine(for: kind)
-        let tone: DesignSystem.StatusTone = folderStatus.isError ? .warning : .success
-
-        return VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-            HStack(alignment: .center, spacing: DesignSystem.Spacing.sm) {
-                Image(systemName: systemImage)
-                    .font(.headline.weight(.semibold))
-                    .foregroundColor(tone.color)
-                    .frame(width: 22)
-
-                Text(titleKey)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .lineLimit(1)
-
-                Spacer()
-            }
-
-            StatusPill(
-                folderStatus.text,
-                systemImage: folderStatus.isError ? "exclamationmark.triangle.fill" : "checkmark",
-                tone: tone
-            )
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text(String(format: L("reports.readiness.folder_path"), folderDisplayPath(for: kind)))
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-
-                exportReadinessMetadataLine(
-                    systemImage: exportCadenceIconName(for: kind),
-                    text: exportCadenceText(for: kind),
-                    tone: exportCadenceTone(for: kind)
-                )
-
-                exportReadinessMetadataLine(
-                    systemImage: "clock",
-                    text: lastRun.text,
-                    tone: lastRun.isError ? .critical : .neutral,
-                    isError: lastRun.isError
-                )
-            }
-
-            exportReadinessTileActions(kind: kind, needsSetup: folderStatus.isError)
-                .padding(.top, DesignSystem.Spacing.xs)
-        }
-        .padding(DesignSystem.Spacing.md)
-        .frame(maxWidth: .infinity, minHeight: 154, alignment: .topLeading)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .fill(tone.color.opacity(0.06))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .stroke(tone.color.opacity(0.18), lineWidth: 1)
-        )
-        .accessibilityIdentifier("reports.readiness.\(folderKindIdentifier(kind))")
-    }
-
-    private func exportReadinessMetadataLine(
-        systemImage: String,
-        text: String,
-        tone: DesignSystem.StatusTone,
-        isError: Bool = false
-    ) -> some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.xs) {
-            Image(systemName: systemImage)
-                .font(.caption2.weight(.semibold))
-                .foregroundColor(tone.color)
-                .frame(width: 14, height: 16)
-
-            Text(text)
-                .font(DesignSystem.Typography.caption)
-                .foregroundColor(isError ? Color(nsColor: .systemRed) : DesignSystem.Colors.secondaryText)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func exportReadinessTileActions(kind: ReportFolderKind, needsSetup: Bool) -> some View {
-        ActionButtonGrid(minimumItemWidth: 128) {
-            exportReadinessChooseButton(kind: kind, needsSetup: needsSetup)
-
-            if !needsSetup {
-                Button {
-                    openFolder(for: kind)
-                } label: {
-                    reportActionButtonLabel(L("reports.open_folder"), systemImage: "folder")
-                }
-                .buttonStyle(.bordered)
-                .accessibilityIdentifier("reports.readiness.open.\(folderKindIdentifier(kind))")
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func exportReadinessChooseButton(kind: ReportFolderKind, needsSetup: Bool) -> some View {
-        if needsSetup {
-            Button {
-                chooseFolder(for: kind)
-            } label: {
-                reportActionButtonLabel(L("reports.choose_folder"), systemImage: "folder.badge.plus")
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(DesignSystem.Colors.accentSkyBlue)
-            .accessibilityIdentifier("reports.readiness.choose.\(folderKindIdentifier(kind))")
-        } else {
-            Button {
-                chooseFolder(for: kind)
-            } label: {
-                reportActionButtonLabel(L("reports.reselect_folder"), systemImage: "folder.badge.plus")
-            }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("reports.readiness.choose.\(folderKindIdentifier(kind))")
+    private func hasExportHistory(for kind: ReportFolderKind) -> Bool {
+        switch kind {
+        case .daily: settings.lastDailyExportAt > 0
+        case .weekly: settings.lastWeeklyExportAt > 0
+        case .csv: settings.lastCsvExportAt > 0
         }
     }
 
@@ -701,9 +480,8 @@ struct ReportsWorkspaceView: View {
                 Divider()
 
                 csvRangeRow
-
                 csvFieldsGroup
-
+                csvExportActions
                 csvStatusStack
 
                 if let diagnostics = settings.csvDiagnostics, diagnostics.userFacingErrorMessage != nil {
@@ -720,127 +498,21 @@ struct ReportsWorkspaceView: View {
     }
 
     private var csvHeader: some View {
-        let folderStatus = folderStatusLine(for: .csv)
-
-        return LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 260), spacing: DesignSystem.Spacing.md)],
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.sm
-        ) {
-            csvHeaderCopy(folderStatus: folderStatus)
-            StatusPill(
-                folderStatus.text,
-                systemImage: folderStatus.isError ? "exclamationmark.triangle.fill" : "checkmark",
-                tone: folderStatus.isError ? .warning : .success
-            )
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityIdentifier("reports.csvFolderStatus")
-        }
-        .accessibilityIdentifier("reports.csv.header")
-    }
-
-    private func csvHeaderCopy(folderStatus: StatusMessage) -> some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-            IconWell(
-                systemImage: "tablecells",
-                tone: folderStatus.isError ? .warning : .success,
-                accessibilityLabel: L("reports.csv.title")
-            )
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("reports.csv.heading")
-                    .font(.headline.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-
-                Text("reports.csv.detail")
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
+        Text("reports.csv.detail")
+            .font(.body)
+            .foregroundStyle(DesignSystem.Colors.secondaryText)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("reports.csv.header")
     }
 
     private var csvDestinationRow: some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 240), spacing: DesignSystem.Spacing.md)],
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.sm
-        ) {
-            csvDestinationSummary
-            csvDestinationControls
+        VStack(alignment: .leading, spacing: 14) {
+            reportLocation(.csv, statusIdentifier: "reports.csvFolderStatus",
+                           chooseIdentifier: "reports.chooseCsvFolder")
+            csvReplaceOwnedToggle
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("reports.csv.destination")
-    }
-
-    private var csvDestinationSummary: some View {
-        Label {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("reports.csv.destination_title")
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Text("reports.csv.destination_detail")
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .help(L("reports.csv.destination_detail"))
-
-                Text(String(format: L("reports.folder.label"), settings.csvFolderDisplayPath))
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(2)
-                    .truncationMode(.middle)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                    .help(String(format: L("reports.folder.label"), settings.csvFolderDisplayPath))
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } icon: {
-            Image(systemName: "folder")
-                .font(.caption.weight(.semibold))
-                .foregroundColor(DesignSystem.Colors.accentSkyBlue)
-                .frame(width: 16)
-        }
-        .labelStyle(.titleAndIcon)
-    }
-
-    private var csvDestinationControls: some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 170), spacing: DesignSystem.Spacing.sm, alignment: .leading)],
-                alignment: .leading,
-                spacing: DesignSystem.Spacing.sm
-            ) {
-                csvChooseFolderButton
-                csvOpenFolderButton
-            }
-            csvReplaceOwnedToggle
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var csvChooseFolderButton: some View {
-        Button {
-            chooseCsvFolder()
-        } label: {
-            reportFolderActionLabel(L("reports.choose_folder"), systemImage: "folder.badge.plus")
-        }
-        .buttonStyle(.bordered)
-        .accessibilityIdentifier("reports.chooseCsvFolder")
-    }
-
-    private var csvOpenFolderButton: some View {
-        Button {
-            csvStatus = handleOpenFolder(result: ReportService.shared.openCsvFolder())
-        } label: {
-            reportFolderActionLabel(L("reports.open_folder"), systemImage: "folder")
-        }
-        .buttonStyle(.bordered)
-        .accessibilityIdentifier("reports.csv.openFolder")
     }
 
     private var csvReplaceOwnedToggle: some View {
@@ -872,49 +544,20 @@ struct ReportsWorkspaceView: View {
     }
 
     private var csvRangeRow: some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 240), spacing: DesignSystem.Spacing.md)],
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.sm
-        ) {
-            csvRangeSummaryView
-            csvRangeControls
-            csvExportActions
-        }
-        .accessibilityIdentifier("reports.csv.range")
-    }
-
-    private var csvRangeSummaryView: some View {
-        Label {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("reports.csv.range")
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-
-                Text(String(format: L("reports.csv.range_detail"), csvRangeSummary))
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 10) {
+            AdaptiveRow(leadingWidth: 136) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("reports.csv.range").font(.body.weight(.medium))
+                    Text(csvRangeSummary)
+                        .font(DesignSystem.Typography.caption.monospacedDigit())
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
+                }
+                csvRangePicker
             }
-        } icon: {
-            Image(systemName: "calendar")
-                .font(.caption.weight(.semibold))
-                .foregroundColor(DesignSystem.Colors.accentSkyBlue)
-                .frame(width: 16)
-        }
-        .labelStyle(.titleAndIcon)
-    }
-
-    private var csvRangeControls: some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 180), spacing: DesignSystem.Spacing.sm)],
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.sm
-        ) {
-            csvRangePicker
             csvDatePickers
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("reports.csv.range")
     }
 
     private var csvRangePicker: some View {
@@ -924,35 +567,26 @@ struct ReportsWorkspaceView: View {
             }
         }
         .pickerStyle(.segmented)
-        .frame(maxWidth: 260)
+        .labelsHidden()
+        .frame(idealWidth: 280, maxWidth: 310)
     }
 
     @ViewBuilder
     private var csvDatePickers: some View {
         if csvRangeMode == .custom {
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 132), spacing: DesignSystem.Spacing.sm)],
-                alignment: .leading,
-                spacing: DesignSystem.Spacing.sm
-            ) {
+            AdaptiveRow(leadingWidth: 175) {
                 DatePicker(L("reports.csv.start_date"), selection: $customStartDate, displayedComponents: .date)
-                    .labelsHidden()
                 DatePicker(L("reports.csv.end_date"), selection: $customEndDate, displayedComponents: .date)
-                    .labelsHidden()
             }
         }
     }
 
     private var csvExportActions: some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 142), spacing: DesignSystem.Spacing.sm)],
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.sm
-        ) {
+        HStack(spacing: 10) {
             csvExportButton
             csvTimesheetButton
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
     private var csvExportButton: some View {
@@ -991,10 +625,7 @@ struct ReportsWorkspaceView: View {
                 csvFieldPresetGroup
 
                 LazyVGrid(
-                    columns: [
-                        GridItem(.flexible(minimum: 180), spacing: 8, alignment: .leading),
-                        GridItem(.flexible(minimum: 180), spacing: 8, alignment: .leading)
-                    ],
+                    columns: [GridItem(.adaptive(minimum: 188), spacing: 12, alignment: .leading)],
                     alignment: .leading,
                     spacing: 8
                 ) {
@@ -1003,32 +634,27 @@ struct ReportsWorkspaceView: View {
                             .toggleStyle(.checkbox)
                     }
                 }
-
-                Text(String(format: L("reports.csv.fields.selected"), selectedCSVColumns.count))
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
             }
-            .padding(.top, 6)
+            .padding(.vertical, 8)
         } label: {
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 240), spacing: DesignSystem.Spacing.md)],
-                alignment: .leading,
-                spacing: DesignSystem.Spacing.xs
-            ) {
-                csvFieldsLabel
-                StatusPill(String(format: L("reports.csv.fields.selected"), selectedCSVColumns.count), systemImage: "checklist", tone: .info)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 8) {
+                Text("reports.csv.fields").font(.body.weight(.medium))
+                Spacer()
+                Text(String(format: L("reports.csv.fields.selected"), selectedCSVColumns.count))
+                    .font(DesignSystem.Typography.caption.monospacedDigit())
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("reports.csv.fields")
     }
 
     private var csvFieldPresetGroup: some View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
-            Text("reports.csv.fields.presets")
-                .font(.caption2.weight(.semibold))
+            Text("reports.csv.fields_detail")
+                .font(DesignSystem.Typography.caption)
                 .foregroundColor(DesignSystem.Colors.secondaryText)
-                .lineLimit(1)
+                .fixedSize(horizontal: false, vertical: true)
 
             LazyVGrid(
                 columns: [GridItem(.adaptive(minimum: 190), spacing: DesignSystem.Spacing.sm, alignment: .leading)],
@@ -1041,6 +667,8 @@ struct ReportsWorkspaceView: View {
             }
         }
         .padding(.bottom, DesignSystem.Spacing.xs)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text("reports.csv.fields.presets"))
         .accessibilityIdentifier("reports.csv.fields.presets")
     }
 
@@ -1059,37 +687,11 @@ struct ReportsWorkspaceView: View {
                         .frame(width: 16)
 
                     VStack(alignment: .leading, spacing: 3) {
-                        ViewThatFits(in: .horizontal) {
-                            HStack(alignment: .firstTextBaseline, spacing: DesignSystem.Spacing.xs) {
-                                csvFieldPresetTitle(preset)
-
-                                if isSelected {
-                                    StatusPill(
-                                        L("reports.csv.fields.preset.selected"),
-                                        systemImage: "checkmark",
-                                        tone: .success
-                                    )
-                                    .fixedSize(horizontal: true, vertical: false)
-                                }
-                            }
-
-                            VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
-                                csvFieldPresetTitle(preset)
-
-                                if isSelected {
-                                    StatusPill(
-                                        L("reports.csv.fields.preset.selected"),
-                                        systemImage: "checkmark",
-                                        tone: .success
-                                    )
-                                }
-                            }
-                        }
+                        csvFieldPresetTitle(preset)
 
                         Text(LocalizedStringKey(preset.detailKey))
-                            .font(.caption2)
+                            .font(DesignSystem.Typography.caption)
                             .foregroundColor(DesignSystem.Colors.secondaryText)
-                            .lineLimit(3)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1099,7 +701,7 @@ struct ReportsWorkspaceView: View {
             }
         }
         .buttonStyle(.plain)
-        .help(L(preset.detailKey))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("reports.csv.fields.preset.\(preset.rawValue)")
     }
 
@@ -1109,27 +711,6 @@ struct ReportsWorkspaceView: View {
             .foregroundColor(DesignSystem.Colors.primaryText)
             .lineLimit(2)
             .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private var csvFieldsLabel: some View {
-        Label {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("reports.csv.fields")
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-
-                Text("reports.csv.fields_detail")
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        } icon: {
-            Image(systemName: "checklist")
-                .font(.caption.weight(.semibold))
-                .foregroundColor(DesignSystem.Colors.accentSkyBlue)
-                .frame(width: 16)
-        }
-        .labelStyle(.titleAndIcon)
     }
 
     private var csvStatusStack: some View {
@@ -1381,43 +962,21 @@ struct ReportsWorkspaceView: View {
     private var dailySection: some View {
         SectionCard(title: "reports.daily.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.lg) {
-                reportFolderHeader(
-                    systemImage: "doc.text",
-                    folderPath: settings.dailyFolderDisplayPath,
-                    folderStatus: folderStatusLine(for: .daily),
-                    folderStatusIdentifier: "reports.dailyFolderStatus",
-                    actions: {
-                        Button {
-                            chooseDailyFolder()
-                        } label: {
-                            reportFolderActionLabel(L("reports.choose_folder"), systemImage: "folder.badge.plus")
-                        }
-                        .buttonStyle(.bordered)
-                        .accessibilityIdentifier("reports.chooseDailyFolder")
-
-                        Button {
-                            dailyStatus = handleOpenFolder(result: ReportService.shared.openDailyFolder())
-                        } label: {
-                            reportFolderActionLabel(L("reports.open_folder"), systemImage: "folder")
-                        }
-                        .buttonStyle(.bordered)
-
-                        Button {
-                            generateDaily(date: Date())
-                        } label: {
-                            reportFolderActionLabel(L("reports.daily.generate_today"), systemImage: "doc.badge.plus")
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .accessibilityIdentifier("reports.generateDailyToday")
-                    },
-                    toggles: {
-                        Toggle(L("reports.overwrite_existing"), isOn: $settings.overwriteDailyExports)
-                            .toggleStyle(.switch)
-
-                        Toggle(L("reports.daily.auto"), isOn: $settings.enableAutoDailyExport)
-                            .toggleStyle(.switch)
+                reportLocation(.daily, statusIdentifier: "reports.dailyFolderStatus",
+                               chooseIdentifier: "reports.chooseDailyFolder")
+                reportFolderToggles {
+                    Toggle(L("reports.overwrite_existing"), isOn: $settings.overwriteDailyExports)
+                        .toggleStyle(.switch)
+                    Toggle(L("reports.daily.auto"), isOn: $settings.enableAutoDailyExport)
+                        .toggleStyle(.switch)
+                    Button(L("reports.daily.generate_today")) {
+                        generateDaily(date: Date())
                     }
-                )
+                    .buttonStyle(.bordered)
+                    .disabled(dailyReportIsGenerating)
+                    .accessibilityIdentifier("reports.generateDailyToday")
+                }
+                Divider()
 
                 reportComposer(
                     kind: .daily,
@@ -1457,35 +1016,15 @@ struct ReportsWorkspaceView: View {
     private var weeklySection: some View {
         SectionCard(title: "reports.weekly.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.lg) {
-                reportFolderHeader(
-                    systemImage: "calendar.badge.clock",
-                    folderPath: settings.weeklyFolderDisplayPath,
-                    folderStatus: folderStatusLine(for: .weekly),
-                    folderStatusIdentifier: "reports.weeklyFolderStatus",
-                    actions: {
-                        Button {
-                            chooseWeeklyFolder()
-                        } label: {
-                            reportFolderActionLabel(L("reports.choose_folder"), systemImage: "folder.badge.plus")
-                        }
-                        .buttonStyle(.bordered)
-                        .accessibilityIdentifier("reports.chooseWeeklyFolder")
-
-                        Button {
-                            weeklyStatus = handleOpenFolder(result: ReportService.shared.openWeeklyFolder())
-                        } label: {
-                            reportFolderActionLabel(L("reports.open_folder"), systemImage: "folder")
-                        }
-                        .buttonStyle(.bordered)
-                    },
-                    toggles: {
-                        Toggle(L("reports.overwrite_existing"), isOn: $settings.overwriteWeeklyExports)
-                            .toggleStyle(.switch)
-
-                        Toggle(L("reports.weekly.auto"), isOn: $settings.enableAutoWeeklyExport)
-                            .toggleStyle(.switch)
-                    }
-                )
+                reportLocation(.weekly, statusIdentifier: "reports.weeklyFolderStatus",
+                               chooseIdentifier: "reports.chooseWeeklyFolder")
+                reportFolderToggles {
+                    Toggle(L("reports.overwrite_existing"), isOn: $settings.overwriteWeeklyExports)
+                        .toggleStyle(.switch)
+                    Toggle(L("reports.weekly.auto"), isOn: $settings.enableAutoWeeklyExport)
+                        .toggleStyle(.switch)
+                }
+                Divider()
 
                 reportComposer(
                     kind: .weekly,
@@ -1838,9 +1377,9 @@ struct ReportsWorkspaceView: View {
     @ViewBuilder
     private func reportExportingActionButtonLabel(isExporting: Bool, idleTitle: String, systemImage: String) -> some View {
         if isExporting {
-            ProgressActionButtonLabel(L("reports.status.exporting"))
+            ProgressActionButtonLabel(L("reports.status.exporting"), fillsWidth: false)
         } else {
-            reportActionButtonLabel(idleTitle, systemImage: systemImage)
+            reportCompactActionLabel(idleTitle, systemImage: systemImage)
         }
     }
 
@@ -1864,113 +1403,51 @@ struct ReportsWorkspaceView: View {
         return formatter
     }()
 
-    private func reportFolderHeader<Actions: View, Toggles: View>(
-        systemImage: String,
-        folderPath: String,
-        folderStatus: StatusMessage,
-        folderStatusIdentifier: String,
-        @ViewBuilder actions: () -> Actions,
-        @ViewBuilder toggles: () -> Toggles
+    private func reportLocation(
+        _ kind: ReportFolderKind,
+        statusIdentifier: String,
+        chooseIdentifier: String
     ) -> some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-                    reportFolderHeaderCopy(
-                        systemImage: systemImage,
-                        folderPath: folderPath,
-                        folderStatus: folderStatus,
-                        folderStatusIdentifier: folderStatusIdentifier
-                    )
-                    .frame(maxWidth: .infinity, alignment: .leading)
+        let hasFolder = settings.bookmarkData(for: kind) != nil
+        let status = folderStatusLine(for: kind)
+        let hasIssue = hasFolder && status.isError
+        let location = status.isError ? status.text : folderDisplayPath(for: kind)
 
-                    reportFolderActions(actions)
-                        .frame(width: 360, alignment: .leading)
-                }
-
-                VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                    reportFolderHeaderCopy(
-                        systemImage: systemImage,
-                        folderPath: folderPath,
-                        folderStatus: folderStatus,
-                        folderStatusIdentifier: folderStatusIdentifier
-                    )
-
-                    reportFolderActions(actions)
+        return AdaptiveRow(leadingWidth: 184) {
+            HStack(spacing: 10) {
+                Image(systemName: hasIssue ? "folder.badge.questionmark" : "folder")
+                    .foregroundStyle(hasIssue ? DesignSystem.Colors.caution : DesignSystem.Colors.accentSkyBlue)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("reports.destination.title").font(.body.weight(.medium))
+                    Text(location)
+                        .font(DesignSystem.Typography.caption)
+                        .foregroundStyle(hasIssue ? DesignSystem.Colors.caution : DesignSystem.Colors.secondaryText)
+                        .lineLimit(hasIssue ? nil : 2)
+                        .truncationMode(.middle)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                        .accessibilityIdentifier(statusIdentifier)
                 }
             }
-
-            Divider()
-
-            reportFolderToggles(toggles)
-        }
-        .padding(DesignSystem.Spacing.md)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .fill(Color(nsColor: .textBackgroundColor).opacity(0.55))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .stroke(DesignSystem.Colors.separator.opacity(0.42), lineWidth: 1)
-        )
-    }
-
-    private func reportFolderHeaderCopy(
-        systemImage: String,
-        folderPath: String,
-        folderStatus: StatusMessage,
-        folderStatusIdentifier: String
-    ) -> some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-            IconWell(
-                systemImage: systemImage,
-                tone: folderStatus.isError ? .warning : .success,
-                accessibilityLabel: L("reports.destination.title")
-            )
-
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
-                Text(L("reports.destination.title"))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Text(String(format: L("reports.folder.label"), folderPath))
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(2)
-                    .truncationMode(.middle)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                    .help(String(format: L("reports.folder.label"), folderPath))
-
-                StatusPill(
-                    folderStatus.text,
-                    systemImage: folderStatus.isError ? "exclamationmark.triangle.fill" : "checkmark",
-                    tone: folderStatus.isError ? .warning : .success
-                )
-                .accessibilityIdentifier(folderStatusIdentifier)
+            HStack(spacing: 8) {
+                Button(hasFolder ? L("reports.reselect_folder") : L("reports.choose_folder")) {
+                    chooseFolder(for: kind)
+                }
+                .accessibilityIdentifier(chooseIdentifier)
+                Button {
+                    openFolder(for: kind)
+                } label: {
+                    Label("reports.open_folder", systemImage: "arrow.up.forward.square").labelStyle(.iconOnly)
+                }
+                .disabled(!hasFolder)
+                .help(L("reports.open_folder"))
+                .accessibilityIdentifier("reports.\(folderKindIdentifier(kind)).openFolder")
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .layoutPriority(1)
     }
 
-    private func reportFolderActions<Actions: View>(_ actions: () -> Actions) -> some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 170), spacing: DesignSystem.Spacing.sm, alignment: .leading)],
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.sm
-        ) {
-            actions()
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func reportFolderActionLabel(_ title: String, systemImage: String) -> some View {
-        ActionButtonLabel(title, systemImage: systemImage)
-    }
-
-    private func reportFolderToggles<Toggles: View>(_ toggles: () -> Toggles) -> some View {
+    private func reportFolderToggles<Toggles: View>(@ViewBuilder _ toggles: () -> Toggles) -> some View {
         LazyVGrid(
             columns: [GridItem(.adaptive(minimum: 190), spacing: DesignSystem.Spacing.md)],
             alignment: .leading,
@@ -1993,9 +1470,9 @@ struct ReportsWorkspaceView: View {
 
         return VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
             LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 320), spacing: DesignSystem.Spacing.md)],
+                columns: [GridItem(.adaptive(minimum: 300), spacing: 20, alignment: .topLeading)],
                 alignment: .leading,
-                spacing: DesignSystem.Spacing.md
+                spacing: 20
             ) {
                 ReportTemplateEditorView(
                     text: templateText,
@@ -2051,16 +1528,8 @@ struct ReportsWorkspaceView: View {
 
             content()
         }
-        .padding(.horizontal, DesignSystem.Spacing.md)
-        .padding(.vertical, DesignSystem.Spacing.sm)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .fill(Color(nsColor: .textBackgroundColor).opacity(0.45))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .stroke(DesignSystem.Colors.separator.opacity(0.35), lineWidth: 1)
-        )
+        .padding(DesignSystem.Spacing.md)
+        .background(DesignSystem.Colors.inset, in: RoundedRectangle(cornerRadius: 10))
     }
 
     private func reportActionBarLead(
@@ -3345,18 +2814,6 @@ struct ReportsWorkspaceView: View {
         return StatusMessage(text: L("reports.folder.selected"), isError: false)
     }
 
-    private var readyExportFolderCount: Int {
-        ReportFolderKind.allCases.filter { !folderStatusLine(for: $0).isError }.count
-    }
-
-    private var allExportFoldersReady: Bool {
-        readyExportFolderCount == ReportFolderKind.allCases.count
-    }
-
-    private var nextMissingExportFolderKind: ReportFolderKind? {
-        ReportFolderKind.allCases.first { folderStatusLine(for: $0).isError }
-    }
-
     private var planExportFolderKinds: [ReportFolderKind] {
         ReportFolderKind.allCases
     }
@@ -3375,14 +2832,6 @@ struct ReportsWorkspaceView: View {
 
     private var weeklyFolderReady: Bool {
         !folderStatusLine(for: .weekly).isError
-    }
-
-    private var exportReadinessHeadline: String {
-        allExportFoldersReady ? L("reports.readiness.ready") : L("reports.readiness.needs_setup")
-    }
-
-    private var exportReadinessTone: DesignSystem.StatusTone {
-        allExportFoldersReady ? .success : .warning
     }
 
     private func folderKindTitle(for kind: ReportFolderKind) -> String {
@@ -3404,28 +2853,6 @@ struct ReportsWorkspaceView: View {
             return L(settings.enableAutoWeeklyExport ? "reports.readiness.cadence.weekly_auto_on" : "reports.readiness.cadence.weekly_auto_off")
         case .csv:
             return L("reports.readiness.cadence.csv_manual")
-        }
-    }
-
-    private func exportCadenceTone(for kind: ReportFolderKind) -> DesignSystem.StatusTone {
-        switch kind {
-        case .daily:
-            return settings.enableAutoDailyExport ? .success : .neutral
-        case .weekly:
-            return settings.enableAutoWeeklyExport ? .success : .neutral
-        case .csv:
-            return .info
-        }
-    }
-
-    private func exportCadenceIconName(for kind: ReportFolderKind) -> String {
-        switch kind {
-        case .daily:
-            return settings.enableAutoDailyExport ? "arrow.triangle.2.circlepath.circle.fill" : "hand.tap"
-        case .weekly:
-            return settings.enableAutoWeeklyExport ? "arrow.triangle.2.circlepath.circle.fill" : "hand.tap"
-        case .csv:
-            return "hand.tap"
         }
     }
 
@@ -3452,11 +2879,15 @@ struct ReportsWorkspaceView: View {
     private var csvRangeSummary: String {
         switch csvRangeMode {
         case .day:
-            return L("range.day")
+            return selectedReportDayText
         case .week:
-            return L("range.week")
+            return selectedWeeklyReportRangeText
         case .month:
-            return L("range.month")
+            let formatter = AppLanguageManager.shared.makeDateFormatter()
+            formatter.calendar = .current
+            formatter.timeZone = .current
+            formatter.setLocalizedDateFormatFromTemplate("yMMMM")
+            return formatter.string(from: appState.selectedDate)
         case .custom:
             let start = Self.previewDateFormatter.string(from: min(customStartDate, customEndDate))
             let end = Self.previewDateFormatter.string(from: max(customStartDate, customEndDate))
@@ -3663,41 +3094,25 @@ private struct ReportToolSurface<Content: View>: View {
     }
 
     private var surface: some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-            HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
-                IconWell(systemImage: systemImage, tone: tone, accessibilityLabel: title)
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: systemImage)
+                    .foregroundStyle(tone.color)
                     .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundColor(DesignSystem.Colors.primaryText)
-                        .lineLimit(1)
-
-                    if let subtitle {
-                        Text(subtitle)
-                            .font(DesignSystem.Typography.caption)
-                            .foregroundColor(DesignSystem.Colors.secondaryText)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-
-                Spacer(minLength: 0)
+                Text(title)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(DesignSystem.Colors.primaryText)
+                    .accessibilityAddTraits(.isHeader)
             }
-
+            if let subtitle {
+                Text(subtitle)
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             content
         }
-        .padding(DesignSystem.Spacing.md)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .fill(Color(nsColor: .textBackgroundColor).opacity(0.55))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .stroke(DesignSystem.Colors.separator.opacity(0.38), lineWidth: 1)
-        )
     }
 }
 
@@ -3733,11 +3148,11 @@ private struct ReportTemplateEditorView: View {
             }
             .background(
                 RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                    .fill(Color(nsColor: .textBackgroundColor).opacity(0.92))
+                    .fill(DesignSystem.Colors.inset)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                    .stroke(DesignSystem.Colors.separator.opacity(0.45), lineWidth: 1)
+                    .stroke(DesignSystem.Colors.hairline, lineWidth: 1)
             )
         }
     }
@@ -3785,11 +3200,11 @@ private struct ReportPresetPanelView: View {
                 .frame(minHeight: 130, maxHeight: 170)
                 .background(
                     RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                        .fill(Color(nsColor: .textBackgroundColor).opacity(0.86))
+                        .fill(DesignSystem.Colors.inset)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                        .stroke(DesignSystem.Colors.separator.opacity(0.4), lineWidth: 1)
+                        .stroke(DesignSystem.Colors.hairline, lineWidth: 1)
                 )
             }
         }
@@ -3834,20 +3249,6 @@ private struct ReportVariablesPanelView: View {
             tone: .neutral,
             accessibilityIdentifier: "reports.templateVariables"
         ) {
-            Label {
-                Text("reports.template_variables.helper")
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            } icon: {
-                Image(systemName: "curlybraces")
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.accentSkyBlue)
-                    .frame(width: 16)
-            }
-            .labelStyle(.titleAndIcon)
-            .accessibilityIdentifier("reports.templateVariables.helper")
-
             ScrollView {
                 Text(variablesTextKey)
                     .font(DesignSystem.Typography.caption)
@@ -3859,11 +3260,11 @@ private struct ReportVariablesPanelView: View {
             .frame(minHeight: 130, maxHeight: 190)
             .background(
                 RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                    .fill(Color(nsColor: .textBackgroundColor).opacity(0.86))
+                    .fill(DesignSystem.Colors.inset)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                    .stroke(DesignSystem.Colors.separator.opacity(0.4), lineWidth: 1)
+                    .stroke(DesignSystem.Colors.hairline, lineWidth: 1)
             )
         }
     }
@@ -3890,19 +3291,6 @@ private struct ReportNotesEditorView: View {
             tone: .neutral,
             accessibilityIdentifier: "\(accessibilityPrefix).notes.editor"
         ) {
-            Label {
-                Text("reports.notes.helper")
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            } icon: {
-                Image(systemName: "text.append")
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.accentSkyBlue)
-                    .frame(width: 16)
-            }
-            .labelStyle(.titleAndIcon)
-
             ZStack(alignment: .topLeading) {
                 TextEditor(text: $text)
                     .font(.body)
@@ -3923,11 +3311,11 @@ private struct ReportNotesEditorView: View {
             }
             .background(
                 RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                    .fill(Color(nsColor: .textBackgroundColor).opacity(0.92))
+                    .fill(DesignSystem.Colors.inset)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                    .stroke(DesignSystem.Colors.separator.opacity(0.45), lineWidth: 1)
+                    .stroke(DesignSystem.Colors.hairline, lineWidth: 1)
             )
         }
     }

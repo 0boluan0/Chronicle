@@ -2145,12 +2145,12 @@ final class ChronicleUITests: XCTestCase {
         let csvReplacementPolicy = app.descendants(matching: .any)["reports.csv.replaceOwnedExports"]
         let reportsScroll = app.scrollViews["reports.workspace.scroll"]
         XCTAssertTrue(reportsScroll.waitForExistence(timeout: 5))
-        // The destination uses a lazy adaptive grid below the visible CSV heading.
         XCTAssertTrue(scroll(reportsScroll, to: csvReplacementPolicy, attempts: 16, deltaY: -220))
         XCTAssertTrue(csvReplacementPolicy.isEnabled)
+        recordWindow(app, "35-csv")
         let replacementTitle = surfaceLabel(
-            english: "Update unchanged Chronicle exports",
-            simplifiedChinese: "更新未编辑的 Chronicle 导出"
+            english: "Update unedited Chronicle exports",
+            simplifiedChinese: "更新由 Chronicle 导出且未经编辑的文件"
         )
         XCTAssertTrue(accessibilityText(csvReplacementPolicy).contains(replacementTitle)
                       || app.staticTexts[replacementTitle].exists, csvReplacementPolicy.debugDescription)
@@ -2163,6 +2163,7 @@ final class ChronicleUITests: XCTestCase {
         ] {
             let template = app.textViews["reports.\(kind).template.text"]
             XCTAssertTrue(scroll(reportsScroll, to: template, attempts: 20, deltaY: -240))
+            if kind == "daily" { recordWindow(app, "36-template") }
             let content = try XCTUnwrap(template.value as? String)
             XCTAssertTrue(content.contains(title), "Expected \(title) in \(content.prefix(60))")
             XCTAssertTrue(
@@ -2187,6 +2188,7 @@ final class ChronicleUITests: XCTestCase {
             gutter.scroll(byDeltaX: 0, deltaY: dailyNotes.frame.midY < viewport.midY ? 210 : -210)
         }
         XCTAssertTrue(centerIsVisible() && dailyNotes.isHittable, "Editor \(dailyNotes.frame) outside \(viewport)")
+        recordWindow(app, "37-note-editor")
         replaceText("Unsaved report note", in: dailyNotes, app: app)
 
         selectReviewedMarkdown(in: app)
@@ -2355,6 +2357,7 @@ final class ChronicleUITests: XCTestCase {
                 "Integrations did not open on launch \(launchNumber)."
             )
             selectFormatsAndTemplates(in: app)
+            if launchNumber == 1 { recordWindow(app, "38-locations") }
             assertRestoredExportState(
                 in: app,
                 folderBasenames: [
@@ -2365,8 +2368,8 @@ final class ChronicleUITests: XCTestCase {
                 lastRunExpectedText: [
                     "daily": dailyFileName,
                     "weekly": surfaceLabel(
-                        english: "The last export failed. Retry it; if it fails again, reselect the destination folder.",
-                        simplifiedChinese: "上次导出失败。请重试；若仍然失败，请重新选择目标文件夹。"
+                        english: "The last export failed. Try again. If it still fails, choose the folder again.",
+                        simplifiedChinese: "上次导出失败。请重试，如果仍然失败，请重新选择文件夹。"
                     ),
                     "csv": surfaceLabel(
                         english: "Existing files kept; CSV saved as \(csvFileName)",
