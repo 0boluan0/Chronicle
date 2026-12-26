@@ -412,8 +412,15 @@ extension TimeEstimateTests {
             let symbol = SubjectSymbol.name(.named("ST447"), primary: kind)
             XCTAssertNotNil(NSImage(systemSymbolName: symbol, accessibilityDescription: nil), symbol)
         }
-        let url = try XCTUnwrap(Bundle.main.url(forResource: "Journal", withExtension: "icns"))
-        XCTAssertNotNil(NSImage(contentsOf: url))
+        // The system resolves the named icon. The in-window mark draws the
+        // bundled artwork directly so that it never gets a second icon plate.
+        let name = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CFBundleIconName") as? String)
+        XCTAssertEqual(name, "Journal")
+        let catalog = try XCTUnwrap(Bundle.main.image(forResource: name))
+        XCTAssertTrue(catalog.representations.contains { $0.pixelsWide == 1_024 && $0.pixelsHigh == 1_024 })
+        let url = try XCTUnwrap(Bundle.main.url(forResource: name, withExtension: "icns"))
+        let artwork = try XCTUnwrap(NSImage(contentsOf: url))
+        XCTAssertTrue(artwork.representations.contains { $0.pixelsWide >= 128 && $0.pixelsHigh >= 128 })
         for dark in [false, true] {
             let symbols = HStack(spacing: 20) {
                 ForEach([16, 32, 54, 128] as [CGFloat], id: \.self) { size in

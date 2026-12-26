@@ -1,0 +1,38 @@
+{
+  "fill": {
+    "solid": "extended-srgb:0.021569,0.050980,0.160784,1.000000"
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "Reflection.png",
+          "name": "Reflection",
+          "position": {
+            "scale": 1.25,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          },
+          "glass": false
+        }
+      ],
+      "name": "Lake",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.0
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      },
+      "specular": false
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}

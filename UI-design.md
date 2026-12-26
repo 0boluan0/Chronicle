@@ -79,6 +79,8 @@ Keep related controls together on a continuous page. Use `JournalSection` for a 
 
 [PageComponents](Chronicle/DesignSystem/PageComponents.swift) holds shared page headings, search fields, empty states and adaptive layouts. Preserve native focus, keyboard actions and labels when rows wrap. Decorative art stays outside the accessibility tree. The menu bar uses an 18-point template icon so macOS can adjust its contrast.
 
+The Dock and Finder use [Journal.icon](Chronicle/Journal.icon/icon.json). Icon Composer fills the mask with the lake illustration. Keep its [source](Chronicle/Journal.icon/Assets/Reflection.png) in sync with the [1,024 px artwork](Chronicle/Assets.xcassets/Journal.appiconset/Journal-1024.png) in the legacy catalog. The sidebar uses the compiled `Journal.icns` directly. When reviewing a new icon, check the built app at 48 and 64 points as well as the full-size artwork. A second background around the mark is easiest to spot at those sizes.
+
 ### Write for the next action
 
 In English and Simplified Chinese, use the same name for a destination in the sidebar, menu, button and help text. Use a verb for an action. For an empty list, explain what will appear and when. For an error, say what was saved and how to continue. Keep the consequences of replacement or deletion next to the confirmation.
