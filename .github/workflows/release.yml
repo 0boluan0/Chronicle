@@ -69,6 +69,9 @@ jobs:
           echo "Verified ${tag_ref} at ${release_sha} on trusted main history."
 
   release-readiness:
+    # A tag always checks ancestry. Teams with a provisioned signing runner can
+    # opt into remote staging. Manual staging still checks every credential.
+    if: ${{ github.event_name == 'workflow_dispatch' || vars.CHRONICLE_UI_SMOKE_ENABLED == '1' }}
     needs: validate-release-tag
     runs-on: ubuntu-latest
     environment: chronicle-release

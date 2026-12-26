@@ -139,7 +139,13 @@ fi
 
 if [[ -n "${CODESIGN_IDENTITY:-}" ]]; then
   echo "Code signing with identity: ${CODESIGN_IDENTITY}"
-  codesign --force --options runtime --deep --timestamp --sign "${CODESIGN_IDENTITY}" "${APP_PATH}"
+  # Sign embedded code first. Deep signing can accidentally overwrite a
+  # framework's signature or leave nested code signed ad hoc.
+  for framework in "$APP_PATH"/Contents/Frameworks/*.framework; do
+    [[ -d "$framework" && ! -L "$framework" ]] || continue
+    codesign --force --options runtime --timestamp --sign "$CODESIGN_IDENTITY" "$framework"
+  done
+  codesign --force --options runtime --timestamp --sign "$CODESIGN_IDENTITY" "$APP_PATH"
   codesign --verify --deep --strict "${APP_PATH}"
 else
   echo "CODESIGN_IDENTITY not set; skipping codesign."
@@ -164,6 +170,11 @@ hdiutil create \
   -ov \
   -format UDZO \
   "${DMG_PATH}"
+
+if [[ -n "${CODESIGN_IDENTITY:-}" ]]; then
+  codesign --force --timestamp --sign "$CODESIGN_IDENTITY" "$DMG_PATH"
+  codesign --verify --strict "$DMG_PATH"
+fi
 
 if [[ "${REQUIRE_NOTARIZATION}" != "1" ]]; then
   echo "Notarization disabled for this build; skipping submission."

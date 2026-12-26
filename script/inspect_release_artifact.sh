@@ -8,8 +8,9 @@ INSPECTION_MODE="${2:-release}"
 EXPECTED_MINIMUM_MACOS="${EXPECTED_MINIMUM_MACOS:-14.0}"
 
 usage() {
-  echo "Usage: $0 <path-to-dmg> [release|rehearsal]" >&2
+  echo "Usage: $0 <path-to-dmg> [release|signed|rehearsal]" >&2
   echo "  release: require Developer ID, hardened runtime, secure timestamp, stapling, and Gatekeeper acceptance" >&2
+  echo "  signed: check distribution signatures and report the Gatekeeper result without requiring notarization" >&2
   echo "  rehearsal: run the same structural checks while allowing ad hoc/unsigned and unnotarized artifacts" >&2
 }
 
@@ -19,7 +20,7 @@ if [[ -z "$DMG_INPUT" ]]; then
 fi
 
 case "$INSPECTION_MODE" in
-  release|rehearsal)
+  release|signed|rehearsal)
     ;;
   *)
     usage
@@ -35,7 +36,7 @@ for required_command in hdiutil plutil lipo vtool codesign xcrun spctl ruby file
   fi
 done
 
-if [[ "$INSPECTION_MODE" == "release" ]]; then
+if [[ "$INSPECTION_MODE" != "rehearsal" ]]; then
   EXPECTED_TEAM_IDENTIFIER="${EXPECTED_TEAM_IDENTIFIER:-}"
   if [[ -z "$EXPECTED_TEAM_IDENTIFIER" ]]; then
     echo "EXPECTED_TEAM_IDENTIFIER is required in release mode." >&2
@@ -151,9 +152,9 @@ if [[ "$INSPECTION_MODE" == "release" ]]; then
   xcrun stapler validate "$DMG_PATH"
 else
   if staple_output="$(xcrun stapler validate "$DMG_PATH" 2>&1)"; then
-    echo "Rehearsal artifact has a valid stapled ticket."
+    echo "Artifact has a valid stapled ticket."
   else
-    echo "Rehearsal allows an unstapled DMG: ${staple_output##*$'\n'}"
+    echo "No stapled ticket required for this inspection: ${staple_output##*$'\n'}"
   fi
 fi
 
@@ -333,7 +334,7 @@ if [[ "$SQLCIPHER_MACHO_COUNT" -eq 0 ]]; then
   exit 1
 fi
 
-if [[ "$INSPECTION_MODE" == "release" ]]; then
+if [[ "$INSPECTION_MODE" != "rehearsal" ]]; then
   echo "Validating Developer ID signature and hardened runtime..."
   codesign --verify --deep --strict --verbose=4 "$APP_PATH"
   SIGNATURE_DETAILS="$(codesign -d --verbose=4 "$APP_PATH" 2>&1)"
@@ -361,11 +362,24 @@ if [[ "$INSPECTION_MODE" == "release" ]]; then
     exit 1
   fi
 
+  codesign --verify --strict "$DMG_PATH"
+  DMG_DETAILS="$(codesign -d --verbose=4 "$DMG_PATH" 2>&1)"
+  if ! grep -Fxq "TeamIdentifier=$EXPECTED_TEAM_IDENTIFIER" <<< "$DMG_DETAILS" ||
+     ! grep -q '^Authority=Developer ID Application:' <<< "$DMG_DETAILS" ||
+     ! grep -q '^Timestamp=' <<< "$DMG_DETAILS"; then
+    echo "DMG must carry a timestamped Developer ID signature from the app's team." >&2
+    exit 1
+  fi
+
   echo "Running Gatekeeper assessment..."
   if ! GATEKEEPER_OUTPUT="$(LC_ALL=C spctl --assess --type execute --verbose=4 "$APP_PATH" 2>&1)"; then
-    printf '%s\n' "$GATEKEEPER_OUTPUT" >&2
-    echo "Gatekeeper rejected Chronicle.app." >&2
-    exit 1
+    if [[ "$INSPECTION_MODE" == "signed" && "$GATEKEEPER_OUTPUT" == *"source=Unnotarized Developer ID"* ]]; then
+      echo "Signed only. Expect Gatekeeper to block first launch until the user approves." >&2
+    else
+      printf '%s\n' "$GATEKEEPER_OUTPUT" >&2
+      echo "Gatekeeper rejected Chronicle.app." >&2
+      exit 1
+    fi
   fi
   printf '%s\n' "$GATEKEEPER_OUTPUT"
 else
@@ -396,7 +410,7 @@ echo "Mode: ${INSPECTION_MODE}"
 echo "Version: ${BUNDLED_VERSION} (${BUNDLED_BUILD})"
 echo "Mach-O files: ${MACHO_COUNT} (main ${MAIN_MACHO_COUNT}; SQLCipher.framework ${SQLCIPHER_MACHO_COUNT})"
 echo "Minimum macOS policy: main executable and Info.plist exactly ${EXPECTED_MINIMUM_MACOS}; nested Mach-O <= ${EXPECTED_MINIMUM_MACOS}"
-if [[ "$INSPECTION_MODE" == "release" ]]; then
+if [[ "$INSPECTION_MODE" != "rehearsal" ]]; then
   echo "Team identifier: ${EXPECTED_TEAM_IDENTIFIER}"
 fi
 echo "DMG: ${DMG_PATH}"

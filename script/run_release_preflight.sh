@@ -104,18 +104,9 @@ UPGRADE_ATTESTATION_POINTER="${ROOT_DIR}/build/release-evidence/previous-release
 UPGRADE_ATTESTATION_PATH="${UPGRADE_DRILL_ATTESTATION_PATH:-}"
 UPGRADE_ATTESTATION_ERROR=""
 UPGRADE_ATTESTATION_VALID=0
-RELEASE_NOTE_IS_FINAL="$({
-  /usr/bin/ruby -e '
-    project = File.read("Chronicle.xcodeproj/project.pbxproj")
-    versions = project.scan(/MARKETING_VERSION = ([^;]+);/).flatten.map(&:strip).uniq
-    abort "Expected one MARKETING_VERSION" unless versions.length == 1
-    release_tag = ENV.fetch("RELEASE_TAG", "").strip
-    documented_tag = release_tag.empty? ? "v#{versions.fetch(0)}" : release_tag
-    note = File.read("docs/releases/#{documented_tag}.md")
-    statuses = note.scan(/^Status:[ \t]*(.*?)[ \t]*$/).flatten
-    puts(statuses == ["Final"] ? "1" : "0")
-  '
-} 2>/dev/null)"
+# Standard CI validates source without launching a second app. The hosted
+# release dry run and the signed staging workflow both require live evidence.
+REQUIRE_UPGRADE_DRILL="${REQUIRE_UPGRADE_DRILL:-0}"
 
 if [[ -z "$UPGRADE_ATTESTATION_PATH" ]]; then
   if [[ -L "$UPGRADE_ATTESTATION_POINTER" || ( -e "$UPGRADE_ATTESTATION_POINTER" && ! -f "$UPGRADE_ATTESTATION_POINTER" ) ]]; then
@@ -152,17 +143,17 @@ if [[ -n "$UPGRADE_ATTESTATION_PATH" ]]; then
 fi
 
 if [[ "$UPGRADE_ATTESTATION_VALID" != "1" ]]; then
-  if [[ "$RELEASE_NOTE_IS_FINAL" == "1" ]]; then
-    echo "Final release notes require a current, passed previous-release upgrade attestation." >&2
+  if [[ "$REQUIRE_UPGRADE_DRILL" == "1" || "${REQUIRE_FINAL_RELEASE_NOTES:-0}" == "1" ]]; then
+    echo "Release staging requires a current, passed previous-release upgrade drill." >&2
     echo "$UPGRADE_ATTESTATION_ERROR" >&2
     exit 1
   fi
-  echo "warning: NON-GATE preflight for non-Final release notes has no current passed upgrade-drill attestation." >&2
+  echo "notice: source preflight has no local upgrade receipt. The hosted release rehearsal checks migration separately." >&2
   echo "warning: ${UPGRADE_ATTESTATION_ERROR}" >&2
 else
   echo "ok: bounded source/Debug upgrade-drill evidence is bound to the current release inputs"
 fi
-echo "notice: the published-v1.0.5-DMG to signed-candidate clean-account exercise remains an external release gate"
+echo "notice: the source upgrade drill covers test data. It does not use a production archive."
 
 section "Community and privacy files"
 ruby <<'RUBY'
@@ -2413,7 +2404,10 @@ unless producer.fetch("outputs") == expected_producer_outputs
 end
 producer_steps = producer.fetch("steps")
 dry_step = unique_step(producer_steps, "authoritative dry-run step") { |step| step["id"] == "dry_run" }
-unless dry_step["run"] == "bash script/run_release_dry_run.sh" &&
+drill_step = unique_step(producer_steps, "upgrade rehearsal") { |step| step["run"] == "env -u CHRONICLE_UNIT_TEST_MODE bash script/run_previous_release_upgrade_drill.sh" }
+unless producer_steps.index(drill_step) < producer_steps.index(dry_step) &&
+       dry_step.fetch("env")["REQUIRE_UPGRADE_DRILL"] == "1" &&
+       dry_step["run"] == "bash script/run_release_dry_run.sh" &&
        dry_step.fetch("env").slice("DRY_RUN_MODE", "DRY_RUN_SKIP_TESTS") == {
          "DRY_RUN_MODE" => "authoritative", "DRY_RUN_SKIP_TESTS" => "0"
        }

@@ -32,9 +32,21 @@ jobs:
         with:
           xcode-version: "26.2"
 
+      - name: Exercise v1.0.5 migration and rollback in an isolated home
+        run: env -u CHRONICLE_UNIT_TEST_MODE bash script/run_previous_release_upgrade_drill.sh
+
+      - name: Upload upgrade and rollback evidence
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: chronicle-upgrade-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/release-evidence/previous-release-upgrade-drill-*
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Run unsigned release dry-run
         id: dry_run
         env:
+          REQUIRE_UPGRADE_DRILL: "1"
           DRY_RUN_MODE: authoritative
           DRY_RUN_SKIP_TESTS: "0"
           UNIT_TEST_RESULT_BUNDLE_PATH: ${{ github.workspace }}/build/unit-test-results/ChronicleTests.xcresult

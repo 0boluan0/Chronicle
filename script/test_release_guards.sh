@@ -148,6 +148,10 @@ fake_tool_main() {
       return 1
       ;;
     spctl)
+      if [[ "${FIXTURE_SIGNED_ONLY:-0}" == "1" ]]; then
+        echo "source=Unnotarized Developer ID" >&2
+        return 1
+      fi
       if [[ "${FIXTURE_SIGNED:-0}" == "1" && "${FIXTURE_GATEKEEPER_REJECTS:-0}" != "1" ]]; then
         echo "accepted"
         return 0
@@ -1603,6 +1607,18 @@ expect_failure \
   "${TEMP_ROOT}/gatekeeper-rejected.out" \
   "${INSPECTOR_ENV[@]}" FIXTURE_SIGNED=1 FIXTURE_GATEKEEPER_REJECTS=1 EXPECTED_TEAM_IDENTIFIER=ABCDE12345 \
   bash "$ROOT_DIR/script/inspect_release_artifact.sh" "$FIXTURE_DMG" release
+
+# A signed-only inspection may tolerate a missing ticket, never an invalid
+# signature or a different rejection. The normal release gate stays strict.
+"${INSPECTOR_ENV[@]}" FIXTURE_SIGNED=1 FIXTURE_UNSTAPLED=1 FIXTURE_SIGNED_ONLY=1 EXPECTED_TEAM_IDENTIFIER=ABCDE12345 \
+  bash "$ROOT_DIR/script/inspect_release_artifact.sh" "$FIXTURE_DMG" signed > "$TEMP_ROOT/signed-only.out" 2>&1
+grep -Fq 'Signed only.' "$TEMP_ROOT/signed-only.out" || fail "signed inspection hid the Gatekeeper rejection"
+expect_failure 'Gatekeeper rejected Chronicle.app.' "$TEMP_ROOT/strict-rejection.out" \
+  "${INSPECTOR_ENV[@]}" FIXTURE_SIGNED=1 FIXTURE_SIGNED_ONLY=1 EXPECTED_TEAM_IDENTIFIER=ABCDE12345 \
+  bash "$ROOT_DIR/script/inspect_release_artifact.sh" "$FIXTURE_DMG" release
+expect_failure 'Gatekeeper rejected Chronicle.app.' "$TEMP_ROOT/unexpected-rejection.out" \
+  "${INSPECTOR_ENV[@]}" FIXTURE_SIGNED=1 FIXTURE_GATEKEEPER_REJECTS=1 EXPECTED_TEAM_IDENTIFIER=ABCDE12345 \
+  bash "$ROOT_DIR/script/inspect_release_artifact.sh" "$FIXTURE_DMG" signed
 
 release_output="${TEMP_ROOT}/release.out"
 "${INSPECTOR_ENV[@]}" \
