@@ -86,7 +86,7 @@ final class PreferencesWindowController {
 
     private func prepareInitialFrame(for window: NSWindow) {
         if !window.setFrameUsingName(Self.frameAutosaveName) {
-            window.center()
+            AppWindowMetrics.centerNewWindow(window)
         }
     }
 

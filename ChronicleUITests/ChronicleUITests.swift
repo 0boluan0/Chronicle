@@ -1961,6 +1961,7 @@ final class ChronicleUITests: XCTestCase {
         app.terminate()
     }
 
+    @MainActor
     func testTimeOverviewSmoke() throws {
         let workspace = try makeWorkspace(language: surfaceLanguage)
         let first = makeApp(route: "dashboard", language: surfaceLanguage, workspace: workspace, resetState: true)
@@ -1985,13 +1986,17 @@ final class ChronicleUITests: XCTestCase {
         ))
         let main = app.windows.firstMatch
         XCTAssertEqual(app.windows.matching(NSPredicate(format: "title BEGINSWITH %@", "Chronicle")).count, 1)
-        if main.frame.width < 960 || main.frame.height < 720 {
-            let corner = main.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
-                .withOffset(CGVector(dx: -2, dy: -2))
-            let target = corner.withOffset(CGVector(dx: max(0, 1020 - main.frame.width),
-                                                   dy: max(0, 764 - main.frame.height)))
-            corner.click(forDuration: 0.15, thenDragTo: target)
-        }
+        // Capture the default frame. Cropping its left or right edge can leave
+        // a toolbar button partly clickable while cutting its label in half.
+        let screens = NSScreen.screens
+        let origin = try XCTUnwrap(screens.first).frame.maxY
+        XCTAssertTrue(screens.contains { screen in
+            let rect = screen.frame
+            let bounds = CGRect(x: rect.minX, y: origin - rect.maxY, width: rect.width, height: rect.height)
+            return bounds.insetBy(dx: -1, dy: -1).contains(main.frame)
+        }, "New window must fit a screen without resizing. \(main.frame)")
+        XCTAssertTrue(app.buttons["dashboard.openPreferences"].isHittable)
+        XCTAssertTrue(app.buttons["dashboard.section.time"].isHittable)
         let screenshot = XCTAttachment(screenshot: main.screenshot())
         screenshot.name = "Chronicle-Time-\(surfaceLanguage)"
         screenshot.lifetime = .keepAlways

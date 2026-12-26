@@ -634,6 +634,23 @@ extension TimeEstimateTests {
     }
 
     @MainActor
+    func testNewWindowFramesFitACompactDesktopAndPreserveThePreferredSizeOnLargeScreens() {
+        for (standard, minimum) in [
+            (AppWindowMetrics.welcomeDefault, AppWindowMetrics.welcomeMinimum),
+            (AppWindowMetrics.dashboardDefault, AppWindowMetrics.dashboardMinimum),
+            (AppWindowMetrics.preferencesDefault, AppWindowMetrics.preferencesMinimum)
+        ] {
+            let large = CGSize(width: 1440, height: 820)
+            XCTAssertEqual(AppWindowMetrics.initialFrameSize(standard, minimum: minimum, visible: large), standard)
+            let small = CGSize(width: 1024, height: 677)
+            let size = AppWindowMetrics.initialFrameSize(standard, minimum: minimum, visible: small)
+            XCTAssertLessThanOrEqual(size.width, 992)
+            XCTAssertLessThanOrEqual(size.height, 677)
+            XCTAssertEqual(AppWindowMetrics.initialFrameSize(standard, minimum: minimum, visible: .zero), minimum)
+        }
+    }
+
+    @MainActor
     func testWelcomeExampleFitsBothWindowWidthsAndMatchesTheStudyTotal() throws {
         let language = AppLanguageManager.shared
         let saved = language.currentLanguage

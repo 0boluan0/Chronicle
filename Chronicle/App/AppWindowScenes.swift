@@ -25,6 +25,23 @@ enum AppWindowMetrics {
     static let quickMarkerMinimum = CGSize(width: 520, height: 420)
     static let popoverDefault = CGSize(width: 380, height: 600)
     static let popoverMinimum = CGSize(width: 340, height: 460)
+
+    /// Limit the *outer* frame. A toolbar or a title bar can make a window
+    /// wider or taller than the content size passed to AppKit.
+    static func initialFrameSize(_ preferred: CGSize, minimum: CGSize, visible: CGSize) -> CGSize {
+        CGSize(width: max(minimum.width, min(preferred.width, visible.width - 32)),
+               height: max(minimum.height, min(preferred.height, visible.height)))
+    }
+
+    /// Only used for first presentation, after trying the user's saved frame.
+    @MainActor static func centerNewWindow(_ window: NSWindow) {
+        if let space = (window.screen ?? NSScreen.main)?.visibleFrame {
+            var frame = window.frame
+            frame.size = initialFrameSize(frame.size, minimum: window.minSize, visible: space.size)
+            if frame.size != window.frame.size { window.setFrame(frame, display: false) }
+        }
+        window.center()
+    }
 }
 
 struct AppWindowRouterCommands: Commands {
@@ -210,7 +227,7 @@ private struct WindowConfigurationBridge: NSViewRepresentable {
                 // The protected startup placeholder can have a zero ideal size. Use
                 // the scene's intended size when no frame was saved by the user.
                 window.setContentSize(configuration.initialSize)
-                window.center()
+                AppWindowMetrics.centerNewWindow(window)
             }
         }
     }
