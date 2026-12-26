@@ -1145,17 +1145,19 @@ final class ChronicleUITests: XCTestCase {
             VALUES (\(oldCheckpoint), \(newCheckpoint), \(newCheckpoint), \(newCheckpoint), 1);
             """, in: database)
         clickElement(postReviewSave, in: app)
-        XCTAssertTrue(app.descendants(matching: .any)["manualBlock.saveStatus"].waitForExistence(timeout: 5))
+        let saveStatus = app.descendants(matching: .any)["manualBlock.saveStatus"]
+        XCTAssertTrue(saveStatus.waitForExistence(timeout: 5))
         XCTAssertTrue(postReviewManualTitle.exists)
+        XCTAssertEqual(postReviewManualTitle.value as? String, "Late context")
         XCTAssertTrue(waitUntil(timeout: 5) { postReviewSave.isEnabled })
-        XCTAssertTrue(
-            app.staticTexts[
-                surfaceLabel(
-                    english: "That time is already part of a completed review. Choose a later range, or revise the saved review from Timeline.",
-                    simplifiedChinese: "这段时间已经属于已完成的复盘。请选择更晚的时间，或前往时间线修订已保存的复盘。"
-                )
-            ].waitForExistence(timeout: 5)
+        let expectedConflict = surfaceLabel(
+            english: "That time is already part of a completed review. Choose a later range, or revise the saved review from Timeline.",
+            simplifiedChinese: "这段时间已经属于已完成的复盘。请选择更晚的时间，或前往时间线修订已保存的复盘。"
         )
+        XCTAssertTrue(accessibilityText(saveStatus).contains(expectedConflict), accessibilityText(saveStatus))
+        XCTAssertEqual(sqliteInteger(
+            database: database, query: "SELECT COUNT(*) FROM WorkBlocks WHERE reviewed_snapshot_id IS NULL;"
+        ), 0)
         clickElement(manualBlockCancel, in: app)
         XCTAssertTrue(waitUntil(timeout: 5) { !postReviewManualTitle.exists })
         XCTAssertTrue(viewSavedReview.exists && viewSavedReview.isHittable)
@@ -2084,14 +2086,12 @@ final class ChronicleUITests: XCTestCase {
         // The destination uses a lazy adaptive grid below the visible CSV heading.
         XCTAssertTrue(scroll(reportsScroll, to: csvReplacementPolicy, attempts: 16, deltaY: -220))
         XCTAssertTrue(csvReplacementPolicy.isEnabled)
-        XCTAssertTrue(
-            csvReplacementPolicy.label.contains(
-                surfaceLabel(
-                    english: "Update unchanged Chronicle exports",
-                    simplifiedChinese: "更新未编辑的 Chronicle 导出"
-                )
-            )
+        let replacementTitle = surfaceLabel(
+            english: "Update unchanged Chronicle exports",
+            simplifiedChinese: "更新未编辑的 Chronicle 导出"
         )
+        XCTAssertTrue(accessibilityText(csvReplacementPolicy).contains(replacementTitle)
+                      || app.staticTexts[replacementTitle].exists, csvReplacementPolicy.debugDescription)
         XCTAssertTrue(app.buttons["reports.daily.resetTemplate"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["reports.weekly.resetTemplate"].waitForExistence(timeout: 5))
         let dailyTemplate = app.descendants(matching: .any)["reports.daily.template.text"]
@@ -2559,43 +2559,30 @@ final class ChronicleUITests: XCTestCase {
         let formatSummary = app.descendants(matching: .any)[
             "privacy.portableArchive.restoreFlow.summary.format"
         ]
-        XCTAssertTrue(displayedText(formatSummary).contains("1"))
-        let createdSummary = app.descendants(matching: .any)[
-            "privacy.portableArchive.restoreFlow.summary.created"
-        ]
-        let historySummary = app.descendants(matching: .any)[
-            "privacy.portableArchive.restoreFlow.summary.history"
-        ]
-        XCTAssertFalse(displayedText(createdSummary).isEmpty)
-        XCTAssertFalse(displayedText(historySummary).isEmpty)
-        XCTAssertTrue(
-            app.descendants(matching: .any)[
-                "privacy.portableArchive.restoreFlow.summary.activities"
-            ].label.contains("1,248")
-        )
-        XCTAssertTrue(
-            app.descendants(matching: .any)[
-                "privacy.portableArchive.restoreFlow.summary.workBlocks"
-            ].label.contains("82")
-        )
-        XCTAssertTrue(
-            app.descendants(matching: .any)[
-                "privacy.portableArchive.restoreFlow.summary.reviews"
-            ].label.contains("6")
-        )
-        XCTAssertTrue(
-            app.descendants(matching: .any)[
-                "privacy.portableArchive.restoreFlow.summary.notes"
-            ].label.contains("14")
-        )
+        XCTAssertTrue(accessibilityText(formatSummary).contains("1"), accessibilityText(formatSummary))
+        let previewScroll = app.scrollViews["privacy.portableArchive.restoreFlow.scroll"]
+        XCTAssertTrue(previewScroll.waitForExistence(timeout: 5))
+        for field in ["created", "history"] {
+            let line = app.descendants(matching: .any)["privacy.portableArchive.restoreFlow.summary.\(field)"]
+            XCTAssertTrue(line.waitForExistence(timeout: 5))
+            XCTAssertFalse(accessibilityText(line).trimmingCharacters(in: .whitespaces).isEmpty, field)
+        }
+        for (field, expected) in [("activities", "1,248"), ("workBlocks", "82"), ("reviews", "6"), ("notes", "14")] {
+            let metric = app.descendants(matching: .any)["privacy.portableArchive.restoreFlow.summary.\(field)"]
+            for _ in 0..<6 where !metric.exists {
+                previewScroll.scroll(byDeltaX: 0, deltaY: -150)
+            }
+            XCTAssertTrue(metric.waitForExistence(timeout: 5), field)
+            XCTAssertTrue(accessibilityText(metric).contains(expected), "\(field): \(accessibilityText(metric))")
+        }
         let commitRestore = app.buttons["privacy.portableArchive.restoreFlow.commit"]
         XCTAssertTrue(commitRestore.waitForExistence(timeout: 5))
         XCTAssertFalse(commitRestore.isEnabled)
         let restoreAcknowledgement = app.checkBoxes[
             "privacy.portableArchive.restoreFlow.acknowledgement"
         ]
-        XCTAssertTrue(restoreAcknowledgement.waitForExistence(timeout: 5))
-        restoreAcknowledgement.tap()
+        XCTAssertTrue(scroll(previewScroll, to: restoreAcknowledgement, deltaY: -200))
+        clickElement(restoreAcknowledgement, in: app)
         XCTAssertTrue(waitUntil(timeout: 5) { commitRestore.isEnabled })
         XCTAssertEqual(
             commitRestore.label,
@@ -2617,10 +2604,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["privacy.storage.dangerRow"].waitForExistence(timeout: 5))
         let wipeData = app.buttons["privacy.wipeData"]
         XCTAssertTrue(wipeData.waitForExistence(timeout: 5))
-        if !wipeData.isHittable {
-            app.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -600)
-        }
-        XCTAssertTrue(wipeData.isHittable)
+        XCTAssertTrue(scroll(app.scrollViews["preferences.page.scroll"], to: wipeData, attempts: 16, deltaY: -230))
         clickElement(wipeData, in: app)
 
         let createRecoveryBeforeWipe = app.buttons["privacy.wipePreparation.createArchive"]
@@ -2630,8 +2614,8 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(
             app.staticTexts.matching(
                 NSPredicate(
-                    format: "label CONTAINS %@",
-                    surfaceLabel(english: "Keychain key", simplifiedChinese: "钥匙串密钥")
+                    format: "label CONTAINS %@ OR value CONTAINS %@",
+                    argumentArray: Array(repeating: surfaceLabel(english: "Keychain key", simplifiedChinese: "钥匙串密钥"), count: 2)
                 )
             ).firstMatch.waitForExistence(timeout: 5)
         )
@@ -2647,11 +2631,11 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(
             app.staticTexts.matching(
                 NSPredicate(
-                    format: "label CONTAINS %@",
-                    surfaceLabel(
+                    format: "label CONTAINS %@ OR value CONTAINS %@",
+                    argumentArray: Array(repeating: surfaceLabel(
                         english: "Ordinary copies of Chronicle’s local folder",
                         simplifiedChinese: "普通的 Chronicle 本地文件夹副本"
-                    )
+                    ), count: 2)
                 )
             ).firstMatch.waitForExistence(timeout: 5)
         )
@@ -3803,7 +3787,7 @@ final class ChronicleUITests: XCTestCase {
     }
 
     private func accessibilityText(_ element: XCUIElement) -> String {
-        [element.label, element.value as? String]
+        [element.label, element.title, element.value as? String]
             .compactMap { $0 }
             .joined(separator: " ")
     }

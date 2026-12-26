@@ -847,6 +847,7 @@ struct ReportsWorkspaceView: View {
         VStack(alignment: .leading, spacing: 3) {
             Toggle(L("reports.csv.replace_owned"), isOn: $settings.replaceOwnedCsvExports)
                 .toggleStyle(.switch)
+                .accessibilityLabel(Text(verbatim: L("reports.csv.replace_owned")))
                 .accessibilityIdentifier("reports.csv.replaceOwnedExports")
 
             Text(

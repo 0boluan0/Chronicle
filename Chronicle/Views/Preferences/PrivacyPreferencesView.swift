@@ -1937,16 +1937,17 @@ private struct PortableArchiveRestoreSheet: View {
                         credentials
                     }
 
-            StatusBannerView(
-                status: inspectionStatus,
-                accessibilityIdentifier: "privacy.portableArchive.restoreFlow.validation"
-            )
-            .accessibilityFocused($accessibilityFocus, equals: .validation)
+                    StatusBannerView(
+                        status: inspectionStatus,
+                        accessibilityIdentifier: "privacy.portableArchive.restoreFlow.validation"
+                    )
+                    .accessibilityFocused($accessibilityFocus, equals: .validation)
                 }
                 .padding(DesignSystem.Spacing.xl)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(maxHeight: 620)
+            .accessibilityIdentifier("privacy.portableArchive.restoreFlow.scroll")
 
             Divider()
 
@@ -1997,7 +1998,7 @@ private struct PortableArchiveRestoreSheet: View {
                 )
                 .font(DesignSystem.Typography.caption)
                 .foregroundStyle(.secondary)
-                .accessibilityIdentifier("privacy.portableArchive.restoreFlow.summary.format")
+                .accessibilityIdentifier("privacy.portableArchive.restoreFlow.detail")
                 .fixedSize(horizontal: false, vertical: true)
 
                 StatusPill(
@@ -2100,6 +2101,7 @@ private struct PortableArchiveRestoreSheet: View {
                 )
                 .font(DesignSystem.Typography.caption)
                 .foregroundStyle(.secondary)
+                .accessibilityIdentifier("privacy.portableArchive.restoreFlow.summary.format")
             }
 
             summaryLine(
