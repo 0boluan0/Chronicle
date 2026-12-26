@@ -9998,6 +9998,7 @@ final class SQLCipherDatabaseTests: XCTestCase {
         expectedInspection: PortableArchiveInspection? = nil
     ) -> Result<Void, Error> {
         let completionExpectation = expectation(description: "portable archive restore")
+        let restoreQueue = database.queue
         var result: Result<Void, Error>?
         database.restorePortableArchive(
             from: sourceURL,
@@ -10006,7 +10007,10 @@ final class SQLCipherDatabaseTests: XCTestCase {
             expectedInspection: expectedInspection
         ) {
             result = $0
-            completionExpectation.fulfill()
+            // The commit still retains its lifecycle lock on this stack.
+            // Let the serial queue return from it before the test closes the
+            // service and simulates reopening the archive in a new process.
+            restoreQueue.async { completionExpectation.fulfill() }
         }
         wait(for: [completionExpectation], timeout: 10)
         return result ?? .failure(
