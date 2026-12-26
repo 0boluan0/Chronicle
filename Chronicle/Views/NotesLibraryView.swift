@@ -352,14 +352,11 @@ struct NotesLibraryView: View {
                             Text(Self.durationText(duration))
                         }
                         if savedReviewCount > 0 {
-                            Label(
-                                String(
-                                    format: L("notes.library.reviewed_badge"),
-                                    savedReviewCount
-                                ),
-                                systemImage: "lock.fill"
-                            )
-                            .accessibilityIdentifier("notes.item.\(item.id).reviewStatus")
+                            let status = String(format: L("notes.library.reviewed_badge"), savedReviewCount)
+                            Label(status, systemImage: "lock.fill")
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel(Text(verbatim: status))
+                                .accessibilityIdentifier("notes.item.\(item.id).reviewStatus")
                         }
                     }
                     .font(.caption)
@@ -402,6 +399,7 @@ struct NotesLibraryView: View {
                 }
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("notes.item.\(item.id)")
     }
 

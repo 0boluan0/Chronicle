@@ -859,7 +859,15 @@ struct OnboardingView: View {
 
     private var footer: some View {
         HStack(spacing: DesignSystem.Spacing.sm) {
-            if step != .value {
+            if step == .value {
+                // An unfocused Welcome window has no responder for onExitCommand.
+                // A real cancel action closes it without completing first-run setup.
+                Button("actions.close", role: .cancel, action: onClose)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("onboarding.close")
+            } else {
                 Button {
                     goBack()
                 } label: {

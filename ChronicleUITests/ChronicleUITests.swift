@@ -1604,7 +1604,7 @@ final class ChronicleUITests: XCTestCase {
         ]
         XCTAssertTrue(reviewedBadge.waitForExistence(timeout: 10))
         XCTAssertEqual(
-            reviewedBadge.label,
+            displayedText(reviewedBadge),
             surfaceLabel(english: "Saved reviews: 1", simplifiedChinese: "已保存复盘：1")
         )
 
@@ -1661,7 +1661,7 @@ final class ChronicleUITests: XCTestCase {
             simplifiedChinese: "“\(editedLiveNoteText)”将只从“笔记”中删除；1 个已保存复盘中的冻结副本会保留。"
         )
         XCTAssertTrue(app.staticTexts[reviewedDeletionMessage].waitForExistence(timeout: 5))
-        let confirmDelete = app.buttons[
+        let confirmDelete = app.windows.buttons[
             surfaceLabel(english: "Delete Note", simplifiedChinese: "删除笔记")
         ]
         XCTAssertTrue(confirmDelete.waitForExistence(timeout: 5))
@@ -2613,10 +2613,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(continuePermanentDelete.waitForExistence(timeout: 5))
         XCTAssertTrue(
             app.staticTexts.matching(
-                NSPredicate(
-                    format: "label CONTAINS %@ OR value CONTAINS %@",
-                    argumentArray: Array(repeating: surfaceLabel(english: "Keychain key", simplifiedChinese: "钥匙串密钥"), count: 2)
-                )
+                textContains(surfaceLabel(english: "Keychain key", simplifiedChinese: "钥匙串密钥"))
             ).firstMatch.waitForExistence(timeout: 5)
         )
         clickElement(createRecoveryBeforeWipe, in: app)
@@ -2630,13 +2627,10 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(destructiveDelete.waitForExistence(timeout: 5))
         XCTAssertTrue(
             app.staticTexts.matching(
-                NSPredicate(
-                    format: "label CONTAINS %@ OR value CONTAINS %@",
-                    argumentArray: Array(repeating: surfaceLabel(
+                textContains(surfaceLabel(
                         english: "Ordinary copies of Chronicle’s local folder",
                         simplifiedChinese: "普通的 Chronicle 本地文件夹副本"
-                    ), count: 2)
-                )
+                    ))
             ).firstMatch.waitForExistence(timeout: 5)
         )
         app.buttons["privacy.wipeConfirmation.cancel"].tap()
@@ -2962,7 +2956,7 @@ final class ChronicleUITests: XCTestCase {
             selected: .ready
         ))
         XCTAssertTrue(
-            app.descendants(matching: .any)["onboarding.header"].label.contains(
+            accessibilityText(app.descendants(matching: .any)["onboarding.header"]).contains(
                 surfaceLabel(english: "Confirm first-day readiness", simplifiedChinese: "确认首次使用状态")
             )
         )
@@ -3108,14 +3102,14 @@ final class ChronicleUITests: XCTestCase {
         let header = app.descendants(matching: .any)["onboarding.header"]
         let healthStatus = app.descendants(matching: .any).matching(
             NSPredicate(
-                format: "label == %@",
-                surfaceLabel(english: statusEnglish, simplifiedChinese: statusChinese)
+                format: "label == %@ OR value == %@",
+                argumentArray: Array(repeating: surfaceLabel(english: statusEnglish, simplifiedChinese: statusChinese), count: 2)
             )
         ).firstMatch
         let finish = app.buttons["onboarding.finish"]
         XCTAssertTrue(waitUntil(timeout: 10) {
             readyPage.exists &&
-                header.label.contains(
+                accessibilityText(header).contains(
                     surfaceLabel(english: headerEnglish, simplifiedChinese: headerChinese)
                 ) &&
                 healthStatus.exists &&
@@ -3175,13 +3169,7 @@ final class ChronicleUITests: XCTestCase {
         let openSettings = app.buttons["preferences.general.launchAtLogin.openSettings"]
         let cancelRequest = app.buttons["preferences.general.launchAtLogin.cancelPending"]
         let approvalHeadline = app.staticTexts.matching(
-            NSPredicate(
-                format: "label CONTAINS %@",
-                surfaceLabel(
-                    english: "Automatic start needs approval",
-                    simplifiedChinese: "自动启动需要批准"
-                )
-            )
+            textContains(surfaceLabel(english: "Automatic start needs approval", simplifiedChinese: "自动启动需要批准"))
         ).firstMatch
         XCTAssertTrue(waitUntil(timeout: 10) {
             readiness.exists && readinessAction.exists && approvalHeadline.exists &&
@@ -3202,13 +3190,7 @@ final class ChronicleUITests: XCTestCase {
         clickElement(cancelRequest, in: app)
         let startupAction = app.buttons["preferences.readiness.action.startup"]
         let manualHeadline = app.staticTexts.matching(
-            NSPredicate(
-                format: "label CONTAINS %@",
-                surfaceLabel(
-                    english: "Manual start is still on",
-                    simplifiedChinese: "仍需要手动启动"
-                )
-            )
+            textContains(surfaceLabel(english: "Manual start is still on", simplifiedChinese: "仍需要手动启动"))
         ).firstMatch
         XCTAssertTrue(waitUntil(timeout: 5) {
             startupAction.exists && manualHeadline.exists &&
@@ -3218,7 +3200,7 @@ final class ChronicleUITests: XCTestCase {
 
         clickElement(startupAction, in: app)
         XCTAssertTrue(waitUntil(timeout: 5) {
-            launchToggle.isEnabled && launchToggle.value as? String == "1" &&
+            launchToggle.isEnabled && controlIsOn(launchToggle) &&
                 !startupAction.exists
         })
         app.terminate()
@@ -3782,6 +3764,10 @@ final class ChronicleUITests: XCTestCase {
         return element.isSelected
     }
 
+    private func textContains(_ text: String) -> NSPredicate {
+        NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text)
+    }
+
     private func displayedText(_ element: XCUIElement) -> String {
         element.label.isEmpty ? (element.value as? String ?? "") : element.label
     }
@@ -3878,7 +3864,7 @@ final class ChronicleUITests: XCTestCase {
             (.privacy, privacy),
             (.ready, ready)
         ]
-        return waitUntil(timeout: timeout) {
+        let matches = waitUntil(timeout: timeout) {
             expectations.allSatisfy { expectation in
                 let (step, progress) = expectation
                 let element = app.buttons["onboarding.step.\(step.rawValue)"]
@@ -3887,6 +3873,15 @@ final class ChronicleUITests: XCTestCase {
                     element.isSelected == (step == selected)
             }
         }
+        if !matches {
+            for (step, _) in expectations {
+                let button = app.buttons["onboarding.step.\(step.rawValue)"]
+                if button.exists {
+                    print("Welcome \(step.rawValue): \(accessibilityText(button)) selected=\(button.isSelected)")
+                }
+            }
+        }
+        return matches
     }
 
     private func onboardingStepProgressLabel(_ progress: OnboardingStepProgress) -> String {

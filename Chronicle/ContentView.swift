@@ -140,10 +140,12 @@ struct ContentView: View {
                 }
                 timeOverviewButton
                 trackingCard
+                // Keep capture and review reachable even when media or a
+                // keep-active rule adds an explanation to the popover.
+                quickActions
+                pendingReviewCard
                 idleSuppressionCard
                 todaySummaryCard
-                pendingReviewCard
-                quickActions
             }
             .padding(DesignSystem.Spacing.lg)
             .frame(maxWidth: .infinity, alignment: .topLeading)
