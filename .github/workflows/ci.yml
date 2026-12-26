@@ -55,7 +55,8 @@ jobs:
           xcode-version: "26.2"
 
       - name: Test CSV analysis output
-        run: python3 -m unittest discover -s scripts/csv-analysis -p 'test_*.py'
+        # A .pyc in scripts/ changes the input fingerprint sampled by the CLT tests.
+        run: python3 -B -m unittest discover -s scripts/csv-analysis -p 'test_*.py'
 
       - name: Run release guard fixture tests
         run: script/test_release_guards.sh
@@ -73,6 +74,14 @@ jobs:
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
             clean build
+
+      - name: Report changes to release inputs
+        run: |
+          dirty="$(/usr/bin/ruby script/support/release_source_fingerprint.rb "$PWD" --dirty)"
+          if [[ "$dirty" == true ]]; then
+            echo "::warning::Release inputs changed between checkout and the command line tests"
+            git status --short --untracked-files=all
+          fi
 
       - name: Run source-bound CLT runtime smoke
         id: clt_runtime_smoke

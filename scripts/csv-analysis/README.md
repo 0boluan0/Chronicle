@@ -34,5 +34,5 @@ Each script has `--help` for options.
 Run the offline CSV round-trip regression checks:
 
 ```sh
-python3 -m unittest discover -s scripts/csv-analysis -p 'test_*.py'
+python3 -B -m unittest discover -s scripts/csv-analysis -p 'test_*.py'
 ```

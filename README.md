@@ -96,7 +96,7 @@ Open `Chronicle.xcodeproj` in Xcode and run the **Chronicle** scheme. [CI](https
 
 ```sh
 ./script/run_unit_tests.sh
-python3 -m unittest discover -s scripts/csv-analysis -p 'test_*.py'
+python3 -B -m unittest discover -s scripts/csv-analysis -p 'test_*.py'
 ```
 
 [Contributing](CONTRIBUTING.md) · [Product principles](docs/product-constitution.md) · [UI map](UI-design.md) · [CSV tools](scripts/csv-analysis/README.md) · [Release process](docs/stable-release-checklist.md) · [Security](SECURITY.md)
