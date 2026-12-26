@@ -143,7 +143,7 @@ struct ExportIntegrationsView: View {
                 }
             }
         }
-        .background(DesignSystem.Colors.background)
+        .background(DesignSystem.Colors.paper)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("integrations.page")
         .onAppear {
@@ -174,7 +174,7 @@ struct ExportIntegrationsView: View {
 
     private var header: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(alignment: .bottom, spacing: DesignSystem.Spacing.lg) {
+            HStack(alignment: .center, spacing: DesignSystem.Spacing.lg) {
                 headerLead
                 Spacer(minLength: DesignSystem.Spacing.md)
                 headerControls
@@ -189,16 +189,7 @@ struct ExportIntegrationsView: View {
     }
 
     private var headerLead: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text("integrations.title")
-                .font(.largeTitle.bold())
-                .accessibilityAddTraits(.isHeader)
-                .fixedSize(horizontal: false, vertical: true)
-            Text("integrations.subtitle")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
+        PageHeading(title: "integrations.title", detail: "integrations.subtitle")
     }
 
     private var headerControls: some View {
@@ -213,7 +204,7 @@ struct ExportIntegrationsView: View {
             }
             .labelsHidden()
             .pickerStyle(.segmented)
-            .frame(width: 320)
+            .fixedSize()
             .accessibilityIdentifier("integrations.mode")
             .disabled(departureProtection.isBusy || departureProtection.hasPresentedEditor)
 
@@ -253,21 +244,25 @@ struct ExportIntegrationsView: View {
     }
 
     private var folderSection: some View {
-        SectionCard(title: "integrations.folder.title") {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                HStack(spacing: DesignSystem.Spacing.md) {
-                    Image(systemName: "folder")
-                        .foregroundStyle(DesignSystem.Colors.accentSkyBlue)
-                    VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
+            AdaptiveRow(leadingWidth: 244) {
+                HStack(spacing: 12) {
+                    IconWell(systemImage: "folder", tone: .info)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("integrations.folder.title")
+                            .font(.headline)
+                            .foregroundStyle(DesignSystem.Colors.primaryText)
+                            .accessibilityAddTraits(.isHeader)
                         Text(settings.dailyFolderDisplayPath)
-                            .font(.callout.monospaced())
+                            .font(.body)
                             .lineLimit(2)
+                            .truncationMode(.middle)
+                            .foregroundStyle(DesignSystem.Colors.secondaryText)
                             .textSelection(.enabled)
-                        Text("integrations.folder.detail")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
                     }
-                    Spacer()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                HStack(spacing: 8) {
                     Button("integrations.folder.choose") { chooseFolder() }
                         .buttonStyle(.bordered)
                         .accessibilityIdentifier("integrations.chooseFolder")
@@ -283,32 +278,50 @@ struct ExportIntegrationsView: View {
                     .accessibilityIdentifier("integrations.openFolder")
                 }
 
-                StatusBannerView(
-                    status: folderStatus,
-                    accessibilityIdentifier: "integrations.folder.status"
-                )
             }
+            Text("integrations.folder.detail")
+                .font(DesignSystem.Typography.caption)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            StatusBannerView(
+                status: folderStatus,
+                accessibilityIdentifier: "integrations.folder.status"
+            )
         }
     }
 
     private var plaintextSection: some View {
-        SectionCard(title: "integrations.plaintext.title") {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                Label("integrations.plaintext.warning", systemImage: "exclamationmark.shield")
-                    .font(.callout)
-                    .foregroundStyle(.orange)
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "lock.open")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(DesignSystem.Colors.caution)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 7) {
+                Text("integrations.plaintext.title")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                Text("integrations.plaintext.warning")
+                    .font(.body)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
                 Toggle("integrations.plaintext.confirm", isOn: $acknowledgesPlaintext)
                     .accessibilityIdentifier("integrations.plaintext.confirm")
+                    .padding(.top, 3)
             }
+            .foregroundStyle(DesignSystem.Colors.primaryText)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .padding(16)
+        .background(DesignSystem.Colors.caution.opacity(0.07),
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private var snapshotsSection: some View {
         SectionCard(title: "integrations.snapshots.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
                 Text("integrations.snapshots.detail")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
 
                 if isLoading, snapshots.isEmpty {
                     ProgressView()
@@ -322,66 +335,67 @@ struct ExportIntegrationsView: View {
                     )
                     .frame(minHeight: 160)
                 } else if snapshots.isEmpty {
-                    ContentUnavailableView(
-                        "integrations.snapshots.empty",
-                        systemImage: "checkmark.seal",
-                        description: Text("integrations.snapshots.empty_detail")
-                    )
-                    .frame(minHeight: 160)
+                    PagePlaceholder(title: "integrations.snapshots.empty",
+                                    detail: "integrations.snapshots.empty_detail", icon: "checkmark.seal")
+                        .frame(minHeight: 142)
                 } else {
                     StatusBannerView(
                         status: snapshotStaleStatus,
                         accessibilityIdentifier: "integrations.snapshots.staleStatus"
                     )
                     ForEach(snapshots) { snapshot in
-                        HStack(spacing: DesignSystem.Spacing.md) {
-                            Image(systemName: "checkmark.seal.fill")
-                                .foregroundStyle(.green)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(Self.rangeText(snapshot))
-                                    .font(.headline)
-                                Text(String(format: L("integrations.snapshots.completed"), Self.dateTimeText(snapshot.completedAt)))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                        AdaptiveRow(leadingWidth: 200) {
+                            HStack(spacing: 10) {
+                                Image(systemName: "checkmark.seal.fill")
+                                    .foregroundStyle(DesignSystem.Colors.positive)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(Self.rangeText(snapshot))
+                                        .font(.headline)
+                                    Text(String(format: L("integrations.snapshots.completed"), Self.dateTimeText(snapshot.completedAt)))
+                                        .font(DesignSystem.Typography.caption)
+                                        .foregroundStyle(DesignSystem.Colors.secondaryText)
+                                }
                             }
-                            Spacer()
-                            if snapshot.evidenceDeletedAt != nil {
-                                Label("integrations.evidence.deleted", systemImage: "trash.slash")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            } else {
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            HStack(spacing: 10) {
+                                if snapshot.evidenceDeletedAt != nil {
+                                    Label("integrations.evidence.deleted", systemImage: "trash.slash")
+                                        .font(DesignSystem.Typography.caption)
+                                        .foregroundStyle(DesignSystem.Colors.secondaryText)
+                                } else {
+                                    Button {
+                                        evidenceDeletionCandidate = snapshot
+                                        showsEvidenceDeletionConfirmation = true
+                                    } label: {
+                                        if deletingEvidenceSnapshotID == snapshot.id {
+                                            ProgressView().controlSize(.small)
+                                        } else {
+                                            Label("integrations.evidence.delete", systemImage: "trash")
+                                        }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .disabled(deletingEvidenceSnapshotID != nil || exportingSnapshotID != nil)
+                                    .accessibilityLabel(L("integrations.evidence.delete"))
+                                    .accessibilityIdentifier("integrations.snapshot.\(snapshot.id).deleteEvidence")
+                                }
                                 Button {
-                                    evidenceDeletionCandidate = snapshot
-                                    showsEvidenceDeletionConfirmation = true
+                                    export(snapshot)
                                 } label: {
-                                    if deletingEvidenceSnapshotID == snapshot.id {
+                                    if exportingSnapshotID == snapshot.id {
                                         ProgressView().controlSize(.small)
                                     } else {
-                                        Label("integrations.evidence.delete", systemImage: "trash")
+                                        Label("integrations.snapshots.export", systemImage: "square.and.arrow.up")
                                     }
                                 }
-                                .buttonStyle(.bordered)
-                                .disabled(deletingEvidenceSnapshotID != nil || exportingSnapshotID != nil)
-                                .accessibilityLabel(L("integrations.evidence.delete"))
-                                .accessibilityIdentifier("integrations.snapshot.\(snapshot.id).deleteEvidence")
+                                .buttonStyle(.borderedProminent)
+                                .disabled(
+                                    snapshotOperationState.isRunning
+                                        || !acknowledgesPlaintext
+                                        || settings.dailyFolderBookmark == nil
+                                )
+                                .accessibilityLabel(L("integrations.snapshots.export"))
+                                .accessibilityIdentifier("integrations.snapshot.\(snapshot.id).export")
                             }
-                            Button {
-                                export(snapshot)
-                            } label: {
-                                if exportingSnapshotID == snapshot.id {
-                                    ProgressView().controlSize(.small)
-                                } else {
-                                    Label("integrations.snapshots.export", systemImage: "square.and.arrow.up")
-                                }
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(
-                                snapshotOperationState.isRunning
-                                    || !acknowledgesPlaintext
-                                    || settings.dailyFolderBookmark == nil
-                            )
-                            .accessibilityLabel(L("integrations.snapshots.export"))
-                            .accessibilityIdentifier("integrations.snapshot.\(snapshot.id).export")
                         }
                         if snapshot.id != snapshots.last?.id { Divider() }
                     }
@@ -389,7 +403,7 @@ struct ExportIntegrationsView: View {
 
                 if let statusMessage {
                     Text(statusMessage.text)
-                        .font(.caption)
+                        .font(DesignSystem.Typography.caption)
                         .foregroundStyle(statusMessage.isError ? Color.red : Color.secondary)
                         .textSelection(.enabled)
                 }
@@ -402,17 +416,17 @@ struct ExportIntegrationsView: View {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
                 Text("integrations.managed.detail")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
                 Text("<!-- chronicle:managed:start id=\"daily-YYYY-MM-DD\" -->\n…\n<!-- chronicle:managed:end id=\"daily-YYYY-MM-DD\" -->")
-                    .font(.caption.monospaced())
+                    .font(DesignSystem.Typography.caption.monospaced())
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+                    .background(DesignSystem.Colors.inset, in: RoundedRectangle(cornerRadius: 8))
                     .textSelection(.enabled)
                 HStack {
                     Text("integrations.managed.safety")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(DesignSystem.Typography.caption)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
                     Spacer()
                     Button("integrations.managed.copy") {
                         let copied = ClipboardService.copy(
@@ -441,25 +455,11 @@ struct ExportIntegrationsView: View {
         SectionCard(title: "integrations.history.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
                 Text("integrations.history.detail")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
 
-                HStack(spacing: DesignSystem.Spacing.sm) {
-                    TextField("integrations.history.search", text: $exportHistorySearchText)
-                        .textFieldStyle(.roundedBorder)
-                        .accessibilityIdentifier("integrations.history.search")
-                    if !exportHistorySearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Button {
-                            exportHistorySearchText = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.secondary)
-                        .help(L("actions.clear_search"))
-                        .accessibilityLabel(L("actions.clear_search"))
-                    }
-                }
+                PageSearchField(title: "integrations.history.search", query: $exportHistorySearchText,
+                                fieldID: "integrations.history.search", clearID: "integrations.history.clearSearch")
 
                 StatusBannerView(
                     status: exportHistoryStaleStatus,
@@ -485,12 +485,12 @@ struct ExportIntegrationsView: View {
                 } else if exportRecords.isEmpty {
                     Text("integrations.history.empty")
                         .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
                         .frame(maxWidth: .infinity, minHeight: 70, alignment: .center)
                 } else if visibleRecords.isEmpty {
                     Text("integrations.history.no_results")
                         .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
                         .frame(maxWidth: .infinity, minHeight: 70, alignment: .center)
                 } else {
                     ForEach(visibleRecords) { record in
@@ -505,36 +505,36 @@ struct ExportIntegrationsView: View {
                                          : L("integrations.history.failed"))
                                         .font(.callout.weight(.medium))
                                     Text(Self.dateTimeText(record.exportedAt))
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .font(DesignSystem.Typography.caption)
+                                        .foregroundStyle(DesignSystem.Colors.secondaryText)
                                     if let snapshotID = record.snapshotId {
                                         Text(String(format: L("integrations.history.snapshot"), snapshotID))
-                                            .font(.caption.monospaced())
-                                            .foregroundStyle(.secondary)
+                                            .font(DesignSystem.Typography.caption.monospaced())
+                                            .foregroundStyle(DesignSystem.Colors.secondaryText)
                                     }
                                 }
                                 if !record.destinationPath.isEmpty {
                                     Text(record.destinationPath)
-                                        .font(.caption.monospaced())
-                                        .foregroundStyle(.secondary)
+                                        .font(DesignSystem.Typography.caption.monospaced())
+                                        .foregroundStyle(DesignSystem.Colors.secondaryText)
                                         .lineLimit(2)
                                         .textSelection(.enabled)
                                 }
                                 if record.status == .succeeded {
                                     Text(String(format: L("integrations.history.file_count"), record.fileCount))
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .font(DesignSystem.Typography.caption)
+                                        .foregroundStyle(DesignSystem.Colors.secondaryText)
                                 } else {
                                     if record.fileCount > 0 {
                                         Text(String(
                                             format: L("integrations.history.partial_file_count"),
                                             record.fileCount
                                         ))
-                                        .font(.caption)
+                                        .font(DesignSystem.Typography.caption)
                                         .foregroundStyle(.orange)
                                     }
                                     Text("integrations.history.failure_detail")
-                                        .font(.caption)
+                                        .font(DesignSystem.Typography.caption)
                                         .foregroundStyle(.red)
                                 }
                             }

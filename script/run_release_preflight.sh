@@ -857,7 +857,7 @@ first_day_trust_markers = {
   "saved-review handoff presentation regression" => [File.read("ChronicleTests/ChronicleTests.swift"), "PendingReviewCompletedHandoffPresentation.showsAction("],
   "manual-work cancel semantics" => [pending_review_source, 'accessibilityIdentifier("manualBlock.cancel")'],
   "manual-work heading semantics" => [pending_review_source, 'accessibilityIdentifier("manualBlock.heading")'],
-  "bilingual manual-work heading smoke" => [ui_smoke_source, 'simplifiedChinese: "补充不在这台 Mac 上的工作"'],
+  "bilingual manual-work heading smoke" => [ui_smoke_source, 'simplifiedChinese: "补记离开 Mac 时的工作"'],
   "bilingual manual-work cancel smoke" => [ui_smoke_source, 'surfaceLabel(english: "Cancel", simplifiedChinese: "取消")'],
   "unsaved review departure state" => [pending_review_source, "DashboardDepartureProtection("],
   "review-note departure protection" => [pending_review_source, "hasUnsavedChanges: !dirtyBlockIDs.isEmpty || !reviewNote.isEmpty"],
@@ -1120,7 +1120,7 @@ runtime_failure_markers = [
   "FROM Activities",
   "FROM WorkBlocks",
   '"pendingReview.empty.openHealth"',
-  'english: "Capture needs attention"',
+  'english: "Some activity wasn’t saved"',
   'english: "recording in the background"',
 ]
 missing_runtime_failure = runtime_failure_markers.reject do |marker|
@@ -1904,9 +1904,7 @@ end
 
 heading_semantic_requirements = {
   "Chronicle/Components/DateNavigationHeader.swift" => "Text(title)",
-  "Chronicle/Views/NotesLibraryView.swift" => 'Text("notes.library.title")',
-  "Chronicle/Views/WorkBlockTimelineView.swift" => 'Text("timeline.work_blocks.title")',
-  "Chronicle/Views/ExportIntegrationsView.swift" => 'Text("integrations.title")',
+  "Chronicle/DesignSystem/PageComponents.swift" => 'Text(title)',
 }
 missing_heading_semantics = heading_semantic_requirements.map do |path, anchor|
   path unless modifier_near_every_anchor.call(
@@ -1916,6 +1914,15 @@ missing_heading_semantics = heading_semantic_requirements.map do |path, anchor|
     7
   )
 end.compact
+{
+  "ExportIntegrationsView" => "integrations.title",
+  "NotesLibraryView" => "notes.library.title",
+  "WorkBlockTimelineView" => "timeline.work_blocks.title",
+  "PendingReviewView" => "pending_review.title",
+}.each do |name, key|
+  path = "Chronicle/Views/#{name}.swift"
+  missing_heading_semantics << path unless swift_sources.fetch(path).include?(%Q{PageHeading(title: "#{key}",})
+end
 unless missing_heading_semantics.empty?
   abort "Primary visual titles must remain VoiceOver headings: #{missing_heading_semantics.join(", ")}"
 end
@@ -1937,10 +1944,15 @@ unless missing_cancel_shortcuts.empty?
 end
 
 named_control_requirements = {
+  "Chronicle/DesignSystem/PageComponents.swift" => [
+    ".accessibilityIdentifier(fieldID)",
+    ".accessibilityIdentifier(clearID)",
+    '.accessibilityLabel(L("actions.clear_search"))',
+  ],
   "Chronicle/Views/WorkBlockTimelineView.swift" => [
     ".accessibilityLabel(L(\"timeline.work_blocks.loading\"))",
     ".accessibilityLabel(L(\"actions.refresh\"))",
-    ".accessibilityIdentifier(\"timeline.workBlocks.clearSearch\")",
+    'fieldID: "timeline.workBlocks.search", clearID: "timeline.workBlocks.clearSearch"',
     ".accessibilityIdentifier(\"timeline.workBlocks.resetFilters\")",
     ".accessibilityIdentifier(\"timeline.workBlocks.focus.banner\")",
     ".accessibilityIdentifier(\"timeline.workBlocks.focus.clear\")",
@@ -1960,7 +1972,7 @@ named_control_requirements = {
   ],
   "Chronicle/Views/NotesLibraryView.swift" => [
     ".accessibilityLabel(L(\"notes.library.capture.save\"))",
-    ".accessibilityIdentifier(\"notes.clearSearch\")",
+    'fieldID: "notes.search", clearID: "notes.clearSearch"',
   ],
   "Chronicle/Views/PendingReviewView.swift" => [
     ".accessibilityLabel(L(\"pending_review.complete.action\"))",

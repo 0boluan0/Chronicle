@@ -13,11 +13,11 @@ struct ReviewRevisionHistorySheet: View {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("review_history.title")
-                        .font(.title2.bold())
+                        .font(DesignSystem.Typography.title)
                         .accessibilityAddTraits(.isHeader)
                     Text("review_history.subtitle")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .font(.body)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
                 }
                 Spacer()
                 Button("actions.close") { dismiss() }
@@ -66,7 +66,7 @@ struct ReviewRevisionHistorySheet: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(minWidth: 720, idealWidth: 820, minHeight: 520, idealHeight: 640)
-        .background(DesignSystem.Colors.background)
+        .background(DesignSystem.Colors.paper)
         .onAppear { load() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("reviewHistory.sheet")
@@ -84,21 +84,21 @@ struct ReviewRevisionHistorySheet: View {
                         Text(String(format: L("review_history.revision"), ordinal))
                             .font(.headline)
                         Text(completedText(detail.snapshot.completedAt))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(DesignSystem.Typography.caption)
+                            .foregroundStyle(DesignSystem.Colors.secondaryText)
                     }
                     Spacer()
                     Label(
                         isCurrent ? L("review_history.current") : L("review_history.superseded"),
                         systemImage: isCurrent ? "checkmark.seal.fill" : "clock.arrow.circlepath"
                     )
-                    .font(.caption.weight(.medium))
+                    .font(DesignSystem.Typography.caption.weight(.medium))
                     .foregroundStyle(isCurrent ? Color.green : Color.secondary)
                 }
 
                 if let note = detail.snapshot.overallNote, !note.isEmpty {
                     Text(note)
-                        .font(.callout)
+                        .font(.body)
                         .textSelection(.enabled)
                 }
 
@@ -107,15 +107,15 @@ struct ReviewRevisionHistorySheet: View {
                 ForEach(detail.blocks) { block in
                     HStack(alignment: .firstTextBaseline, spacing: DesignSystem.Spacing.md) {
                         Text(timeRange(block.startTime, block.endTime))
-                            .font(.caption.monospacedDigit())
+                            .font(DesignSystem.Typography.caption.monospacedDigit())
                             .frame(width: 92, alignment: .leading)
                         Text(block.title)
                             .font(.callout.weight(.medium))
                             .textSelection(.enabled)
                         if let tagName = block.tagName {
                             Label(tagName, systemImage: "tag")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .font(DesignSystem.Typography.caption)
+                                .foregroundStyle(DesignSystem.Colors.secondaryText)
                         }
                         Spacer()
                     }
@@ -126,8 +126,8 @@ struct ReviewRevisionHistorySheet: View {
                         "review_history.notes.legacy_unavailable",
                         systemImage: "note.text"
                     )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
                 } else if !detail.notes.isEmpty {
                     VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
                         Text("review_history.notes")
@@ -135,10 +135,10 @@ struct ReviewRevisionHistorySheet: View {
                         ForEach(detail.notes) { note in
                             HStack(alignment: .firstTextBaseline, spacing: DesignSystem.Spacing.md) {
                                 Text(noteTimeRange(note))
-                                    .font(.caption.monospacedDigit())
+                                    .font(DesignSystem.Typography.caption.monospacedDigit())
                                     .frame(width: 92, alignment: .leading)
                                 Text(note.text)
-                                    .font(.callout)
+                                    .font(.body)
                                     .textSelection(.enabled)
                                 Label(
                                     note.kind == .point
@@ -146,8 +146,8 @@ struct ReviewRevisionHistorySheet: View {
                                         : L("timeline.review_notes.interval"),
                                     systemImage: note.kind == .point ? "note.text" : "timer"
                                 )
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .font(DesignSystem.Typography.caption)
+                                .foregroundStyle(DesignSystem.Colors.secondaryText)
                                 Spacer()
                             }
                             .accessibilityIdentifier(
@@ -159,8 +159,8 @@ struct ReviewRevisionHistorySheet: View {
 
                 if detail.snapshot.evidenceDeletedAt != nil {
                     Label("timeline.work_blocks.evidence_deleted", systemImage: "trash")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(DesignSystem.Typography.caption)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
                 }
             }
         }

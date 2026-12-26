@@ -31,11 +31,11 @@ struct WorkBlockInsightsView: View {
                 onToday: { appState.selectedDate = Date() },
                 onRefresh: load
             )
+            .frame(maxWidth: 1040, alignment: .leading)
+            .frame(maxWidth: .infinity)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: DesignSystem.Spacing.lg) {
-                    scopeCard
-
                     if let staleLoadStatus {
                         StatusBannerView(
                             status: staleLoadStatus,
@@ -56,14 +56,12 @@ struct WorkBlockInsightsView: View {
                         )
                         .frame(maxWidth: .infinity, minHeight: 260)
                     } else if !isLoading, summary.blockCount == 0 {
-                        ContentUnavailableView(
-                            "insights.work_blocks.empty",
-                            systemImage: "chart.bar.xaxis",
-                            description: Text("insights.work_blocks.empty_detail")
-                        )
+                        PagePlaceholder(title: "insights.work_blocks.empty",
+                                        detail: "insights.work_blocks.empty_detail", icon: "chart.xyaxis.line")
                         .frame(maxWidth: .infinity, minHeight: 260)
                     } else {
                         metricGrid
+                        scopeCard
                         focusBlocksCard
                         dailyTrendCard
                         if appState.dateRangeMode == .week {
@@ -79,7 +77,7 @@ struct WorkBlockInsightsView: View {
         }
         .padding(DesignSystem.Spacing.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(DesignSystem.Colors.background)
+        .background(DesignSystem.Colors.paper)
         .accessibilityIdentifier("insights.workBlocks.page")
         .onAppear { load() }
         .onChange(of: appState.selectedDate) { _, _ in loadPersistedSummary() }
@@ -107,52 +105,35 @@ struct WorkBlockInsightsView: View {
     }
 
     private var scopeCard: some View {
-        SectionCard {
-            HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-                IconWell(systemImage: "eye", tone: .info, accessibilityLabel: L("insights.work_blocks.scope.title"))
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("insights.work_blocks.scope.title")
-                        .font(.headline)
-                    Text("insights.work_blocks.scope.detail")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
+        Label("insights.work_blocks.scope.detail", systemImage: "info.circle")
+            .font(DesignSystem.Typography.caption)
+            .foregroundStyle(DesignSystem.Colors.secondaryText)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .help(L("insights.work_blocks.scope.title"))
     }
 
     private var metricGrid: some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 180), spacing: DesignSystem.Spacing.md)],
-            spacing: DesignSystem.Spacing.md
-        ) {
-            metricCard("insights.work_blocks.metric.time", duration(summary.totalSeconds), "clock")
-            metricCard("insights.work_blocks.metric.blocks", "\(summary.blockCount)", "rectangle.stack")
-            metricCard("insights.work_blocks.metric.average", duration(summary.averageBlockSeconds), "timer")
-            metricCard("insights.work_blocks.metric.reviewed", "\(summary.reviewedBlockCount)/\(summary.blockCount)", "checkmark.seal")
+        SummaryGrid {
+            MetricValueView(title: "insights.work_blocks.metric.time", value: duration(summary.totalSeconds),
+                            systemImage: "clock", tone: .info)
+            MetricValueView(title: "insights.work_blocks.metric.blocks", value: "\(summary.blockCount)",
+                            systemImage: "rectangle.stack", tone: .info)
+            MetricValueView(title: "insights.work_blocks.metric.average", value: duration(summary.averageBlockSeconds),
+                            systemImage: "timer", tone: .info)
+            MetricValueView(title: "insights.work_blocks.metric.reviewed",
+                            value: "\(summary.reviewedBlockCount)/\(summary.blockCount)",
+                            systemImage: "checkmark.seal", tone: .info)
         }
-    }
-
-    private func metricCard(_ title: LocalizedStringKey, _ value: String, _ icon: String) -> some View {
-        SectionCard {
-            HStack(spacing: DesignSystem.Spacing.md) {
-                IconWell(systemImage: icon, tone: .info, accessibilityLabel: nil)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(value)
-                        .font(.title3.bold().monospacedDigit())
-                    Text(title)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
+        .padding(16)
+        .background(DesignSystem.Colors.inset, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private var dailyTrendCard: some View {
         SectionCard(title: trendTitleKey) {
             if trendBuckets.isEmpty {
                 Text("insights.work_blocks.no_data")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
             } else {
                 Chart(trendBuckets) { item in
                     BarMark(
@@ -163,7 +144,8 @@ struct WorkBlockInsightsView: View {
                         ),
                         y: .value(L("insights.work_blocks.daily.axis_hours"), Double(item.seconds) / 3600)
                     )
-                    .foregroundStyle(DesignSystem.Colors.accentSkyBlue.gradient)
+                    .foregroundStyle(TimeKind.study.tint)
+                    .cornerRadius(4)
                     .accessibilityLabel(trendLabel(for: item.dayStart))
                     .accessibilityValue(duration(item.seconds))
                 }
@@ -177,13 +159,13 @@ struct WorkBlockInsightsView: View {
         SectionCard(title: "insights.work_blocks.focus.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
                 Text("insights.work_blocks.focus.detail")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
 
                 if summary.focusBlocks.isEmpty {
                     Text("insights.work_blocks.focus.empty")
                         .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
                         .accessibilityIdentifier("insights.workBlocks.focus.empty")
                 } else {
                     ForEach(Array(summary.focusBlocks.prefix(6).enumerated()), id: \.element.id) { index, block in
@@ -214,12 +196,12 @@ struct WorkBlockInsightsView: View {
         SectionCard(title: "insights.work_blocks.weekly_structure.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
                 Text("insights.work_blocks.weekly_structure.detail")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
 
                 if weeklyCategoryBuckets.isEmpty {
                     Text("insights.work_blocks.weekly_structure.empty")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
                 } else {
                     Chart(weeklyCategoryBuckets) { item in
                         BarMark(
@@ -300,8 +282,8 @@ struct WorkBlockInsightsView: View {
         SectionCard(title: "insights.work_blocks.categories.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
                 Text("insights.work_blocks.categories.detail")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
 
                 ForEach(summary.categories.prefix(8)) { category in
                     VStack(alignment: .leading, spacing: 5) {
@@ -310,21 +292,21 @@ struct WorkBlockInsightsView: View {
                                 .font(.subheadline.weight(.medium))
                             Spacer()
                             Text(duration(category.seconds))
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                                .font(DesignSystem.Typography.caption.monospacedDigit())
+                                .foregroundStyle(DesignSystem.Colors.secondaryText)
                             Text(String(format: L("insights.work_blocks.categories.blocks"), category.blockCount))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .font(DesignSystem.Typography.caption)
+                                .foregroundStyle(DesignSystem.Colors.secondaryText)
                         }
                         GeometryReader { proxy in
                             ZStack(alignment: .leading) {
-                                Capsule().fill(.quaternary)
+                                Capsule().fill(DesignSystem.Colors.hairline)
                                 Capsule()
                                     .fill(DesignSystem.Colors.accentSkyBlue.opacity(0.75))
                                     .frame(width: proxy.size.width * categoryShare(category))
                             }
                         }
-                        .frame(height: 7)
+                        .frame(height: 5)
                     }
                 }
             }
@@ -340,11 +322,11 @@ struct WorkBlockInsightsView: View {
                         Text(String(format: L("insights.work_blocks.switching.value"), summary.contextSwitchCount))
                             .font(.title3.bold().monospacedDigit())
                         Text("insights.work_blocks.switching.detail")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(DesignSystem.Typography.caption)
+                            .foregroundStyle(DesignSystem.Colors.secondaryText)
                         Text(String(format: L("insights.work_blocks.manual.detail"), summary.manualBlockCount))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(DesignSystem.Typography.caption)
+                            .foregroundStyle(DesignSystem.Colors.secondaryText)
                     }
                 }
 
@@ -354,13 +336,13 @@ struct WorkBlockInsightsView: View {
                     Text("insights.work_blocks.hotspots.title")
                         .font(.subheadline.weight(.semibold))
                     Text("insights.work_blocks.hotspots.detail")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(DesignSystem.Typography.caption)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
 
                     if summary.switchingHotspots.isEmpty {
                         Text("insights.work_blocks.hotspots.empty")
                             .font(.callout)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(DesignSystem.Colors.secondaryText)
                             .accessibilityIdentifier("insights.workBlocks.hotspots.empty")
                     } else {
                         ForEach(Array(summary.switchingHotspots.prefix(5).enumerated()), id: \.element.id) { index, hotspot in
@@ -405,19 +387,19 @@ struct WorkBlockInsightsView: View {
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                     Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(DesignSystem.Typography.caption)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
                         .lineLimit(2)
                 }
                 Spacer(minLength: DesignSystem.Spacing.md)
                 VStack(alignment: .trailing, spacing: 3) {
                     Text(value)
-                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .font(.body.weight(.medium).monospacedDigit())
                         .foregroundStyle(.primary)
                     if let status {
                         Text(status)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .font(DesignSystem.Typography.caption)
+                            .foregroundStyle(DesignSystem.Colors.secondaryText)
                     }
                 }
                 Image(systemName: "arrow.right.circle")
@@ -425,7 +407,7 @@ struct WorkBlockInsightsView: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SubtleButtonStyle())
         .help(L("insights.work_blocks.open_timeline"))
         .accessibilityLabel(
             String(
@@ -540,10 +522,7 @@ struct WorkBlockInsightsView: View {
     }
 
     private func duration(_ seconds: Int64) -> String {
-        let hours = seconds / 3600
-        let minutes = (seconds % 3600) / 60
-        if hours > 0 { return String(format: L("duration.hours_minutes"), hours, minutes) }
-        return String(format: L("duration.minutes"), minutes)
+        TimeText.duration(seconds, compact: true)
     }
 
     private static var dayFormatter: DateFormatter {
@@ -560,9 +539,6 @@ struct WorkBlockInsightsView: View {
     }
 
     private static var evidenceRangeFormatter: DateIntervalFormatter {
-        let formatter = AppLanguageManager.shared.makeDateIntervalFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        return formatter
+        AppLanguageManager.shared.makeDateIntervalFormatter()
     }
 }

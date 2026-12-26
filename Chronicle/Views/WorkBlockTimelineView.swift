@@ -35,7 +35,6 @@ struct WorkBlockTimelineView: View {
         VStack(alignment: .leading, spacing: 0) {
             header
                 .padding(DesignSystem.Spacing.xl)
-                .padding(.bottom, DesignSystem.Spacing.md)
 
             Divider()
 
@@ -74,11 +73,8 @@ struct WorkBlockTimelineView: View {
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if filteredEntries.isEmpty {
-                ContentUnavailableView(
-                    "timeline.work_blocks.empty",
-                    systemImage: "clock",
-                    description: Text("timeline.work_blocks.empty_detail")
-                )
+                PagePlaceholder(title: "timeline.work_blocks.empty",
+                                detail: "timeline.work_blocks.empty_detail", icon: "clock")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollViewReader { proxy in
@@ -88,7 +84,7 @@ struct WorkBlockTimelineView: View {
                                 VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
                                     Text(group.title)
                                         .font(.headline)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(DesignSystem.Colors.secondaryText)
                                     ForEach(group.entries) { entry in
                                         switch entry {
                                         case .workBlock(let row):
@@ -149,7 +145,7 @@ struct WorkBlockTimelineView: View {
                 }
             }
         }
-        .background(DesignSystem.Colors.background)
+        .background(DesignSystem.Colors.paper)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("timeline.workBlocks.page")
         .onAppear {
@@ -235,8 +231,8 @@ struct WorkBlockTimelineView: View {
                             activeFocusRange.title,
                             focusRangeText(activeFocusRange)
                         ))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(DesignSystem.Typography.caption)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
                     }
                 }
                 Spacer(minLength: DesignSystem.Spacing.md)
@@ -258,15 +254,7 @@ struct WorkBlockTimelineView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
             HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("timeline.work_blocks.title")
-                        .font(.largeTitle.bold())
-                        .accessibilityAddTraits(.isHeader)
-                    Text("timeline.work_blocks.subtitle")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
+                PageHeading(title: "timeline.work_blocks.title", detail: "timeline.work_blocks.subtitle")
                 if isLoading {
                     ProgressView()
                         .controlSize(.small)
@@ -284,52 +272,38 @@ struct WorkBlockTimelineView: View {
                 .accessibilityIdentifier("timeline.workBlocks.refresh")
             }
 
-            HStack(spacing: DesignSystem.Spacing.md) {
-                TextField("timeline.work_blocks.search", text: $searchText)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(maxWidth: 360)
-                    .accessibilityIdentifier("timeline.workBlocks.search")
+            AdaptiveRow(leadingWidth: 182) {
+                PageSearchField(title: "timeline.work_blocks.search", query: $searchText,
+                                fieldID: "timeline.workBlocks.search", clearID: "timeline.workBlocks.clearSearch")
+                HStack(spacing: 8) {
+                    DatePicker(
+                        "timeline.work_blocks.from",
+                        selection: $rangeStart,
+                        in: ...rangeEnd,
+                        displayedComponents: .date
+                    )
+                        .labelsHidden()
+                    Text("timeline.work_blocks.to")
+                        .font(DesignSystem.Typography.caption)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
+                    DatePicker(
+                        "timeline.work_blocks.until",
+                        selection: $rangeEnd,
+                        in: rangeStart...Date(),
+                        displayedComponents: .date
+                    )
+                        .labelsHidden()
 
-                if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Button {
-                        searchText = ""
+                        resetFilters()
                     } label: {
-                        Image(systemName: "xmark.circle.fill")
+                        Label("actions.reset_filters", systemImage: "arrow.counterclockwise")
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .help(L("actions.clear_search"))
-                    .accessibilityLabel(L("actions.clear_search"))
-                    .accessibilityIdentifier("timeline.workBlocks.clearSearch")
+                    .buttonStyle(.bordered)
+                    .disabled(!hasCustomFilters)
+                    .help(L("timeline.work_blocks.reset_filters_help"))
+                    .accessibilityIdentifier("timeline.workBlocks.resetFilters")
                 }
-
-                DatePicker(
-                    "timeline.work_blocks.from",
-                    selection: $rangeStart,
-                    in: ...rangeEnd,
-                    displayedComponents: .date
-                )
-                    .labelsHidden()
-                Text("timeline.work_blocks.to")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                DatePicker(
-                    "timeline.work_blocks.until",
-                    selection: $rangeEnd,
-                    in: rangeStart...Date(),
-                    displayedComponents: .date
-                )
-                    .labelsHidden()
-
-                Button {
-                    resetFilters()
-                } label: {
-                    Label("actions.reset_filters", systemImage: "arrow.counterclockwise")
-                }
-                .buttonStyle(.bordered)
-                .disabled(!hasCustomFilters)
-                .help(L("timeline.work_blocks.reset_filters_help"))
-                .accessibilityIdentifier("timeline.workBlocks.resetFilters")
             }
         }
     }
@@ -537,8 +511,6 @@ struct WorkBlockTimelineView: View {
 
     private func focusRangeText(_ focus: TimelineFocusRange) -> String {
         let formatter = AppLanguageManager.shared.makeDateIntervalFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
         return formatter.string(
             from: Date(timeIntervalSince1970: TimeInterval(focus.startTime)),
             to: Date(timeIntervalSince1970: TimeInterval(focus.endTime))
@@ -650,8 +622,8 @@ private struct ReviewNoteHistoryRow: View {
                             Text("timeline.review_notes.continues_after")
                         }
                     }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
                 }
                 Spacer(minLength: DesignSystem.Spacing.sm)
                 if showsReviewActions {
@@ -686,8 +658,8 @@ private struct ReviewNoteHistoryRow: View {
         .accessibilityElement(children: .contain)
         .overlay {
             if isFocused {
-                RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                    .stroke(DesignSystem.Colors.accentSkyBlue, lineWidth: 2)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(DesignSystem.Colors.accentSkyBlue, lineWidth: 1.5)
                     .allowsHitTesting(false)
             }
         }
@@ -736,14 +708,14 @@ private struct WorkBlockHistoryRow: View {
     var body: some View {
         SectionCard {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
+                AdaptiveRow(leadingWidth: 385, alignTop: true) {
                     HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(Self.timeRange(item))
                                 .font(.caption.monospacedDigit())
                             Text(Self.durationText(item.durationSeconds))
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                                .font(DesignSystem.Typography.caption.monospacedDigit())
+                                .foregroundStyle(DesignSystem.Colors.secondaryText)
                         }
                         .frame(width: 112, alignment: .leading)
 
@@ -759,8 +731,8 @@ private struct WorkBlockHistoryRow: View {
                                     Label(tag, systemImage: "tag")
                                 }
                             }
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(DesignSystem.Typography.caption)
+                            .foregroundStyle(DesignSystem.Colors.secondaryText)
                         }
 
                         Spacer()
@@ -770,34 +742,36 @@ private struct WorkBlockHistoryRow: View {
                             systemImage: item.isReviewed ? "checkmark.seal.fill" : "tray.full"
                         )
                         .font(.caption.weight(.medium))
-                        .foregroundStyle(item.isReviewed ? Color.green : DesignSystem.Colors.accentSkyBlue)
+                        .foregroundStyle(item.isReviewed ? DesignSystem.Colors.positive : DesignSystem.Colors.accentSkyBlue)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(accessibilitySummary)
                     .accessibilityIdentifier("timeline.workBlock.\(item.id).summary")
 
-                    if let snapshotID = item.reviewSnapshotId {
-                        HStack(spacing: 6) {
-                            Button {
-                                onShowHistory(snapshotID)
-                            } label: {
-                                Label("timeline.work_blocks.history", systemImage: "clock.arrow.circlepath")
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .help(L("timeline.work_blocks.history_help"))
-                            .accessibilityIdentifier("timeline.review.\(snapshotID).history")
+                    HStack(spacing: 0) {
+                        if let snapshotID = item.reviewSnapshotId {
+                            HStack(spacing: 6) {
+                                Button {
+                                    onShowHistory(snapshotID)
+                                } label: {
+                                    Label("timeline.work_blocks.history", systemImage: "clock.arrow.circlepath")
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .help(L("timeline.work_blocks.history_help"))
+                                .accessibilityIdentifier("timeline.review.\(snapshotID).history")
 
-                            Button {
-                                onRevise(snapshotID)
-                            } label: {
-                                Label("timeline.work_blocks.revise", systemImage: "pencil.and.list.clipboard")
+                                Button {
+                                    onRevise(snapshotID)
+                                } label: {
+                                    Label("timeline.work_blocks.revise", systemImage: "pencil.and.list.clipboard")
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .help(L("timeline.work_blocks.revise_help"))
+                                .accessibilityIdentifier("timeline.review.\(snapshotID).revise")
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .help(L("timeline.work_blocks.revise_help"))
-                            .accessibilityIdentifier("timeline.review.\(snapshotID).revise")
                         }
                     }
                 }
@@ -807,14 +781,14 @@ private struct WorkBlockHistoryRow: View {
                         "timeline.review_notes.legacy_unavailable",
                         systemImage: "note.text"
                     )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
                 }
 
                 if item.evidenceDeleted {
                     Label("timeline.work_blocks.evidence_deleted", systemImage: "trash")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(DesignSystem.Typography.caption)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
                 } else if item.evidenceCount > 0,
                           item.reviewSnapshotBlockId != nil || item.sourceWorkBlockId != nil {
                     DisclosureGroup(isExpanded: $isExpanded) {
@@ -823,20 +797,20 @@ private struct WorkBlockHistoryRow: View {
                                 ProgressView().controlSize(.small)
                             } else if evidence.isEmpty {
                                 Text("timeline.work_blocks.evidence_unavailable")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .font(DesignSystem.Typography.caption)
+                                    .foregroundStyle(DesignSystem.Colors.secondaryText)
                             } else {
                                 ForEach(evidence) { activity in
                                     HStack(spacing: 8) {
                                         Text(Self.timeText(activity.startTime))
-                                            .font(.caption2.monospacedDigit())
+                                            .font(DesignSystem.Typography.caption.monospacedDigit())
                                             .frame(width: 44, alignment: .leading)
                                         Text(activity.appName)
                                             .font(.caption.weight(.medium))
                                         if let title = Self.displayableTitle(activity.windowTitle) {
                                             Text(title)
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
+                                                .font(DesignSystem.Typography.caption)
+                                                .foregroundStyle(DesignSystem.Colors.secondaryText)
                                                 .lineLimit(1)
                                         }
                                         Spacer()
@@ -847,7 +821,7 @@ private struct WorkBlockHistoryRow: View {
                         .padding(.top, 5)
                     } label: {
                         Text(String(format: L("pending_review.evidence.count"), item.evidenceCount))
-                            .font(.caption)
+                            .font(DesignSystem.Typography.caption)
                     }
                     .onChange(of: isExpanded) { _, expanded in
                         if expanded, evidence.isEmpty { loadEvidence() }
@@ -859,8 +833,8 @@ private struct WorkBlockHistoryRow: View {
         .accessibilityElement(children: .contain)
         .overlay {
             if isFocused {
-                RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                    .stroke(DesignSystem.Colors.accentSkyBlue, lineWidth: 2)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(DesignSystem.Colors.accentSkyBlue, lineWidth: 1.5)
                     .allowsHitTesting(false)
             }
         }
@@ -904,10 +878,7 @@ private struct WorkBlockHistoryRow: View {
     }
 
     private static func durationText(_ seconds: Int64) -> String {
-        let hours = seconds / 3600
-        let minutes = (seconds % 3600) / 60
-        if hours > 0 { return String(format: L("duration.hours_minutes"), hours, minutes) }
-        return String(format: L("duration.minutes"), minutes)
+        TimeText.duration(seconds, compact: true)
     }
 
     // AX groups on macOS can drop custom values. Keep the focus context in

@@ -14,7 +14,7 @@ struct TimeActivityList: View {
                     Text("\(L("time.deep"))  \(TimeText.duration(data.deep, compact: true))")
                         .font(DesignSystem.Typography.caption).foregroundStyle(DesignSystem.Colors.secondaryText)
                 }
-                .buttonStyle(InspectTimeButton())
+                .buttonStyle(SubtleButtonStyle())
             }
             .padding(.bottom, 3)
             ForEach(TimeKind.allCases) { kind in
@@ -28,7 +28,7 @@ struct TimeActivityList: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(InspectTimeButton())
+                .buttonStyle(SubtleButtonStyle())
                 .disabled(seconds == 0)
                 .accessibilityIdentifier("time.kind.\(kind.rawValue)")
             }
@@ -80,7 +80,7 @@ struct TimeSubjectList: View {
                             }.frame(height: 5)
                         }.contentShape(Rectangle())
                     }
-                    .buttonStyle(InspectTimeButton())
+                    .buttonStyle(SubtleButtonStyle())
                     .help(TimeText.subject(item.subject))
                     .accessibilityIdentifier("time.subject")
                 }

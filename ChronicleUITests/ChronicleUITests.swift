@@ -246,9 +246,9 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(modeControl.waitForExistence(timeout: 5))
         XCTAssertEqual(
             modeControl.label,
-            surfaceLabel(english: "I want to", simplifiedChinese: "我要")
+            surfaceLabel(english: "Entry type", simplifiedChinese: "记录类型")
         )
-        XCTAssertTrue(app.staticTexts[surfaceLabel(english: "Common starters", simplifiedChinese: "常用开头")].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts[surfaceLabel(english: "Note starters", simplifiedChinese: "常用开头")].waitForExistence(timeout: 5))
         recordWindow(app, "12-note-capture")
         XCTAssertTrue(app.staticTexts[surfaceLabel(english: "6 prompts", simplifiedChinese: "6 个模板")].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["quickMarker.starter.decision"].waitForExistence(timeout: 5))
@@ -261,7 +261,7 @@ final class ChronicleUITests: XCTestCase {
             deltaY: -160
         ))
         XCTAssertTrue(app.buttons["quickMarker.starter.question"].exists)
-        XCTAssertTrue(app.staticTexts[surfaceLabel(english: "No reusable entries yet", simplifiedChinese: "还没有可复用记录")].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts[surfaceLabel(english: "No recent entries", simplifiedChinese: "还没有最近记录")].waitForExistence(timeout: 5))
         XCTAssertFalse(app.descendants(matching: .any)["quickMarker.recentEmpty.path"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["quickMarker.headerProgress"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["quickMarker.headerStatus"].exists)
@@ -296,6 +296,7 @@ final class ChronicleUITests: XCTestCase {
                 String(describing: quickMarkerTextField.value ?? "") == expectedDecisionText
             }
         )
+        recordWindow(app, "25-writing")
         clickElement(app.buttons["quickMarker.starter.takeaway"], in: app)
         XCTAssertTrue(
             waitUntil(timeout: 5) {
@@ -433,8 +434,8 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertEqual(
             displayedText(popoverManualHeading),
             surfaceLabel(
-                english: "Add work away from this Mac",
-                simplifiedChinese: "补充不在这台 Mac 上的工作"
+                english: "Add work away from your Mac",
+                simplifiedChinese: "补记离开 Mac 时的工作"
             )
         )
         XCTAssertEqual(
@@ -1000,6 +1001,7 @@ final class ChronicleUITests: XCTestCase {
         )
         XCTAssertFalse(app.descendants(matching: .any)["timeline.workBlocks.page"].exists)
 
+        recordWindow(app, "21-offline")
         manualBlockSave.doubleClick()
 
         let workBlockTitle = app.textFields.matching(
@@ -1022,6 +1024,7 @@ final class ChronicleUITests: XCTestCase {
             "A repeated save gesture must create exactly one manual work block"
         )
 
+        recordWindow(app, "22-review-edit")
         let completeReview = app.buttons["review.complete"]
         XCTAssertTrue(completeReview.waitForExistence(timeout: 5))
         XCTAssertEqual(
@@ -1107,11 +1110,12 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(selectWorkBlock.waitForExistence(timeout: 5))
         XCTAssertEqual(
             selectWorkBlock.label,
-            surfaceLabel(english: "Select for bulk actions", simplifiedChinese: "选中以进行批量操作")
+            surfaceLabel(english: "Select session", simplifiedChinese: "选中此时段")
         )
         clickElement(selectWorkBlock, in: app)
         XCTAssertTrue(app.descendants(matching: .any)["pendingReview.batchControls"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["pendingReview.batchTag"].waitForExistence(timeout: 5))
+        recordWindow(app, "23-batch")
         let batchApply = app.buttons["pendingReview.batchApply"]
         XCTAssertTrue(batchApply.waitForExistence(timeout: 5))
         XCTAssertTrue(batchApply.isEnabled)
@@ -1139,7 +1143,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(viewSavedReview.waitForExistence(timeout: 5))
         XCTAssertEqual(
             viewSavedReview.label,
-            surfaceLabel(english: "View Saved Review", simplifiedChinese: "查看已保存复盘")
+            surfaceLabel(english: "View Saved Review", simplifiedChinese: "查看这次复盘")
         )
 
         let postReviewManualBlock = app.buttons["pendingReview.empty.addManualBlock"]
@@ -1178,8 +1182,8 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertEqual(postReviewManualTitle.value as? String, "Late context")
         XCTAssertTrue(waitUntil(timeout: 5) { postReviewSave.isEnabled })
         let expectedConflict = surfaceLabel(
-            english: "That time is already part of a completed review. Choose a later range, or revise the saved review from Timeline.",
-            simplifiedChinese: "这段时间已经属于已完成的复盘。请选择更晚的时间，或前往时间线修订已保存的复盘。"
+            english: "This time is already in a saved review. Choose a later time or revise that review in Timeline.",
+            simplifiedChinese: "这段时间已经复盘。请选择更晚的时间，或在时间线中修订那次复盘。"
         )
         XCTAssertTrue(accessibilityText(saveStatus).contains(expectedConflict), accessibilityText(saveStatus))
         XCTAssertEqual(sqliteInteger(
@@ -1215,7 +1219,7 @@ final class ChronicleUITests: XCTestCase {
         )
         XCTAssertTrue(
             reviewedSummary.label.contains(
-                surfaceLabel(english: "Included in saved review", simplifiedChinese: "已包含在已保存复盘中")
+                surfaceLabel(english: "Included in saved review", simplifiedChinese: "属于这次复盘")
             ),
             reviewedSummary.label
         )
@@ -1277,8 +1281,8 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(
             app.staticTexts[
                 surfaceLabel(
-                    english: "Capture needs attention",
-                    simplifiedChinese: "记录需要处理"
+                    english: "Some activity wasn’t saved",
+                    simplifiedChinese: "部分活动未能保存"
                 )
             ].waitForExistence(timeout: 5)
         )
@@ -1431,7 +1435,7 @@ final class ChronicleUITests: XCTestCase {
         )
         XCTAssertTrue(
             app.staticTexts[
-                surfaceLabel(english: "Automatic", simplifiedChinese: "自动")
+                surfaceLabel(english: "Automatic", simplifiedChinese: "自动记录")
             ].waitForExistence(timeout: 5)
         )
 
@@ -1492,8 +1496,8 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(
             app.staticTexts[
                 surfaceLabel(
-                    english: "Context Notes in this review",
-                    simplifiedChinese: "本次复盘中的上下文笔记"
+                    english: "Notes in this review",
+                    simplifiedChinese: "本次复盘的笔记"
                 )
             ].waitForExistence(timeout: 5)
         )
@@ -1591,7 +1595,7 @@ final class ChronicleUITests: XCTestCase {
         )
         XCTAssertTrue(
             app.staticTexts[
-                surfaceLabel(english: "Saved point Note", simplifiedChinese: "已保存的时点笔记")
+                surfaceLabel(english: "Saved note", simplifiedChinese: "复盘中的笔记")
             ].waitForExistence(timeout: 5)
         )
         XCTAssertTrue(
@@ -1635,7 +1639,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(reviewedBadge.waitForExistence(timeout: 10))
         XCTAssertEqual(
             displayedText(reviewedBadge),
-            surfaceLabel(english: "Saved reviews: 1", simplifiedChinese: "已保存复盘：1")
+            surfaceLabel(english: "Saved reviews · 1", simplifiedChinese: "已存入 1 次复盘")
         )
 
         let editReviewedNote = app.buttons["notes.item.point:\(pointNoteID).edit"]
@@ -1652,8 +1656,8 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(
             app.staticTexts[
                 surfaceLabel(
-                    english: "Saved review references: 1. Editing this Note changes only Notes Library; frozen reviewed copies remain unchanged.",
-                    simplifiedChinese: "已保存复盘引用：1。编辑这条笔记只会更改“笔记”，已复盘的冻结副本保持不变。"
+                    english: "Saved reviews (1) keep the original text. Your changes apply only to Notes.",
+                    simplifiedChinese: "这条笔记已存入 1 次复盘。修改只在“笔记”中生效，那些复盘会保留原文。"
                 )
             ].waitForExistence(timeout: 5)
         )
@@ -1687,8 +1691,8 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(deleteReviewedNote.waitForExistence(timeout: 10))
         clickElement(deleteReviewedNote, in: app)
         let reviewedDeletionMessage = surfaceLabel(
-            english: "“\(editedLiveNoteText)” will be removed from Notes Library. The copy in your saved review will stay unchanged.",
-            simplifiedChinese: "将从“笔记”中删除“\(editedLiveNoteText)”。已保存的 1 份复盘仍会保留原文。"
+            english: "“\(editedLiveNoteText)” will be deleted from Notes. Your saved review will keep its copy.",
+            simplifiedChinese: "将从“笔记”中删除“\(editedLiveNoteText)”。之前的那次复盘会保留原文。"
         )
         XCTAssertTrue(app.staticTexts[reviewedDeletionMessage].waitForExistence(timeout: 5))
         let confirmDelete = app.windows.buttons[
@@ -1942,7 +1946,7 @@ final class ChronicleUITests: XCTestCase {
         clickElement(range.radioButtons[surfaceLabel(english: "Week", simplifiedChinese: "周")], in: app)
         XCTAssertTrue(app.descendants(matching: .any)["insights.workBlocks.weeklyStructure.card"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts[
-            surfaceLabel(english: "Daily work structure", simplifiedChinese: "每日工作结构")
+            surfaceLabel(english: "Daily work structure", simplifiedChinese: "每天的时间分配")
         ].waitForExistence(timeout: 5))
         clickElement(range.radioButtons[surfaceLabel(english: "Year", simplifiedChinese: "年")], in: app)
         XCTAssertTrue(app.staticTexts[
@@ -2017,8 +2021,8 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 5) { self.controlIsOn(weekRange) })
         let emptyInsights = app.staticTexts[
             surfaceLabel(
-                english: "No work blocks in this range",
-                simplifiedChinese: "这个时间范围内没有工作块"
+                english: "No work sessions in this period",
+                simplifiedChinese: "这段时间没有工作记录"
             )
         ]
         XCTAssertTrue(emptyInsights.waitForExistence(timeout: 5))
@@ -2117,6 +2121,7 @@ final class ChronicleUITests: XCTestCase {
 
         XCTAssertTrue(app.descendants(matching: .any)["reports.readiness"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["reports.csv.header"].waitForExistence(timeout: 5))
+        recordWindow(app, "24-formats")
         let csvReplacementPolicy = app.descendants(matching: .any)["reports.csv.replaceOwnedExports"]
         let reportsScroll = app.scrollViews["reports.workspace.scroll"]
         XCTAssertTrue(reportsScroll.waitForExistence(timeout: 5))

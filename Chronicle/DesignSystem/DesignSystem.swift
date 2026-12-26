@@ -522,7 +522,7 @@ struct MetricValueView: View {
             }
 
             Text(value)
-                .font(.title3.weight(.semibold))
+                .font(.system(size: 18, weight: .semibold, design: .rounded))
                 .foregroundColor(DesignSystem.Colors.primaryText)
                 .monospacedDigit()
                 .lineLimit(1)

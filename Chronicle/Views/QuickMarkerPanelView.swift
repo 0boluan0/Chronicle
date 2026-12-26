@@ -65,7 +65,7 @@ struct QuickMarkerPanelView: View {
         }
         .padding(DesignSystem.Spacing.lg)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(DesignSystem.Colors.background)
+        .background(DesignSystem.Colors.paper)
         .onExitCommand(perform: requestClosePanel)
         .onReceive(Self.contextClock) { date in
             contextDate = date
@@ -115,7 +115,7 @@ struct QuickMarkerPanelView: View {
                     .frame(minWidth: 320, maxWidth: .infinity, alignment: .topLeading)
 
                 panelSideRail
-                    .frame(width: 220, alignment: .topLeading)
+                    .frame(width: 238, alignment: .topLeading)
             }
 
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
@@ -145,49 +145,36 @@ struct QuickMarkerPanelView: View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
             panelSideRailSection(
                 titleKey: "quick_marker.side.context_title",
-                systemImage: "info.circle",
-                tone: .info,
                 accessibilityIdentifier: "quickMarker.contextSection"
             ) {
                 contextStrip
             }
+            Divider()
             panelSideRailSection(
                 titleKey: "quick_marker.side.route_title",
-                systemImage: "doc.text",
-                tone: dailyLogContextTone,
                 accessibilityIdentifier: "quickMarker.routeSection"
             ) {
                 captureRouteStrip
                 captureRouteActions
             }
         }
+        .padding(14)
         .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(DesignSystem.Colors.inset, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("quickMarker.sideRail")
     }
 
     private func panelSideRailSection<Content: View>(
         titleKey: LocalizedStringKey,
-        systemImage: String,
-        tone: DesignSystem.StatusTone,
         accessibilityIdentifier: String,
         @ViewBuilder content: () -> Content
     ) -> some View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-            Label {
-                Text(titleKey)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .textCase(.uppercase)
-                    .lineLimit(1)
-            } icon: {
-                Image(systemName: systemImage)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundColor(tone.color)
-                    .frame(width: 14)
-            }
-            .labelStyle(.titleAndIcon)
-
+            Text(titleKey)
+                .font(DesignSystem.Typography.sectionHeader)
+                .foregroundStyle(DesignSystem.Colors.primaryText)
+                .accessibilityAddTraits(.isHeader)
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -200,32 +187,11 @@ struct QuickMarkerPanelView: View {
     }
 
     private var panelHeaderCopy: some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-            IconWell(systemImage: "square.and.pencil", tone: .info)
-            panelHeaderText
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
-
-    private var panelHeaderText: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            panelHeaderTitle
-
-            Text(L("quick_marker.subtitle"))
-                .font(DesignSystem.Typography.caption)
-                .foregroundColor(DesignSystem.Colors.secondaryText)
-                .lineLimit(3)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private var panelHeaderTitle: some View {
         Text(L("quick_marker.title"))
             .font(DesignSystem.Typography.title)
-            .foregroundColor(DesignSystem.Colors.primaryText)
-            .lineLimit(2)
-            .fixedSize(horizontal: false, vertical: true)
+            .foregroundStyle(DesignSystem.Colors.primaryText)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityHint(L("quick_marker.subtitle"))
     }
 
     private var headerCloseButton: some View {
@@ -236,14 +202,7 @@ struct QuickMarkerPanelView: View {
                 .font(.caption.weight(.semibold))
                 .foregroundColor(DesignSystem.Colors.secondaryText)
                 .frame(width: 28, height: 28)
-                .background(
-                    Circle()
-                        .fill(isCloseHovering ? DesignSystem.Colors.separator.opacity(0.18) : DesignSystem.Colors.cardBackground.opacity(0.68))
-                )
-                .overlay(
-                    Circle()
-                        .stroke(DesignSystem.Colors.separator.opacity(isCloseHovering ? 0.36 : 0.22), lineWidth: 1)
-                )
+                .background(isCloseHovering ? DesignSystem.Colors.hairline : DesignSystem.Colors.inset, in: Circle())
         }
         .buttonStyle(.borderless)
         .contentShape(Circle())
@@ -320,15 +279,6 @@ struct QuickMarkerPanelView: View {
                 accessibilityIdentifier: "quickMarker.route.closeout"
             )
         }
-        .padding(DesignSystem.Spacing.sm)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .fill(DesignSystem.Colors.cardBackground.opacity(0.68))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .stroke(DesignSystem.Colors.separator.opacity(0.28), lineWidth: 1)
-        )
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("quickMarker.route")
     }
@@ -345,7 +295,7 @@ struct QuickMarkerPanelView: View {
                 } label: {
                     dailyLogRouteActionLabel
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.bordered)
                 .controlSize(.small)
                 .tint(DesignSystem.Colors.accentSkyBlue)
                 .disabled(dailyExportState.isRunning)
@@ -400,7 +350,7 @@ struct QuickMarkerPanelView: View {
                             .fixedSize(horizontal: false, vertical: true)
 
                         Text("quick_marker.route.unsaved.warning_detail")
-                            .font(.caption2)
+                            .font(DesignSystem.Typography.caption)
                             .foregroundColor(DesignSystem.Colors.secondaryText)
                             .lineLimit(3)
                             .fixedSize(horizontal: false, vertical: true)
@@ -434,13 +384,13 @@ struct QuickMarkerPanelView: View {
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(titleKey)
-                    .font(.caption2.weight(.semibold))
+                    .font(DesignSystem.Typography.smallLabel)
                     .foregroundColor(DesignSystem.Colors.primaryText)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
 
                 Text(detailKey)
-                    .font(.caption2)
+                    .font(DesignSystem.Typography.caption)
                     .foregroundColor(DesignSystem.Colors.secondaryText)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -448,7 +398,7 @@ struct QuickMarkerPanelView: View {
 
             Spacer(minLength: 0)
         }
-        .frame(minWidth: 132, maxWidth: .infinity, minHeight: 46, alignment: .topLeading)
+        .frame(minWidth: 132, maxWidth: .infinity, minHeight: 36, alignment: .topLeading)
         .accessibilityIdentifier(accessibilityIdentifier)
     }
 
@@ -468,13 +418,13 @@ struct QuickMarkerPanelView: View {
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(titleKey)
-                    .font(.caption2.weight(.semibold))
+                    .font(DesignSystem.Typography.smallLabel)
                     .foregroundColor(DesignSystem.Colors.primaryText)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
 
                 Text(detail)
-                    .font(.caption2)
+                    .font(DesignSystem.Typography.caption)
                     .foregroundColor(DesignSystem.Colors.secondaryText)
                     .lineLimit(2)
                     .truncationMode(.tail)
@@ -483,17 +433,7 @@ struct QuickMarkerPanelView: View {
 
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, DesignSystem.Spacing.sm)
-        .padding(.vertical, 6)
-        .frame(minWidth: 116, maxWidth: .infinity, minHeight: 48, alignment: .topLeading)
-        .background(
-            Capsule()
-                .fill(tone.color.opacity(0.06))
-        )
-        .overlay(
-            Capsule()
-                .stroke(tone.color.opacity(0.16), lineWidth: 1)
-        )
+        .frame(minWidth: 116, maxWidth: .infinity, minHeight: 36, alignment: .topLeading)
         .accessibilityHint(detail)
         .accessibilityIdentifier(accessibilityIdentifier)
     }

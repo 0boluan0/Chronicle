@@ -122,10 +122,10 @@ struct NotesLibraryView: View {
                         )
                         .frame(minHeight: 240)
                     } else if filteredItems.isEmpty, !loadLifecycle.isLoading {
-                        ContentUnavailableView(
-                            searchText.isEmpty ? "notes.library.empty" : "notes.library.no_results",
-                            systemImage: "note.text",
-                            description: Text(searchText.isEmpty ? "notes.library.empty_detail" : "notes.library.no_results_detail")
+                        PagePlaceholder(
+                            title: searchText.isEmpty ? "notes.library.empty" : "notes.library.no_results",
+                            detail: searchText.isEmpty ? "notes.library.empty_detail" : "notes.library.no_results_detail",
+                            icon: searchText.isEmpty ? "note.text" : "magnifyingglass"
                         )
                         .frame(minHeight: 240)
                     } else {
@@ -139,7 +139,7 @@ struct NotesLibraryView: View {
                 .frame(maxWidth: .infinity)
             }
         }
-        .background(DesignSystem.Colors.background)
+        .background(DesignSystem.Colors.paper)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("notes.page")
         .onAppear {
@@ -192,67 +192,57 @@ struct NotesLibraryView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .bottom, spacing: DesignSystem.Spacing.lg) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text("notes.library.title")
-                    .font(.largeTitle.bold())
-                    .accessibilityAddTraits(.isHeader)
-                Text("notes.library.subtitle")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            TextField("notes.library.search", text: $searchText)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 300)
-                .accessibilityIdentifier("notes.search")
-            if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Button {
-                    searchText = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
+        AdaptiveRow(leadingWidth: 260, spacing: 20) {
+            PageHeading(title: "notes.library.title", detail: "notes.library.subtitle")
+            HStack(spacing: 9) {
+                PageSearchField(title: "notes.library.search", query: $searchText,
+                                fieldID: "notes.search", clearID: "notes.clearSearch")
+                    .frame(minWidth: 134, idealWidth: 190, maxWidth: 228)
+                if loadLifecycle.isLoading {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityLabel(L("notes.library.loading"))
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .help(L("actions.clear_search"))
-                .accessibilityLabel(L("actions.clear_search"))
-                .accessibilityIdentifier("notes.clearSearch")
+                Button {
+                    load()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .buttonStyle(.bordered)
+                .disabled(loadLifecycle.isLoading)
+                .help(L("actions.refresh"))
+                .accessibilityLabel(L("actions.refresh"))
+                .accessibilityIdentifier("notes.refresh")
+                Button {
+                    AppWindowRouter.shared.openQuickMarker(mode: .interval)
+                } label: {
+                    Label("notes.library.interval", systemImage: "timer")
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("notes.interval.open")
             }
-            if loadLifecycle.isLoading {
-                ProgressView()
-                    .controlSize(.small)
-                    .accessibilityLabel(L("notes.library.loading"))
-            }
-            Button {
-                load()
-            } label: {
-                Image(systemName: "arrow.clockwise")
-            }
-            .buttonStyle(.bordered)
-            .disabled(loadLifecycle.isLoading)
-            .help(L("actions.refresh"))
-            .accessibilityLabel(L("actions.refresh"))
-            .accessibilityIdentifier("notes.refresh")
-            Button {
-                AppWindowRouter.shared.openQuickMarker(mode: .interval)
-            } label: {
-                Label("notes.library.interval", systemImage: "timer")
-            }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("notes.interval.open")
         }
     }
 
     private var captureCard: some View {
-        SectionCard(title: "notes.library.capture.title") {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
-                    TextField("notes.library.capture.placeholder", text: $draftNote, axis: .vertical)
-                        .lineLimit(2...5)
-                        .textFieldStyle(.roundedBorder)
-                        .focused($isDraftNoteFocused)
-                        .onSubmit { saveNote() }
-                        .accessibilityIdentifier("notes.capture.text")
+        VStack(alignment: .leading, spacing: 10) {
+            Text("notes.library.capture.title")
+                .font(DesignSystem.Typography.sectionHeader)
+                .accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: 8) {
+                TextField("notes.library.capture.placeholder", text: $draftNote, axis: .vertical)
+                    .font(.system(size: 15))
+                    .lineLimit(2...5)
+                    .textFieldStyle(.plain)
+                    .focused($isDraftNoteFocused)
+                    .onSubmit { saveNote() }
+                    .accessibilityIdentifier("notes.capture.text")
+                HStack(spacing: 10) {
+                    Text("notes.library.capture.detail")
+                        .font(DesignSystem.Typography.caption)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 2)
                     Button {
                         saveNote()
                     } label: {
@@ -266,10 +256,16 @@ struct NotesLibraryView: View {
                     .disabled(isSaving || draftNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityLabel(L("notes.library.capture.save"))
                     .accessibilityIdentifier("notes.capture.save")
+                    .fixedSize()
                 }
-                Text("notes.library.capture.detail")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            }
+            .padding(14)
+            .background(DesignSystem.Colors.inset, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(isDraftNoteFocused ? DesignSystem.Colors.accentSkyBlue : DesignSystem.Colors.hairline,
+                                  lineWidth: isDraftNoteFocused ? 1.5 : 1)
+                    .allowsHitTesting(false)
             }
         }
     }
@@ -362,8 +358,8 @@ struct NotesLibraryView: View {
                                 .accessibilityIdentifier("notes.item.\(item.id).reviewStatus")
                         }
                     }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
                 }
                 Spacer()
                 if let editRequest = item.editRequest(savedReviewCount: savedReviewCount) {
@@ -388,7 +384,7 @@ struct NotesLibraryView: View {
                                 ProgressView()
                                     .controlSize(.small)
                                 Text("notes.library.delete.deleting")
-                                    .font(.caption)
+                                    .font(DesignSystem.Typography.caption)
                             }
                             .accessibilityLabel(L("notes.library.delete.deleting"))
                         } else {
@@ -602,8 +598,7 @@ struct NotesLibraryView: View {
     }
 
     private static func durationText(_ seconds: Int64) -> String {
-        let minutes = max(1, seconds / 60)
-        return String(format: L("duration.minutes"), minutes)
+        TimeText.duration(seconds, compact: true)
     }
 }
 
@@ -701,10 +696,10 @@ private struct NotesLibraryEditSheet: View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.lg) {
             VStack(alignment: .leading, spacing: 5) {
                 Text("notes.library.edit.title")
-                    .font(.title2.bold())
+                    .font(DesignSystem.Typography.title)
                 Text("notes.library.edit.subtitle")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
             }
 
             StatusBannerView(
@@ -761,8 +756,8 @@ private struct NotesLibraryEditSheet: View {
                     ),
                     systemImage: "lock.doc"
                 )
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(DesignSystem.Typography.caption)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
             }
 
             HStack {

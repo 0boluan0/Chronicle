@@ -203,14 +203,19 @@ struct QuickMarkerEntryView: View {
     }
 
     private var captureTypeControls: some View {
-        ActionButtonGrid(minimumItemWidth: 230) {
-            modeSelector
-            if appState.quickMarkerMode == .interval {
-                intervalActionSelector
-            }
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 16) { selectors }
+            VStack(alignment: .leading, spacing: 10) { selectors }
         }
         .disabled(isSubmitting)
         .accessibilityIdentifier("quickMarker.captureControls")
+    }
+
+    @ViewBuilder private var selectors: some View {
+        modeSelector.fixedSize()
+        if appState.quickMarkerMode == .interval {
+            intervalActionSelector
+        }
     }
 
     @ViewBuilder
@@ -295,38 +300,13 @@ struct QuickMarkerEntryView: View {
     }
 
     private var modeSelector: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label {
-                Text(L("quick_marker.capture.mode_label"))
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-            } icon: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-            }
-
-            Picker(L("quick_marker.capture.mode_label"), selection: quickMarkerModeSelection) {
-                Text(L("quick_marker.mode.point")).tag(QuickMarkerMode.point)
-                Text(L("quick_marker.mode.interval")).tag(QuickMarkerMode.interval)
-            }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-            .tint(DesignSystem.Colors.accentSkyBlue)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityIdentifier("quickMarker.mode")
+        Picker(L("quick_marker.capture.mode_label"), selection: quickMarkerModeSelection) {
+            Text(L("quick_marker.mode.point")).tag(QuickMarkerMode.point)
+            Text(L("quick_marker.mode.interval")).tag(QuickMarkerMode.interval)
         }
-        .padding(.horizontal, DesignSystem.Spacing.sm)
-        .padding(.vertical, 7)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .fill(DesignSystem.Colors.cardBackground.opacity(0.72))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .stroke(DesignSystem.Colors.separator.opacity(0.30), lineWidth: 1)
-        )
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier("quickMarker.mode")
     }
 
     private var quickMarkerModeSelection: Binding<QuickMarkerMode> {
@@ -342,17 +322,7 @@ struct QuickMarkerEntryView: View {
     }
 
     private var intervalActionSelector: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label {
-                Text(L("quick_marker.capture.action_label"))
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-            } icon: {
-                Image(systemName: "arrow.triangle.2.circlepath")
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-            }
-
+        VStack(alignment: .leading, spacing: 5) {
             Picker(L("quick_marker.capture.action_label"), selection: quickMarkerActionSelection) {
                 ForEach(QuickMarkerAction.allCases) { action in
                     Text(L(actionTitleKey(for: action))).tag(action)
@@ -360,27 +330,13 @@ struct QuickMarkerEntryView: View {
             }
             .labelsHidden()
             .pickerStyle(.segmented)
-            .tint(DesignSystem.Colors.accentSkyBlue)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize()
             .accessibilityIdentifier("quickMarker.intervalAction")
-
             Text(L(intervalActionHintKey))
-                .font(.caption2)
-                .foregroundColor(DesignSystem.Colors.secondaryText)
-                .lineLimit(2)
+                .font(DesignSystem.Typography.caption)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, DesignSystem.Spacing.sm)
-        .padding(.vertical, 7)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .fill(DesignSystem.Colors.cardBackground.opacity(0.72))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .stroke(DesignSystem.Colors.separator.opacity(0.30), lineWidth: 1)
-        )
     }
 
     private var quickMarkerActionSelection: Binding<QuickMarkerAction> {
@@ -396,59 +352,41 @@ struct QuickMarkerEntryView: View {
     }
 
     private var captureComposer: some View {
-        RowSurface(tone: modeTone, isHovering: false) {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                captureComposerHeader
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(L(capturePromptKey))
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(DesignSystem.Colors.secondaryText)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    captureInputBox
-
-                    Text(L(captureHintKey))
-                        .font(.caption2)
-                        .foregroundColor(DesignSystem.Colors.secondaryText)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 10) {
+            Text(L(capturePromptKey))
+                .font(DesignSystem.Typography.sectionHeader)
+                .foregroundStyle(DesignSystem.Colors.primaryText)
+                .help(L(modeDetailKey))
+                .accessibilityHint(L(modeDetailKey))
+                .accessibilityIdentifier("quickMarker.composerHeader")
+            VStack(alignment: .leading, spacing: 12) {
+                captureTextInputRow
+                    .frame(minHeight: 46, alignment: .top)
+                HStack(alignment: .center, spacing: 12) {
+                    captureIntentPreview
+                    Spacer(minLength: 0)
+                    captureSubmitButton
                 }
+            }
+            .padding(14)
+            .background(DesignSystem.Colors.inset, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(isFocused ? DesignSystem.Colors.accentSkyBlue : DesignSystem.Colors.hairline,
+                                  lineWidth: isFocused ? 1.5 : 1)
+                    .allowsHitTesting(false)
             }
         }
     }
 
-    private var captureInputBox: some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-            captureTextInputRow
-            captureIntentPreview
-            captureSubmitButton
-        }
-        .padding(.horizontal, DesignSystem.Spacing.md)
-        .padding(.vertical, 9)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .fill(Color(nsColor: .textBackgroundColor))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .stroke(modeTone.color.opacity(0.28), lineWidth: 1)
-        )
-    }
-
     private var captureTextInputRow: some View {
         HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
-            Image(systemName: inputIconName)
-                .font(.subheadline.weight(.semibold))
-                .foregroundColor(modeTone.color)
-                .frame(width: 18)
-                .padding(.top, 2)
-
             TextField(L(inputPlaceholderKey), text: $markerText, axis: .vertical)
                 .textFieldStyle(.plain)
-                .font(DesignSystem.Typography.body)
-                .lineLimit(1...4)
+                .font(.system(size: 15))
+                .lineLimit(2...4)
+                .accessibilityLabel(L(capturePromptKey))
+                .accessibilityHint(L(captureHintKey))
                 .focused($isFocused)
                 .disabled(isSubmitting)
                 .onSubmit { submit() }
@@ -463,39 +401,13 @@ struct QuickMarkerEntryView: View {
     }
 
     private var captureIntentPreview: some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.xs) {
-            Image(systemName: intentPreviewIconName)
-                .font(.caption.weight(.semibold))
-                .foregroundColor(modeTone.color)
-                .frame(width: 14)
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text(L(intentPreviewTitleKey))
-                    .font(.caption2.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Text(L(intentPreviewDetailKey))
-                    .font(.caption2)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, DesignSystem.Spacing.xs)
-        .padding(.vertical, 5)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
-                .fill(modeTone.color.opacity(0.06))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
-                .stroke(modeTone.color.opacity(0.14), lineWidth: 1)
-        )
-        .accessibilityIdentifier("quickMarker.intentPreview")
+        Label(L(intentPreviewTitleKey), systemImage: intentPreviewIconName)
+            .font(DesignSystem.Typography.caption)
+            .foregroundStyle(DesignSystem.Colors.secondaryText)
+            .fixedSize(horizontal: false, vertical: true)
+            .help(L(intentPreviewDetailKey))
+            .accessibilityHint(L(intentPreviewDetailKey))
+            .accessibilityIdentifier("quickMarker.intentPreview")
     }
 
     private var captureSubmitButton: some View {
@@ -508,7 +420,7 @@ struct QuickMarkerEntryView: View {
         .controlSize(.regular)
         .tint(submitButtonTone.color)
         .disabled(isSubmitting || trimmedMarkerText.isEmpty)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize()
         .accessibilityIdentifier("quickMarker.submit")
     }
 
@@ -526,7 +438,6 @@ struct QuickMarkerEntryView: View {
             } icon: {
                 Image(systemName: submitButtonIconName)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -548,33 +459,6 @@ struct QuickMarkerEntryView: View {
         .help(L("quick_marker.action.clear_input"))
         .accessibilityLabel(L("quick_marker.action.clear_input"))
         .accessibilityIdentifier("quickMarker.clearText")
-    }
-
-    private var captureComposerHeader: some View {
-        captureComposerHeaderCopy
-        .accessibilityIdentifier("quickMarker.composerHeader")
-    }
-
-    private var captureComposerHeaderCopy: some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-            IconWell(systemImage: modeIconName, tone: modeTone)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(L(modeHeadlineKey))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Text(L(modeDetailKey))
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
@@ -767,40 +651,17 @@ struct QuickMarkerEntryView: View {
             recentMarkersHeader
 
             if suggestions.isEmpty {
-                HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
-                    Image(systemName: "tray")
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(DesignSystem.Colors.secondaryText)
-                        .frame(width: 16)
-                        .padding(.top, 1)
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L("quick_marker.recent_empty_title"))
-                            .font(.caption.weight(.semibold))
-                            .foregroundColor(DesignSystem.Colors.primaryText)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-
-                        Text(L("quick_marker.recent_empty_detail"))
-                            .font(.caption2)
-                            .foregroundColor(DesignSystem.Colors.secondaryText)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-
-                    }
-
-                    Spacer(minLength: 0)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L("quick_marker.recent_empty_title"))
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(DesignSystem.Colors.primaryText)
+                    Text(L("quick_marker.recent_empty_detail"))
+                        .font(DesignSystem.Typography.caption)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.horizontal, DesignSystem.Spacing.sm)
-                .padding(.vertical, 7)
-                .background(
-                    RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
-                        .fill(DesignSystem.Colors.cardBackground.opacity(0.70))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
-                        .stroke(DesignSystem.Colors.separator.opacity(0.32), lineWidth: 1)
-                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 4)
                 .accessibilityIdentifier("quickMarker.recentEmpty")
             } else {
                 LazyVGrid(
@@ -818,18 +679,14 @@ struct QuickMarkerEntryView: View {
     }
 
     private var recentMarkersHeader: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
-                Image(systemName: "clock.arrow.circlepath")
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                Text(L("quick_marker.recent"))
-                    .font(DesignSystem.Typography.caption.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
+        HStack {
+            Text(L("quick_marker.recent"))
+                .font(DesignSystem.Typography.sectionHeader)
+            if !suggestions.isEmpty {
+                Text(L("quick_marker.recent_detail"))
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
             }
-
-            Text(L("quick_marker.recent_detail"))
-                .font(.caption2)
-                .foregroundColor(DesignSystem.Colors.secondaryText)
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("quickMarker.recentHeader")
@@ -885,7 +742,7 @@ struct QuickMarkerEntryView: View {
     @ViewBuilder
     private var quickStarterSection: some View {
         let prompts = starterPrompts
-        let columns = [GridItem(.adaptive(minimum: 176), spacing: DesignSystem.Spacing.sm)]
+        let columns = [GridItem(.adaptive(minimum: 132), spacing: DesignSystem.Spacing.sm)]
         if !prompts.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 quickStarterHeader(promptCount: prompts.count)
@@ -907,89 +764,53 @@ struct QuickMarkerEntryView: View {
 
                 Spacer(minLength: DesignSystem.Spacing.xs)
 
-                quickStarterCountPill(promptCount)
+                quickStarterCount(promptCount)
             }
 
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
                 quickStarterHeaderLabel
-                quickStarterCountPill(promptCount)
+                quickStarterCount(promptCount)
             }
         }
         .accessibilityIdentifier("quickMarker.startersHeader")
     }
 
     private var quickStarterHeaderLabel: some View {
-        Label {
-            Text(L("quick_marker.starters.title"))
-                .font(DesignSystem.Typography.caption.weight(.semibold))
-                .foregroundColor(DesignSystem.Colors.primaryText)
-                .lineLimit(1)
-        } icon: {
-            Image(systemName: "lightbulb")
-                .font(.caption.weight(.semibold))
-                .foregroundColor(DesignSystem.Colors.secondaryText)
-        }
-        .labelStyle(.titleAndIcon)
+        Text(L("quick_marker.starters.title"))
+            .font(DesignSystem.Typography.sectionHeader)
+            .foregroundStyle(DesignSystem.Colors.primaryText)
     }
 
-    private func quickStarterCountPill(_ promptCount: Int) -> some View {
-        StatusPill(
-            String(format: L("quick_marker.starters.count"), promptCount),
-            systemImage: "square.grid.2x2",
-            tone: modeTone
-        )
-        .fixedSize(horizontal: true, vertical: false)
-        .accessibilityIdentifier("quickMarker.starters.count")
+    private func quickStarterCount(_ promptCount: Int) -> some View {
+        Text(String(format: L("quick_marker.starters.count"), promptCount))
+            .font(DesignSystem.Typography.caption)
+            .foregroundStyle(DesignSystem.Colors.secondaryText)
+            .fixedSize()
+            .accessibilityIdentifier("quickMarker.starters.count")
     }
 
     private func starterPromptButton(_ starter: StarterPrompt) -> some View {
-        let tone = starterTone(for: starter)
-
-        return Button {
+        Button {
             applyStarter(starter)
         } label: {
-            HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
-                        .fill(tone.color.opacity(0.10))
-
-                    Image(systemName: starter.systemImage)
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(tone.color)
-                }
-                .frame(width: 24, height: 24)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L(starter.titleKey))
-                        .font(DesignSystem.Typography.caption.weight(.semibold))
-                        .foregroundColor(DesignSystem.Colors.primaryText)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Text(L(starter.detailKey))
-                        .font(.caption2)
-                        .foregroundColor(DesignSystem.Colors.secondaryText)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Spacer(minLength: 0)
+            HStack(spacing: 7) {
+                Image(systemName: starter.systemImage)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(starterTone(for: starter).color)
+                    .frame(width: 16)
+                Text(L(starter.titleKey))
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(DesignSystem.Colors.primaryText)
+                    .lineLimit(1).minimumScaleFactor(0.86)
             }
-            .padding(.horizontal, DesignSystem.Spacing.sm)
-            .padding(.vertical, 7)
-            .frame(maxWidth: .infinity, minHeight: 64, alignment: .topLeading)
-            .background(
-                RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                    .fill(DesignSystem.Colors.cardBackground.opacity(0.78))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                    .stroke(tone.color.opacity(0.20), lineWidth: 1)
-            )
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+            .background(DesignSystem.Colors.inset, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
-        .buttonStyle(.plain)
-        .contentShape(RoundedRectangle(cornerRadius: DesignSystem.Radius.md))
+        .buttonStyle(SubtleButtonStyle())
         .disabled(isSubmitting)
+        .help(L(starter.detailKey))
+        .accessibilityHint(L(starter.detailKey))
         .accessibilityIdentifier("quickMarker.starter.\(starter.id)")
     }
 
@@ -1348,33 +1169,6 @@ struct QuickMarkerEntryView: View {
             return .info
         case .interval:
             return openSpan == nil ? .success : .warning
-        }
-    }
-
-    private var modeIconName: String {
-        switch appState.quickMarkerMode {
-        case .point:
-            return "note.text"
-        case .interval:
-            return openSpan == nil ? "timer" : "timer.circle.fill"
-        }
-    }
-
-    private var inputIconName: String {
-        switch appState.quickMarkerMode {
-        case .point:
-            return "pin"
-        case .interval:
-            return "timer"
-        }
-    }
-
-    private var modeHeadlineKey: String {
-        switch appState.quickMarkerMode {
-        case .point:
-            return "quick_marker.guidance.point_title"
-        case .interval:
-            return openSpan == nil ? "quick_marker.guidance.interval_title" : "quick_marker.guidance.interval_running_title"
         }
     }
 

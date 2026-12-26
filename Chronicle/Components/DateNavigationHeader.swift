@@ -22,58 +22,39 @@ struct DateNavigationHeader: View {
     var onRefresh: (() -> Void)? = nil
 
     var body: some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 280), spacing: DesignSystem.Spacing.md, alignment: .leading)],
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.sm
-        ) {
-            titleBlock
-            dateControls
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var titleBlock: some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
-            titleStatusRow
-
-            Text(displaySubtitle)
-                .font(DesignSystem.Typography.caption)
-                .foregroundColor(DesignSystem.Colors.secondaryText)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-    }
-
-    private var titleStatusRow: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: DesignSystem.Spacing.sm) {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
                 titleText
-
-                dateStatusPill
-
-                if isLoading {
-                    loadingIndicator
-                }
-
+                Spacer(minLength: 8)
+                if isLoading { loadingIndicator }
+                if availableRangeModes.count > 1 { rangePicker }
                 refreshButton
             }
 
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
-                titleText
-
-                HStack(alignment: .center, spacing: DesignSystem.Spacing.xs) {
+            AdaptiveRow(leadingWidth: 246, spacing: 16) {
+                HStack(spacing: 9) {
+                    Text(displaySubtitle)
+                        .font(.body.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(DesignSystem.Colors.primaryText)
+                        .accessibilityValue(rangeModeText)
+                        .accessibilityIdentifier("\(accessibilityPrefix).rangeContext.status")
                     dateStatusPill
-
-                    if isLoading {
-                        loadingIndicator
-                    }
-
-                    refreshButton
+                }
+                .help(L(rangeContextDetailKey))
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("\(accessibilityPrefix).rangeContext")
+                HStack(spacing: 6) {
+                    previousButton
+                    datePicker
+                    nextButton
+                    todayButton
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("\(accessibilityPrefix).dateControls")
     }
 
     @ViewBuilder
@@ -95,6 +76,7 @@ struct DateNavigationHeader: View {
     private var titleText: some View {
         Text(title)
             .font(DesignSystem.Typography.title)
+            .foregroundStyle(DesignSystem.Colors.primaryText)
             .accessibilityAddTraits(.isHeader)
             .lineLimit(2)
             .fixedSize(horizontal: false, vertical: true)
@@ -107,132 +89,10 @@ struct DateNavigationHeader: View {
     }
 
     private var loadingIndicator: some View {
-        HStack(spacing: 5) {
-            ProgressView()
-                .controlSize(.mini)
-
-            Text("date_navigation.status.refreshing")
-                .font(.caption2.weight(.semibold))
-                .foregroundColor(DesignSystem.Colors.accentSkyBlue)
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 4)
-        .background(
-            Capsule()
-                .fill(DesignSystem.Colors.accentSkyBlue.opacity(0.10))
-        )
-        .overlay(
-            Capsule()
-                .stroke(DesignSystem.Colors.accentSkyBlue.opacity(0.24), lineWidth: 1)
-        )
-        .fixedSize(horizontal: true, vertical: false)
-        .accessibilityLabel(L("date_navigation.status.refreshing"))
-        .accessibilityIdentifier("\(accessibilityPrefix).refreshing")
-    }
-
-    private var dateControls: some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
-            dateControlRow
-
-            if availableRangeModes.count > 1 {
-                rangeControl
-            }
-
-            rangeContextStrip
-        }
-        .padding(.horizontal, DesignSystem.Spacing.sm)
-        .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .fill(DesignSystem.Colors.cardBackground.opacity(0.76))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .stroke(DesignSystem.Colors.separator.opacity(0.34), lineWidth: 1)
-        )
-        .shadow(color: Color.black.opacity(0.025), radius: 4, x: 0, y: 1)
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("\(accessibilityPrefix).dateControls")
-    }
-
-    private var rangeContextStrip: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
-                rangeContextCopy
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                StatusPill(rangeModeText, systemImage: "calendar.badge.clock", tone: dateStatusTone)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .accessibilityIdentifier("\(accessibilityPrefix).rangeContext.status")
-            }
-
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
-                rangeContextCopy
-
-                StatusPill(rangeModeText, systemImage: "calendar.badge.clock", tone: dateStatusTone)
-                    .accessibilityIdentifier("\(accessibilityPrefix).rangeContext.status")
-            }
-        }
-        .padding(.horizontal, DesignSystem.Spacing.sm)
-        .padding(.vertical, 7)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
-                .fill(dateStatusTone.color.opacity(0.07))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
-                .stroke(dateStatusTone.color.opacity(0.18), lineWidth: 1)
-        )
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("\(accessibilityPrefix).rangeContext")
-    }
-
-    private var rangeContextCopy: some View {
-        Label {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(displaySubtitle)
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Text(LocalizedStringKey(rangeContextDetailKey))
-                    .font(.caption2)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        } icon: {
-            Image(systemName: dateStatusIconName)
-                .font(.caption.weight(.semibold))
-                .foregroundColor(dateStatusTone.color)
-                .frame(width: 16)
-        }
-        .labelStyle(.titleAndIcon)
-    }
-
-    private var dateControlRow: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: DesignSystem.Spacing.sm) {
-                previousButton
-                datePicker
-                nextButton
-                todayButton
-            }
-
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
-                HStack(alignment: .center, spacing: DesignSystem.Spacing.sm) {
-                    previousButton
-                    datePicker
-                    nextButton
-                }
-
-                todayButton
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
+        ProgressView()
+            .controlSize(.mini)
+            .accessibilityLabel(L("date_navigation.status.refreshing"))
+            .accessibilityIdentifier("\(accessibilityPrefix).refreshing")
     }
 
     private var previousButton: some View {
@@ -260,7 +120,7 @@ struct DateNavigationHeader: View {
         .accessibilityIdentifier("\(accessibilityPrefix).next")
     }
 
-    // AppKit can echo a selection while ViewThatFits updates its alternate controls.
+    // AppKit can echo a selection while SwiftUI updates its controls.
     // Only publish actual user changes, after the current SwiftUI update has finished.
     private var daySelection: Binding<Date> {
         Binding(get: { selectedDate }, set: { day in
@@ -309,39 +169,6 @@ struct DateNavigationHeader: View {
         .accessibilityIdentifier("\(accessibilityPrefix).today")
     }
 
-    private var rangeControl: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: DesignSystem.Spacing.sm) {
-                rangeControlIcon
-                rangePicker
-            }
-
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
-                HStack(spacing: DesignSystem.Spacing.xs) {
-                    rangeControlIcon
-
-                    Text("date_navigation.range")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundColor(DesignSystem.Colors.secondaryText)
-                        .lineLimit(1)
-                }
-
-                rangePicker
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .help(L("date_navigation.range_help"))
-        .accessibilityElement(children: .contain)
-    }
-
-    private var rangeControlIcon: some View {
-        Image(systemName: "calendar.badge.clock")
-            .font(.caption.weight(.semibold))
-            .foregroundColor(DesignSystem.Colors.secondaryText)
-            .frame(width: 18)
-            .accessibilityHidden(true)
-    }
-
     private var rangePicker: some View {
         Picker("date_navigation.range", selection: rangeSelection) {
             ForEach(availableRangeModes) { range in
@@ -349,13 +176,11 @@ struct DateNavigationHeader: View {
             }
         }
         .pickerStyle(.segmented)
+        .labelsHidden()
         .controlSize(.small)
-        .frame(minWidth: min(rangeControlWidth, 150), idealWidth: rangeControlWidth, maxWidth: .infinity, alignment: .leading)
+        .fixedSize()
+        .help(L("date_navigation.range_help"))
         .accessibilityIdentifier("\(accessibilityPrefix).range")
-    }
-
-    private var rangeControlWidth: CGFloat {
-        min(300, max(150, CGFloat(availableRangeModes.count) * 70))
     }
 
     private var rangeModeText: String {

@@ -74,7 +74,7 @@ struct ReviewRevisionSheet: View {
                 .padding(DesignSystem.Spacing.lg)
         }
         .frame(minWidth: 760, idealWidth: 860, minHeight: 620, idealHeight: 760)
-        .background(DesignSystem.Colors.background)
+        .background(DesignSystem.Colors.paper)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("reviewRevision.sheet")
         .interactiveDismissDisabled(isCommitting)
@@ -99,12 +99,12 @@ struct ReviewRevisionSheet: View {
         HStack(alignment: .top, spacing: DesignSystem.Spacing.lg) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("review_revision.title")
-                    .font(.title2.bold())
+                    .font(DesignSystem.Typography.title)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("reviewRevision.heading")
                 Text("review_revision.subtitle")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .font(.body)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
             }
             Spacer()
             if let snapshot = preview?.baseSnapshot {
@@ -112,8 +112,8 @@ struct ReviewRevisionSheet: View {
                     Text(Self.rangeText(snapshot, locale: locale))
                         .font(.callout.weight(.medium))
                     Text(String(format: L("review_revision.snapshot_id"), snapshot.id))
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
+                        .font(DesignSystem.Typography.caption.monospaced())
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
                 }
             }
         }
@@ -123,8 +123,8 @@ struct ReviewRevisionSheet: View {
         ScrollView {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.lg) {
                 Label("review_revision.immutability", systemImage: "lock.doc")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .font(.body)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
                     .padding(DesignSystem.Spacing.md)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
@@ -170,16 +170,16 @@ struct ReviewRevisionSheet: View {
                                     ? "review_revision.context_notes.legacy"
                                     : "review_revision.context_notes.unchanged"
                             ))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(DesignSystem.Typography.caption)
+                            .foregroundStyle(DesignSystem.Colors.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
 
                             ForEach(preview.notes) { note in
                                 HStack(alignment: .firstTextBaseline, spacing: DesignSystem.Spacing.md) {
                                     Image(systemName: note.kind == .point ? "note.text" : "timer")
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(DesignSystem.Colors.secondaryText)
                                     Text(note.text)
-                                        .font(.callout)
+                                        .font(.body)
                                         .textSelection(.enabled)
                                     Spacer()
                                 }
@@ -198,8 +198,8 @@ struct ReviewRevisionSheet: View {
                             .font(.headline)
                         Spacer()
                         Text(String(format: L("review_revision.block_count"), blocks.count))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(DesignSystem.Typography.caption)
+                            .foregroundStyle(DesignSystem.Colors.secondaryText)
                     }
 
                     ForEach(Array(blocks.indices), id: \.self) { index in
@@ -215,7 +215,7 @@ struct ReviewRevisionSheet: View {
 
                 if let validationMessage {
                     Label(validationMessage, systemImage: "exclamationmark.triangle")
-                        .font(.caption)
+                        .font(DesignSystem.Typography.caption)
                         .foregroundStyle(.red)
                         .accessibilityIdentifier("reviewRevision.validation")
                 }
@@ -230,8 +230,8 @@ struct ReviewRevisionSheet: View {
     private var footer: some View {
         HStack {
             Text("review_revision.footer")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(DesignSystem.Typography.caption)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
             Spacer()
             Button("actions.cancel") { dismiss() }
                 .disabled(isCommitting)
@@ -508,14 +508,14 @@ private struct ReviewRevisionBlockEditor: View {
                     )
                     Spacer()
                     Text(Self.durationText(block.duration))
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .font(DesignSystem.Typography.caption.monospacedDigit())
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
                 }
 
                 HStack {
                     Text(String(format: L("review_revision.sources"), block.sourceSnapshotBlockIDs.count))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(DesignSystem.Typography.caption)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
                     Spacer()
                     Button(action: onSplit) {
                         Label("pending_review.split.action", systemImage: "scissors")
@@ -558,11 +558,11 @@ private struct ReviewRevisionSplitSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.lg) {
             Text("review_revision.split.title")
-                .font(.title2.bold())
+                .font(DesignSystem.Typography.title)
                 .accessibilityIdentifier("reviewRevision.split.heading")
             Text(String(format: L("review_revision.split.detail"), block.title))
-                .font(.callout)
-                .foregroundStyle(.secondary)
+                .font(.body)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
 
             DatePicker(
                 "pending_review.split.at",

@@ -49,33 +49,6 @@ struct DurationLabel: View {
     }
 }
 
-struct InspectTimeButton: ButtonStyle {
-    var tint = DesignSystem.Colors.accentSkyBlue
-
-    func makeBody(configuration: Configuration) -> some View {
-        HoverLabel(label: configuration.label, pressed: configuration.isPressed, tint: tint)
-    }
-
-    private struct HoverLabel: View {
-        let label: ButtonStyleConfiguration.Label
-        let pressed: Bool
-        let tint: Color
-        @State private var hovering = false
-
-        var body: some View {
-            label
-                .contentShape(Rectangle())
-                .background {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(tint.opacity(pressed ? 0.15 : hovering ? 0.085 : 0))
-                        .padding(.horizontal, -6)
-                        .padding(.vertical, -3)
-                }
-                .onHover { hovering = $0 }
-        }
-    }
-}
-
 /// The same filters back each displayed subtotal and its inspectable evidence.
 struct TimeBreakdown: View {
     let data: TimeEstimate
@@ -199,7 +172,7 @@ struct TimeBreakdown: View {
                 DurationLabel(seconds: seconds, size: leading ? 51 : 26, compact: !leading, color: .white, unitColor: .white.opacity(0.85))
             }
         }
-        .buttonStyle(InspectTimeButton(tint: .white))
+        .buttonStyle(SubtleButtonStyle(tint: .white))
         .accessibilityLabel("\(L(title)), \(text)")
         .accessibilityIdentifier(identifier)
     }
@@ -239,7 +212,7 @@ struct TimeBreakdown: View {
             .font(DesignSystem.Typography.caption).monospacedDigit()
             .lineLimit(1).minimumScaleFactor(0.75)
         }
-        .buttonStyle(InspectTimeButton())
+        .buttonStyle(SubtleButtonStyle())
         .fixedSize(horizontal: !stacked, vertical: true)
     }
 }

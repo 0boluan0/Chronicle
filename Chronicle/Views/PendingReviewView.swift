@@ -539,7 +539,7 @@ struct PendingReviewView: View {
             .frame(maxWidth: 980, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .top)
         }
-        .background(DesignSystem.Colors.background)
+        .background(DesignSystem.Colors.paper)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pendingReview.page")
         .onAppear {
@@ -675,64 +675,60 @@ struct PendingReviewView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-            HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("pending_review.title")
-                        .font(.largeTitle.bold())
-                    Text("pending_review.subtitle")
-                        .font(DesignSystem.Typography.body)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+            AdaptiveRow(leadingWidth: 245, alignTop: true) {
+                PageHeading(title: "pending_review.title", detail: "pending_review.subtitle")
+                HStack(spacing: 9) {
+                    Button {
+                        refreshProjection()
+                    } label: {
+                        Label("actions.refresh", systemImage: "arrow.clockwise")
+                            .labelStyle(.iconOnly)
+                    }
+                    .buttonStyle(.bordered)
+                    .help(L("actions.refresh"))
+                    .disabled(reviewEditingDisabled || hasUncommittedBlockEdits)
+                    .accessibilityIdentifier("pendingReview.refresh")
 
-                Spacer(minLength: DesignSystem.Spacing.md)
-
-                Button {
-                    refreshProjection()
-                } label: {
-                    Label("actions.refresh", systemImage: "arrow.clockwise")
+                    Button {
+                        presentManualBlockSheet()
+                    } label: {
+                        Label("pending_review.manual.add", systemImage: "plus")
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(
+                        reviewEditingDisabled
+                            || isRepairingPendingOverlap
+                            || hasUncommittedBlockEdits
+                    )
+                    .accessibilityIdentifier("pendingReview.addManualBlock")
                 }
-                .buttonStyle(.bordered)
-                .disabled(reviewEditingDisabled || hasUncommittedBlockEdits)
-                .accessibilityIdentifier("pendingReview.refresh")
-
-                Button {
-                    presentManualBlockSheet()
-                } label: {
-                    Label("pending_review.manual.add", systemImage: "plus")
-                }
-                .buttonStyle(.bordered)
-                .disabled(
-                    reviewEditingDisabled
-                        || isRepairingPendingOverlap
-                        || hasUncommittedBlockEdits
-                )
-                .accessibilityIdentifier("pendingReview.addManualBlock")
             }
 
             if let inbox, !inbox.isEmpty {
-                HStack(spacing: DesignSystem.Spacing.sm) {
-                    PendingReviewMetric(
-                        titleKey: "pending_review.metric.blocks",
+                SummaryGrid(minimum: 128) {
+                    MetricValueView(
+                        title: "pending_review.metric.blocks",
                         value: "\(inbox.blocks.count)",
-                        systemImage: "rectangle.stack"
+                        systemImage: "rectangle.stack", tone: .info
                     )
-                    PendingReviewMetric(
-                        titleKey: "pending_review.metric.notes",
+                    MetricValueView(
+                        title: "pending_review.metric.notes",
                         value: "\(inbox.notes.count)",
-                        systemImage: "note.text"
+                        systemImage: "note.text", tone: .info
                     )
-                    PendingReviewMetric(
-                        titleKey: "pending_review.metric.days",
+                    MetricValueView(
+                        title: "pending_review.metric.days",
                         value: "\(dayGroups.count)",
-                        systemImage: "calendar"
+                        systemImage: "calendar", tone: .info
                     )
-                    PendingReviewMetric(
-                        titleKey: "pending_review.metric.time",
+                    MetricValueView(
+                        title: "pending_review.metric.time",
                         value: Self.durationText(inbox.pendingSeconds),
-                        systemImage: "clock"
+                        systemImage: "clock", tone: .info
                     )
                 }
+                .padding(14)
+                .background(DesignSystem.Colors.inset, in: RoundedRectangle(cornerRadius: 12))
 
                 structuralEditToolbar
             }
@@ -786,8 +782,8 @@ struct PendingReviewView: View {
                     String(format: L("pending_review.selection.count"), selectedBlockIDs.count),
                     systemImage: "checkmark.circle"
                 )
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(DesignSystem.Typography.caption)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
 
                 Button {
                     presentMergeSheet()
@@ -818,8 +814,8 @@ struct PendingReviewView: View {
 
                 Spacer()
                 Text("pending_review.structure.hint")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
             }
 
             if !selectedBlockIDs.isEmpty {
@@ -831,8 +827,8 @@ struct PendingReviewView: View {
                     "pending_review.merge.selection_not_continuous",
                     systemImage: "exclamationmark.triangle"
                 )
-                .font(.caption)
-                .foregroundStyle(.orange)
+                .font(DesignSystem.Typography.caption)
+                .foregroundStyle(DesignSystem.Colors.caution)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("pendingReview.mergeSelectionError")
             }
@@ -857,8 +853,8 @@ struct PendingReviewView: View {
                         Text("pending_review.batch.title")
                             .font(.subheadline.weight(.semibold))
                         Text("pending_review.batch.detail")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(DesignSystem.Typography.caption)
+                            .foregroundStyle(DesignSystem.Colors.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -942,34 +938,33 @@ struct PendingReviewView: View {
             )
             .frame(maxWidth: .infinity, minHeight: 320)
         } else if let inbox, inbox.isEmpty {
-            ContentUnavailableView {
-                Label(
-                    LocalizedStringKey(emptyCaptureTitleKey),
-                    systemImage: emptyCaptureSystemImage
-                )
-            } description: {
-                Text(LocalizedStringKey(emptyCaptureDetailKey))
-            } actions: {
-                if emptyCaptureMode == .captureFailed {
-                    Button {
-                        AppWindowRouter.shared.open(.settings(.supportHealth))
-                    } label: {
-                        Label("popover.tracking.open_health", systemImage: "stethoscope")
+            VStack(spacing: 6) {
+                PagePlaceholder(title: LocalizedStringKey(emptyCaptureTitleKey),
+                                detail: LocalizedStringKey(emptyCaptureDetailKey),
+                                icon: emptyCaptureSystemImage,
+                                tone: emptyCaptureMode == .captureFailed ? .critical : emptyCaptureMode == .paused ? .warning : .info)
+                HStack(spacing: 12) {
+                    if emptyCaptureMode == .captureFailed {
+                        Button {
+                            AppWindowRouter.shared.open(.settings(.supportHealth))
+                        } label: {
+                            Label("popover.tracking.open_health", systemImage: "stethoscope")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(DesignSystem.StatusTone.critical.color)
+                        .accessibilityIdentifier("pendingReview.empty.openHealth")
+                    } else if emptyCaptureMode == .paused {
+                        Button {
+                            ActivityTracker.shared.requestTrackingPausedState(false)
+                        } label: {
+                            Label("menu.resume_tracking", systemImage: "play.fill")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("pendingReview.empty.resumeTracking")
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(DesignSystem.StatusTone.critical.color)
-                    .accessibilityIdentifier("pendingReview.empty.openHealth")
-                } else if emptyCaptureMode == .paused {
-                    Button {
-                        ActivityTracker.shared.requestTrackingPausedState(false)
-                    } label: {
-                        Label("menu.resume_tracking", systemImage: "play.fill")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier("pendingReview.empty.resumeTracking")
-                }
 
-                emptyManualAction
+                    emptyManualAction
+                }
             }
             .frame(maxWidth: .infinity, minHeight: 320)
         } else if inbox != nil {
@@ -1057,8 +1052,8 @@ struct PendingReviewView: View {
                             ? "pending_review.activity_waiting.retry_detail"
                             : "pending_review.activity_waiting.detail"
                     ))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(DesignSystem.Typography.caption)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: DesignSystem.Spacing.sm)
@@ -1086,14 +1081,15 @@ struct PendingReviewView: View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
             HStack(alignment: .firstTextBaseline) {
                 Text(group.title)
-                    .font(.title2.bold())
+                    .font(DesignSystem.Typography.panelTitle)
+                    .accessibilityAddTraits(.isHeader)
                 Text(String(format: L("pending_review.day.block_count"), group.blocks.count))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
                 Spacer()
                 Text(Self.durationText(group.blocks.reduce(0) { $0 + $1.durationSeconds }))
                     .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
             }
 
             ForEach(Array(group.blocks.enumerated()), id: \.element.id) { index, block in
@@ -1139,8 +1135,8 @@ struct PendingReviewView: View {
         SectionCard(title: "pending_review.notes.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
                 Text("pending_review.notes.detail")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
 
                 ForEach(notes) { note in
@@ -1167,8 +1163,8 @@ struct PendingReviewView: View {
                                     ))
                                     Text(Self.noteRangeText(note))
                                 }
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .font(DesignSystem.Typography.caption)
+                                .foregroundStyle(DesignSystem.Colors.secondaryText)
                             }
                             Spacer(minLength: DesignSystem.Spacing.sm)
                         }
@@ -1187,7 +1183,7 @@ struct PendingReviewView: View {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
                 Text("pending_review.complete.detail")
                     .font(DesignSystem.Typography.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
 
                 TextField("pending_review.complete.note_placeholder", text: $reviewNote, axis: .vertical)
                     .lineLimit(2...5)
@@ -1197,8 +1193,8 @@ struct PendingReviewView: View {
 
                 HStack {
                     Text("pending_review.complete.optional_hint")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(DesignSystem.Typography.caption)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
                     Spacer()
                     Button {
                         completeReview()
@@ -1218,8 +1214,8 @@ struct PendingReviewView: View {
 
                 if hasUncommittedBlockEdits {
                     Label("pending_review.complete.save_edits", systemImage: "square.and.arrow.down")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
+                        .font(DesignSystem.Typography.caption)
+                        .foregroundStyle(DesignSystem.Colors.caution)
                         .accessibilityIdentifier("pendingReview.complete.saveEdits")
                 }
 
@@ -1232,8 +1228,8 @@ struct PendingReviewView: View {
                         )
                         .font(.headline)
                         Text(LocalizedStringKey(recoveryDetailKey))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(DesignSystem.Typography.caption)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
 
                         if recoveryState == .refreshingChangedReview {
                             ProgressView()
@@ -2110,10 +2106,7 @@ struct PendingReviewView: View {
     }
 
     fileprivate static func durationText(_ seconds: Int64) -> String {
-        let hours = seconds / 3600
-        let minutes = (seconds % 3600) / 60
-        if hours > 0 { return String(format: L("duration.hours_minutes"), hours, minutes) }
-        return String(format: L("duration.minutes"), minutes)
+        TimeText.duration(seconds, compact: true)
     }
 
     private static func noteRangeText(_ note: ReviewInboxNote) -> String {
@@ -2125,35 +2118,10 @@ struct PendingReviewView: View {
             return formatter.string(from: start)
         }
         let formatter = AppLanguageManager.shared.makeDateIntervalFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
         return formatter.string(
             from: start,
             to: Date(timeIntervalSince1970: TimeInterval(endTime))
         )
-    }
-}
-
-private struct PendingReviewMetric: View {
-    let titleKey: LocalizedStringKey
-    let value: String
-    let systemImage: String
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: systemImage)
-                .foregroundStyle(DesignSystem.Colors.accentSkyBlue)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(value)
-                    .font(.headline.monospacedDigit())
-                Text(titleKey)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 9))
     }
 }
 
@@ -2176,13 +2144,13 @@ private struct PendingReviewGapRow: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "ellipsis")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
             Text(String(format: L("pending_review.gap.prompt"), PendingReviewView.durationText(seconds)))
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(DesignSystem.Typography.caption)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
             Spacer()
             Text("pending_review.gap.optional")
-                .font(.caption2)
+                .font(DesignSystem.Typography.caption)
                 .foregroundStyle(.tertiary)
         }
         .padding(.horizontal, DesignSystem.Spacing.md)
@@ -2246,113 +2214,116 @@ private struct PendingReviewBlockRow: View {
     var body: some View {
         SectionCard {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-                    Button(action: onToggleSelection) {
-                        Image(systemName: isSelectedForMerge ? "checkmark.circle.fill" : "circle")
-                            .font(.title3)
-                            .foregroundStyle(isSelectedForMerge ? DesignSystem.Colors.accentSkyBlue : Color.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(interactionDisabled || isOverlapRecoveryMode)
-                    .help(L(isSelectedForMerge ? "pending_review.selection.remove" : "pending_review.selection.add"))
-                    .accessibilityLabel(L(isSelectedForMerge ? "pending_review.selection.remove" : "pending_review.selection.add"))
-                    .accessibilityIdentifier("workBlock.\(block.id).select")
+                AdaptiveRow(leadingWidth: 340, spacing: 15, alignTop: true) {
+                    HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
+                        Button(action: onToggleSelection) {
+                            Image(systemName: isSelectedForMerge ? "checkmark.circle.fill" : "circle")
+                                .font(.title3)
+                                .foregroundStyle(isSelectedForMerge ? DesignSystem.Colors.accentSkyBlue : Color.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(interactionDisabled || isOverlapRecoveryMode)
+                        .help(L(isSelectedForMerge ? "pending_review.selection.remove" : "pending_review.selection.add"))
+                        .accessibilityLabel(L(isSelectedForMerge ? "pending_review.selection.remove" : "pending_review.selection.add"))
+                        .accessibilityIdentifier("workBlock.\(block.id).select")
 
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(Self.timeRange(block))
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                        Text(Self.durationText(block.durationSeconds))
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.tertiary)
-                    }
-                    .frame(width: 118, alignment: .leading)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(Self.timeRange(block))
+                                .font(DesignSystem.Typography.smallLabel.monospacedDigit())
+                                .foregroundStyle(DesignSystem.Colors.primaryText)
+                            Text(Self.durationText(block.durationSeconds))
+                                .font(DesignSystem.Typography.caption.monospacedDigit())
+                                .foregroundStyle(DesignSystem.Colors.secondaryText)
+                        }
+                        .frame(width: 118, alignment: .leading)
 
-                    VStack(alignment: .leading, spacing: 8) {
-                        TextField("pending_review.block.title_placeholder", text: $title)
-                            .textFieldStyle(.roundedBorder)
-                            .disabled(isSaving || semanticEditingDisabled)
-                            .onSubmit { saveDraft() }
-                            .onChange(of: title) { _, _ in notifyDraftState() }
-                            .accessibilityIdentifier("workBlock.\(block.id).title")
+                        VStack(alignment: .leading, spacing: 8) {
+                            TextField("pending_review.block.title_placeholder", text: $title)
+                                .textFieldStyle(.roundedBorder)
+                                .disabled(isSaving || semanticEditingDisabled)
+                                .onSubmit { saveDraft() }
+                                .onChange(of: title) { _, _ in notifyDraftState() }
+                                .accessibilityIdentifier("workBlock.\(block.id).title")
 
-                        HStack(spacing: 8) {
-                            Label(
-                                block.source == .manual
-                                    ? L("pending_review.source.manual")
-                                    : L("pending_review.source.automatic"),
-                                systemImage: block.source == .manual ? "person.fill" : "sparkles"
-                            )
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            HStack(spacing: 8) {
+                                Label(
+                                    block.source == .manual
+                                        ? L("pending_review.source.manual")
+                                        : L("pending_review.source.automatic"),
+                                    systemImage: block.source == .manual ? "person.fill" : "sparkles"
+                                )
+                                .font(DesignSystem.Typography.caption)
+                                .foregroundStyle(DesignSystem.Colors.secondaryText)
 
-                            if let app = block.primaryAppName, !app.isEmpty {
-                                Text(app)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                if let app = block.primaryAppName, !app.isEmpty {
+                                    Text(app)
+                                        .font(DesignSystem.Typography.caption)
+                                        .foregroundStyle(DesignSystem.Colors.secondaryText)
+                                }
+
+                                if block.hasUserOverride {
+                                    Label("pending_review.block.edited", systemImage: "pencil")
+                                        .font(DesignSystem.Typography.caption)
+                                        .foregroundStyle(DesignSystem.Colors.secondaryText)
+                                }
                             }
-
-                            if block.hasUserOverride {
-                                Label("pending_review.block.edited", systemImage: "pencil")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                        }
+                    }
+                    HStack(spacing: 8) {
+                        Picker("pending_review.block.tag", selection: tagSelection) {
+                            Text("pending_review.block.no_tag").tag(nil as Int64?)
+                            ForEach(tags) { tag in
+                                Text(tag.name).tag(Optional(tag.id))
                             }
                         }
-                    }
+                        .frame(width: 170)
+                        .disabled(isSaving || semanticEditingDisabled)
+                        .accessibilityIdentifier("workBlock.\(block.id).tag")
 
-                    Picker("pending_review.block.tag", selection: tagSelection) {
-                        Text("pending_review.block.no_tag").tag(nil as Int64?)
-                        ForEach(tags) { tag in
-                            Text(tag.name).tag(Optional(tag.id))
+                        Button {
+                            saveDraft()
+                        } label: {
+                            if isSaving {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Image(systemName: "checkmark")
+                            }
                         }
-                    }
-                    .frame(width: 170)
-                    .disabled(isSaving || semanticEditingDisabled)
-                    .accessibilityIdentifier("workBlock.\(block.id).tag")
+                        .buttonStyle(.bordered)
+                        .disabled(isSaving || semanticEditingDisabled)
+                        .help(L("actions.save"))
+                        .accessibilityLabel(L("actions.save"))
+                        .accessibilityIdentifier("workBlock.\(block.id).save")
 
-                    Button {
-                        saveDraft()
-                    } label: {
-                        if isSaving {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Image(systemName: "checkmark")
+                        Button(action: onEditBoundary) {
+                            Image(systemName: "clock.arrow.2.circlepath")
                         }
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(isSaving || semanticEditingDisabled)
-                    .help(L("actions.save"))
-                    .accessibilityLabel(L("actions.save"))
-                    .accessibilityIdentifier("workBlock.\(block.id).save")
+                        .buttonStyle(.bordered)
+                        .disabled(
+                            isSaving
+                                || interactionDisabled
+                                || structuralActionsDisabled
+                                || (isOverlapRecoveryMode && !requiresBoundaryRepair)
+                        )
+                        .help(L("pending_review.boundary.action"))
+                        .accessibilityLabel(L("pending_review.boundary.action"))
+                        .accessibilityIdentifier("workBlock.\(block.id).boundary")
 
-                    Button(action: onEditBoundary) {
-                        Image(systemName: "clock.arrow.2.circlepath")
+                        Button(action: onSplit) {
+                            Image(systemName: "scissors")
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(
+                            block.durationSeconds < 2
+                                || isSaving
+                                || interactionDisabled
+                                || isOverlapRecoveryMode
+                                || structuralActionsDisabled
+                        )
+                        .help(L("pending_review.split.action"))
+                        .accessibilityLabel(L("pending_review.split.action"))
+                        .accessibilityIdentifier("workBlock.\(block.id).split")
                     }
-                    .buttonStyle(.bordered)
-                    .disabled(
-                        isSaving
-                            || interactionDisabled
-                            || structuralActionsDisabled
-                            || (isOverlapRecoveryMode && !requiresBoundaryRepair)
-                    )
-                    .help(L("pending_review.boundary.action"))
-                    .accessibilityLabel(L("pending_review.boundary.action"))
-                    .accessibilityIdentifier("workBlock.\(block.id).boundary")
-
-                    Button(action: onSplit) {
-                        Image(systemName: "scissors")
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(
-                        block.durationSeconds < 2
-                            || isSaving
-                            || interactionDisabled
-                            || isOverlapRecoveryMode
-                            || structuralActionsDisabled
-                    )
-                    .help(L("pending_review.split.action"))
-                    .accessibilityLabel(L("pending_review.split.action"))
-                    .accessibilityIdentifier("workBlock.\(block.id).split")
                 }
 
                 if requiresBoundaryRepair {
@@ -2360,8 +2331,8 @@ private struct PendingReviewBlockRow: View {
                         "pending_review.overlap_recovery.block",
                         systemImage: "arrow.left.and.right.circle"
                     )
-                    .font(.caption)
-                    .foregroundStyle(.orange)
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.caution)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("workBlock.\(block.id).overlapRecovery")
                 }
@@ -2373,8 +2344,8 @@ private struct PendingReviewBlockRow: View {
                     )
                 } else {
                     Label("pending_review.evidence.manual", systemImage: "person.crop.circle")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(DesignSystem.Typography.caption)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
                 }
             }
         }
@@ -2480,18 +2451,18 @@ private struct WorkBlockBoundarySheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.lg) {
             Text("pending_review.boundary.title")
-                .font(.title2.bold())
+                .font(DesignSystem.Typography.title)
             Text(String(format: L("pending_review.boundary.detail"), block.title))
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
 
             if block.hasClippedBoundary {
                 Label(
                     "pending_review.boundary.preview_clipped",
                     systemImage: "clock.badge.exclamationmark"
                 )
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(DesignSystem.Typography.caption)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -2500,8 +2471,8 @@ private struct WorkBlockBoundarySheet: View {
                     "pending_review.boundary.overlap_recovery",
                     systemImage: "exclamationmark.triangle"
                 )
-                .font(.caption)
-                .foregroundStyle(.orange)
+                .font(DesignSystem.Typography.caption)
+                .foregroundStyle(DesignSystem.Colors.caution)
                 .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -2520,8 +2491,8 @@ private struct WorkBlockBoundarySheet: View {
 
             if end <= start {
                 Label("pending_review.boundary.invalid", systemImage: "exclamationmark.triangle")
-                    .font(.caption)
-                    .foregroundStyle(.red)
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.danger)
             }
 
             if usesObservedTimes {
@@ -2529,8 +2500,8 @@ private struct WorkBlockBoundarySheet: View {
                     "pending_review.boundary.observed_selected",
                     systemImage: "checkmark.circle"
                 )
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(DesignSystem.Typography.caption)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             } else if block.hasBoundaryOverride,
                       !window.requiresRecovery,
@@ -2539,8 +2510,8 @@ private struct WorkBlockBoundarySheet: View {
                     "pending_review.boundary.observed_unavailable",
                     systemImage: "exclamationmark.triangle"
                 )
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(DesignSystem.Typography.caption)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -2670,10 +2641,10 @@ private struct SplitWorkBlockSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.lg) {
             Text("pending_review.split.title")
-                .font(.title2.bold())
+                .font(DesignSystem.Typography.title)
             Text(String(format: L("pending_review.split.detail"), block.title))
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
 
             DatePicker(
                 "pending_review.split.at",
@@ -2686,7 +2657,7 @@ private struct SplitWorkBlockSheet: View {
                 VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
                     Text(String(format: L("pending_review.split.precise"), timestampText(splitDate)))
                         .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
                     Slider(
                         value: Binding(
                             get: { splitDate.timeIntervalSince1970 },
@@ -2784,10 +2755,10 @@ private struct MergeWorkBlocksSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.lg) {
             Text("pending_review.merge.title")
-                .font(.title2.bold())
+                .font(DesignSystem.Typography.title)
             Text(String(format: L("pending_review.merge.detail"), blocks.count))
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
 
             TextField("pending_review.block.title_placeholder", text: $title)
                 .textFieldStyle(.roundedBorder)
@@ -2807,13 +2778,13 @@ private struct MergeWorkBlocksSheet: View {
                     "pending_review.merge.category.mixed",
                     systemImage: "tag.slash"
                 )
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(DesignSystem.Typography.caption)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
             }
 
             Text("pending_review.merge.safety")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(DesignSystem.Typography.caption)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
 
             ExportStatusLine(
                 status: status,
@@ -2884,21 +2855,21 @@ private struct WorkBlockEvidenceDisclosure: View {
                         .controlSize(.small)
                 } else if let errorText {
                     Text(errorText)
-                        .font(.caption)
-                        .foregroundStyle(.red)
+                        .font(DesignSystem.Typography.caption)
+                        .foregroundStyle(DesignSystem.Colors.danger)
                 } else {
                     ForEach(activities) { activity in
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
                             Text(Self.timeText(activity.startTime))
                                 .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(DesignSystem.Colors.secondaryText)
                                 .frame(width: 44, alignment: .leading)
                             Text(activity.appName)
                                 .font(.caption.weight(.medium))
                             if let title = Self.displayableTitle(activity.windowTitle) {
                                 Text(title)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .font(DesignSystem.Typography.caption)
+                                    .foregroundStyle(DesignSystem.Colors.secondaryText)
                                     .lineLimit(1)
                             }
                             Spacer()
@@ -2913,8 +2884,8 @@ private struct WorkBlockEvidenceDisclosure: View {
                 String(format: L("pending_review.evidence.count"), block.evidenceCount),
                 systemImage: "list.bullet.rectangle"
             )
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .font(DesignSystem.Typography.caption)
+            .foregroundStyle(DesignSystem.Colors.secondaryText)
         }
         .onChange(of: isExpanded) { _, expanded in
             if expanded, activities.isEmpty, !isLoading {
@@ -3037,12 +3008,14 @@ private struct ManualWorkBlockSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.lg) {
             Text("pending_review.manual.title")
-                .font(.title2.bold())
+                .font(DesignSystem.Typography.title)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("manualBlock.heading")
             Text("pending_review.manual.detail")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+                .font(.body)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
 
             TextField("pending_review.manual.title_placeholder", text: $title)
                 .textFieldStyle(.roundedBorder)
@@ -3063,26 +3036,26 @@ private struct ManualWorkBlockSheet: View {
 
             if end > Date() {
                 Label("pending_review.manual.future_invalid", systemImage: "exclamationmark.triangle")
-                    .font(.caption)
-                    .foregroundStyle(.red)
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.danger)
             } else if end <= start {
                 Label("pending_review.manual.range_invalid", systemImage: "exclamationmark.triangle")
-                    .font(.caption)
-                    .foregroundStyle(.red)
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.danger)
             } else if overlapsExistingBlock {
                 Label("pending_review.manual.overlap_invalid", systemImage: "exclamationmark.triangle")
-                    .font(.caption)
-                    .foregroundStyle(.red)
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.danger)
             }
 
             if earliestAllowed.map({ $0 > Date() }) == true {
                 Label("pending_review.manual.clock_invalid", systemImage: "clock.badge.exclamationmark")
-                    .font(.caption)
-                    .foregroundStyle(.red)
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.danger)
             } else if earliestAllowed != nil {
                 Label("pending_review.manual.after_checkpoint", systemImage: "clock.badge.checkmark")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
             }
 
             StatusBannerView(
@@ -3090,6 +3063,7 @@ private struct ManualWorkBlockSheet: View {
                 accessibilityIdentifier: "manualBlock.saveStatus"
             )
 
+            Divider()
             HStack {
                 Spacer()
                 Button("actions.cancel", action: onCancel)
@@ -3136,6 +3110,7 @@ private struct ManualWorkBlockSheet: View {
         }
         .padding(DesignSystem.Spacing.xl)
         .frame(width: 480)
+        .background(DesignSystem.Colors.paper)
         .onAppear { isTitleFocused = true }
     }
 

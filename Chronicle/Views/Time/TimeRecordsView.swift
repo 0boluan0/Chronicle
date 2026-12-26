@@ -57,8 +57,6 @@ struct TimeRecordsView: View {
         checkpoint = data.reviewCheckpoint
         title = filter.title
         formatter = AppLanguageManager.shared.makeDateIntervalFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
     }
 
     private var matches: [TimeSlice] {
