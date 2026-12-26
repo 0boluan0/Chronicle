@@ -112,28 +112,6 @@ struct RuntimePerformanceSnapshot: Equatable {
     var captureDeliveryFailureCount: Int {
         max(0, captureWriteFailureCount) + max(0, captureProjectionFailureCount)
     }
-
-    func replacingCaptureWriteFailureCount(_ count: Int) -> RuntimePerformanceSnapshot {
-        RuntimePerformanceSnapshot(
-            dbWriteBacklog: dbWriteBacklog,
-            dbWriteLastLatencyMs: dbWriteLastLatencyMs,
-            dbWriteAverageLatencyMs: dbWriteAverageLatencyMs,
-            dbWriteMaxLatencyMs: dbWriteMaxLatencyMs,
-            dbWriteSampleCount: dbWriteSampleCount,
-            captureWriteBacklog: captureWriteBacklog,
-            captureWriteLastLatencyMs: captureWriteLastLatencyMs,
-            captureWriteAverageLatencyMs: captureWriteAverageLatencyMs,
-            captureWriteMaxLatencyMs: captureWriteMaxLatencyMs,
-            captureWriteSampleCount: captureWriteSampleCount,
-            captureWriteFailureCount: max(0, count),
-            captureProjectionFailureCount: captureProjectionFailureCount,
-            aggregationBacklog: aggregationBacklog,
-            aggregationLastLatencyMs: aggregationLastLatencyMs,
-            aggregationAverageLatencyMs: aggregationAverageLatencyMs,
-            aggregationMaxLatencyMs: aggregationMaxLatencyMs,
-            aggregationSampleCount: aggregationSampleCount
-        )
-    }
 }
 
 /// One truthful presentation state shared by the status item and its popover.

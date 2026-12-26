@@ -519,7 +519,8 @@ final class ChronicleUITests: XCTestCase {
             language: surfaceLanguage,
             workspace: captureFailureWorkspace,
             resetState: true,
-            captureWriteFailureCount: 1
+            productionLikeRuntimeFixture: .automaticCaptureWriteFailure,
+            runtimeAnchorEpoch: Int64(Date().timeIntervalSince1970) - 180
         )
         app.launch()
 
@@ -538,6 +539,11 @@ final class ChronicleUITests: XCTestCase {
             ),
             "A failed capture write must never retain the green recording claim."
         )
+        let failureDatabase = captureFailureWorkspace.appSupportRoot.appendingPathComponent("activity.sqlite")
+        XCTAssertEqual(sqliteInteger(
+            database: failureDatabase,
+            query: "SELECT COUNT(*) FROM RawEvents WHERE bundle_id = 'com.chronicle.ui-fixture.editor';"
+        ), 0)
         let openCaptureHealth = app.buttons["popover.captureHealth"]
         XCTAssertTrue(openCaptureHealth.waitForExistence(timeout: 5))
         clickElement(openCaptureHealth, in: app)
@@ -3636,7 +3642,6 @@ final class ChronicleUITests: XCTestCase {
         useSystemPanels: Bool = false,
         archiveStartupFailure: Bool = false,
         archiveRecoveryNotice: Bool = false,
-        captureWriteFailureCount: Int = 0,
         productionLikeRuntimeFixture: ProductionLikeRuntimeFixture? = nil,
         runtimeAnchorEpoch: Int64? = nil,
         preDefaultsStartupFailure: Bool = false,
@@ -3671,9 +3676,6 @@ final class ChronicleUITests: XCTestCase {
         }
         if archiveRecoveryNotice {
             app.launchEnvironment["CHRONICLE_UI_TEST_ARCHIVE_RECOVERY_NOTICE"] = "1"
-        }
-        if captureWriteFailureCount > 0 {
-            app.launchEnvironment["CHRONICLE_UI_TEST_CAPTURE_WRITE_FAILURE_COUNT"] = "\(captureWriteFailureCount)"
         }
         if let productionLikeRuntimeFixture {
             precondition(

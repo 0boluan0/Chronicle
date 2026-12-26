@@ -567,16 +567,6 @@ enum AppRuntime {
     static let uiTestIdleSuppressionReason = isUITestMode
         ? environment["CHRONICLE_UI_TEST_IDLE_SUPPRESSION"]
         : nil
-    #if DEBUG
-    static let uiTestCaptureWriteFailureCount: Int = {
-        guard isUITestMode,
-              let rawValue = environment["CHRONICLE_UI_TEST_CAPTURE_WRITE_FAILURE_COUNT"],
-              let count = Int(rawValue) else {
-            return 0
-        }
-        return max(0, count)
-    }()
-    #endif
     nonisolated static let uiTestAppSupportDirectory = isUITestMode
         ? environment["CHRONICLE_UI_TEST_APP_SUPPORT_DIR"].map(URL.init(fileURLWithPath:))
         : nil

@@ -266,7 +266,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             _ = appState.presentArchiveRecoveryNotice(
                 transactionIDs: AppRuntime.uiTestArchiveRecoveryNoticeTransactionIDs
             )
-            applyUITestCaptureWriteFailureFixtureIfNeeded()
             applyUITestIdleSuppressionFixtureIfNeeded()
             updateDynamicStatusMenuItems()
             updateStatusItemAppearance()
@@ -290,15 +289,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         appState.recordIdleSuppressionReasons(
             appState.idleRuntime.status.activeSuppressionReasons
         )
-    }
-
-    private func applyUITestCaptureWriteFailureFixtureIfNeeded() {
-        #if DEBUG
-        let failureCount = AppRuntime.uiTestCaptureWriteFailureCount
-        guard failureCount > 0 else { return }
-        appState.runtimePerformance = appState.runtimePerformance
-            .replacingCaptureWriteFailureCount(failureCount)
-        #endif
     }
 
     func applicationShouldTerminate(

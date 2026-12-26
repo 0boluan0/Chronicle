@@ -5108,6 +5108,12 @@ final class ChronicleTests: XCTestCase {
         XCTAssertEqual(measured.captureWriteFailureCount, 1)
         XCTAssertGreaterThanOrEqual(measured.captureWriteLastLatencyMs, 0)
         XCTAssertEqual(measured.captureWriteBacklog, 0)
+
+        let aggregation = monitor.beginAggregation()
+        monitor.endAggregation(aggregation)
+        let afterRefresh = monitor.currentSnapshot()
+        XCTAssertEqual(afterRefresh.aggregationSampleCount, 1)
+        XCTAssertEqual(afterRefresh.captureDeliveryFailureCount, 1)
     }
 
     func testHealthCheckAugmentsRuntimePerformanceMetrics() {
@@ -5321,13 +5327,6 @@ final class ChronicleTests: XCTestCase {
             .setupRequired,
             "First-run consent remains the boundary before capture status is meaningful."
         )
-
-        XCTAssertEqual(
-            RuntimePerformanceSnapshot.zero
-                .replacingCaptureWriteFailureCount(-1)
-                .captureWriteFailureCount,
-            0
-        )
     }
 
     func testSuccessfulSessionProjectionDoesNotIncreaseCaptureFailureCount() {
@@ -5483,6 +5482,8 @@ final class ChronicleTests: XCTestCase {
             )
         }
 
+        XCTAssertEqual(snapshot(failureCount: -1).captureDeliveryFailureCount, 0)
+        XCTAssertEqual(snapshot(failureCount: -1, projectionFailureCount: 1).captureDeliveryFailureCount, 1)
         XCTAssertEqual(
             HealthCheckService.captureDeliveryHealthStatus(for: snapshot()),
             .notObserved

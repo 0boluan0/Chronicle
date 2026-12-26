@@ -2863,6 +2863,7 @@
 "menu.status.capture_failed" = "Capture save failed · Open App Health";
 "popover.tracking.capture_failed" = "Some activity was not saved";
 "popover.tracking.capture_failed_detail" = "At least one captured event could not be saved since Chronicle opened. Check App Health before relying on the timeline.";
+"popover.tracking.failure_action" = "Some activity was not saved. Open App Health";
 "popover.tracking.open_health" = "Open App Health";
 "archive.preparing.detail" = "Chronicle is opening the encrypted archive. Capture starts only after the archive is ready and Welcome is complete.";
 

@@ -2862,6 +2862,7 @@
 "menu.status.capture_failed" = "采集内容保存失败 · 打开应用健康";
 "popover.tracking.capture_failed" = "部分活动未能保存";
 "popover.tracking.capture_failed_detail" = "Chronicle 本次打开后至少有一条采集事件未能保存。请先检查应用健康，再依赖时间线。";
+"popover.tracking.failure_action" = "部分活动未能保存。打开应用健康";
 "popover.tracking.open_health" = "打开应用健康";
 "archive.preparing.detail" = "Chronicle 正在打开加密档案；档案就绪且欢迎设置完成后才会开始记录。";
 

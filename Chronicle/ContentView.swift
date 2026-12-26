@@ -235,9 +235,7 @@ struct ContentView: View {
                 }
                 .buttonStyle(.plain)
                 .help(L("popover.tracking.open_health"))
-                .accessibilityLabel(
-                    "\(trackingStatusText). \(L("popover.tracking.open_health"))"
-                )
+                .accessibilityLabel(L("popover.tracking.failure_action"))
                 .accessibilityIdentifier("popover.captureSaveFailure")
             } else {
                 StatusPill(
