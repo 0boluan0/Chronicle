@@ -192,6 +192,7 @@ required_files = %w[
   script/support/verify_clean_account_release_attestation.rb
   script/support/verify_release_dry_run_manifest.rb
   script/support/verify_clt_runtime_smoke_receipt.rb
+  script/support/verify_ui_target_log.rb
   script/support/verify_upgrade_drill_attestation.rb
   script/test_release_guards.sh
 ]

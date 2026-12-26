@@ -610,7 +610,8 @@ EOF
   fi
 
   echo "$validation_output"
-  validate_no_swiftui_publishing_warnings "$result_bundle"
+  validate_no_swiftui_publishing_warnings "$result_bundle" || return 1
+  /usr/bin/ruby "$ROOT_DIR/script/support/verify_ui_target_log.rb" "$result_bundle"
 }
 
 run_case() {

@@ -5,7 +5,7 @@ The 1.2 release uses GitHub-hosted tests and an owner-operated signing Mac. The 
 ## Verify the source
 
 1. Match the Xcode app version and build, README and release notes. Check the license, bundled third-party notices, language files and current test counts. A final note describes the release. Report the artifacts and test results separately.
-2. Check CI for the proposed source, including unit tests, CLI smoke, release guards and CSV analysis. Dispatch CI with `run_ui_smoke=true` and `ui_smoke_scope=full` on the release branch. Each language has its own disposable Mac. Keep UI tests off an active desktop.
+2. Check CI for the proposed source, including unit tests, CLI smoke, release guards and CSV analysis. Dispatch CI with `run_ui_smoke=true` and `ui_smoke_scope=full` on the release branch. Each language has its own disposable Mac. Each run checks the app process log for crashes, including failures during teardown or relaunch. Keep UI tests off an active desktop.
 3. Check the unsigned dry run. It uses synthetic data in a temporary home to build from the v1.0.5 tag, rehearse migration and prove rollback. It also runs Release Analyze, creates a universal DMG, verifies it, and rechecks the downloaded artifact in a separate job. This rehearsal does not use a live archive or claim independent clean-account acceptance.
 4. Fast-forward main only after reviewing the changes. Verify the tested commit and tag target, and make sure the candidate tree is clean. A tag push checks that the tag resolves to a commit on main. The optional protected workflow stages candidates only when explicitly configured.
 
