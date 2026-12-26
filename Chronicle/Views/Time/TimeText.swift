@@ -98,6 +98,15 @@ enum TimeText {
     }
 
     static func kind(_ kind: TimeKind) -> String { L("time.kind.\(kind.rawValue)") }
+
+    /// The bar alone can't tell VoiceOver how a mixed subject adds up.
+    static func subjectBreakdown(_ item: SubjectTotal) -> String {
+        let parts = TimeKind.allCases.compactMap { activity -> String? in
+            guard let seconds = item.byKind[activity], seconds > 0 else { return nil }
+            return "\(kind(activity)) \(duration(seconds))"
+        }
+        return parts.count > 1 ? parts.joined(separator: " · ") : ""
+    }
     static func reason(_ basis: EstimateBasis) -> String { L("time.basis.\(basis.rawValue)") }
 
     /// Deliberately accepts aggregate labels only. Never include raw titles, individual

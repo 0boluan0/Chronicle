@@ -144,11 +144,14 @@ struct TimeSubjectList: View {
     }
 
     private func subject(_ item: SubjectTotal, durationWidth: CGFloat) -> some View {
-        Button { open(item.subject) } label: {
+        let detail = TimeText.subjectBreakdown(item)
+        let help = [TimeText.subject(item.subject), detail].filter { !$0.isEmpty }.joined(separator: "\n")
+        return Button { open(item.subject) } label: {
             SubjectMeasure(item: item, total: data.invested, durationColumn: durationWidth)
         }
         .buttonStyle(SubtleButtonStyle())
-        .help(TimeText.subject(item.subject))
+        .help(Text(verbatim: help))
+        .accessibilityHint(Text(verbatim: detail))
         .accessibilityIdentifier("time.subject")
     }
 }
@@ -193,10 +196,12 @@ struct SubjectSeal: View {
     let subject: TimeSubject
     let kind: TimeKind
     var side: CGFloat = 30
+    var amounts: [TimeKind: Int64] = [:]
     @Environment(\.colorScheme) private var appearance
     @Environment(TimeEmphasis.self) private var emphasis: TimeEmphasis?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var ink: Color {
+    private func ink(_ kind: TimeKind) -> Color {
         if kind == .idle { return DesignSystem.Colors.primaryText }
         if appearance == .light && (kind == .other || kind == .light || kind == .leisure) {
             return DesignSystem.Colors.primaryText
@@ -205,12 +210,13 @@ struct SubjectSeal: View {
     }
 
     var body: some View {
-        let secondary = emphasis?.state(for: kind) == .secondary
+        let visible = emphasis == nil ? kind : emphasis?.visibleKind(primary: kind, amounts: amounts)
         Image(systemName: kind == .idle ? "moon" : SubjectSymbol.name(subject, primary: kind))
             .font(.system(size: side * 0.46, weight: .medium))
-            .foregroundStyle(secondary ? DesignSystem.Colors.secondaryText : ink)
+            .foregroundStyle(visible.map(ink) ?? DesignSystem.Colors.secondaryText)
             .frame(width: side, height: side)
-            .background(secondary ? DesignSystem.Colors.inset : kind.tint, in: Circle())
+            .background(visible?.tint ?? DesignSystem.Colors.inset, in: Circle())
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: visible)
             .accessibilityHidden(true)
     }
 }
@@ -234,7 +240,7 @@ struct SubjectMeasure: View {
     var body: some View {
         HStack(spacing: 11) {
             let dominant = TimeKind.allCases.max { item.byKind[$0, default: 0] < item.byKind[$1, default: 0] }
-            SubjectSeal(subject: item.subject, kind: dominant ?? .other)
+            SubjectSeal(subject: item.subject, kind: dominant ?? .other, amounts: item.byKind)
             VStack(alignment: .leading, spacing: 6) {
                 Text(TimeText.subject(item.subject))
                     .font(.system(size: 14, weight: .medium))

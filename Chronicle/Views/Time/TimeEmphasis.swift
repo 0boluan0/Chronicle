@@ -20,6 +20,15 @@ final class TimeEmphasis {
         return included ? .selected : .secondary
     }
 
+    /// A single course may include both lectures and practice. Its symbol
+    /// stays the same, but its color should follow the visible part of the bar.
+    func visibleKind(primary: TimeKind, amounts: [TimeKind: Int64]) -> TimeKind? {
+        guard state(for: primary) == .secondary else { return primary }
+        return TimeKind.allCases
+            .filter { amounts[$0, default: 0] > 0 && state(for: $0) == .selected }
+            .max { amounts[$0, default: 0] < amounts[$1, default: 0] }
+    }
+
     func set(_ filter: TimeRecordFilter, id: UUID, input: Input, active: Bool) {
         let source = active ? Source(id: id, filter: filter) : nil
         // A late exit from the previous row must not cancel the next one.
