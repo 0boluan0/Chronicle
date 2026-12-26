@@ -98,15 +98,15 @@
 "onboarding.v2.privacy.app_only.title" = "App activity only";
 "onboarding.v2.privacy.app_only.detail" = "Save the app name, identifier, activity type and time. Window titles stay private and no Accessibility permission is needed.";
 "onboarding.v2.recommended" = "Recommended";
-"onboarding.v2.privacy.titles.title" = "Include titles for selected apps";
-"onboarding.v2.privacy.titles.detail" = "Only apps you add here can have their titles read. macOS may ask for Accessibility permission when you add the first app.";
+"onboarding.v2.privacy.titles.title" = "Record window titles for selected apps";
+"onboarding.v2.privacy.titles.detail" = "Chronicle reads titles only when a selected app is in front. macOS may ask for Accessibility access when you add the first app.";
 "onboarding.v2.privacy.titles.add" = "Add App…";
 "onboarding.v2.privacy.titles.empty" = "No apps added. Window titles are off.";
 "onboarding.v2.privacy.titles.enable" = "Read titles from these apps";
 "onboarding.v2.privacy.titles.remove" = "Stop reading titles from %@";
 "onboarding.v2.privacy.titles.invalid_app" = "Choose an installed Mac app (.app).";
 "onboarding.v2.privacy.titles.storage.title" = "How to save new titles";
-"onboarding.v2.privacy.titles.storage.detail" = "Full titles help identify courses and may contain private details. Saving just a fingerprint or length hides names.";
+"onboarding.v2.privacy.titles.storage.detail" = "Full titles help identify courses and may contain personal details. Save only a fingerprint or length to omit title text from new records.";
 "onboarding.v2.privacy.no_screenshots" = "No screenshots";
 "onboarding.v2.privacy.no_indexing" = "No document indexing";
 "onboarding.v2.privacy.no_network" = "Works offline";
@@ -1277,7 +1277,7 @@
 "privacy.status.not_needed" = "Not needed";
 "privacy.status.no_apps_allowed" = "No apps";
 "privacy.capture.title" = "Window titles";
-"privacy.capture.heading" = "Record titles for selected apps";
+"privacy.capture.heading" = "Record window titles for selected apps";
 "privacy.capture.detail" = "Titles can help identify courses and projects. They may also include names or other personal details.";
 "privacy.capture.permission_warning" = "Allow Accessibility access in System Settings to read titles from the apps you selected.";
 "privacy.window_titles.allowed_count.one" = "%d app allowed";

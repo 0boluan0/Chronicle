@@ -98,15 +98,15 @@
 "onboarding.v2.privacy.app_only.title" = "只记录应用活动";
 "onboarding.v2.privacy.app_only.detail" = "保存应用名称、标识、活动类型和时间。不会读取窗口标题，无需辅助功能权限。";
 "onboarding.v2.recommended" = "推荐";
-"onboarding.v2.privacy.titles.title" = "为指定应用记录窗口标题";
-"onboarding.v2.privacy.titles.detail" = "只读取你添加的应用的窗口标题。首次添加时，macOS 可能会请求辅助功能权限。";
+"onboarding.v2.privacy.titles.title" = "记录所选应用的窗口标题";
+"onboarding.v2.privacy.titles.detail" = "仅在所选应用位于前台时读取标题。首次添加应用时，macOS 可能会请求辅助功能权限。";
 "onboarding.v2.privacy.titles.add" = "添加应用…";
 "onboarding.v2.privacy.titles.empty" = "还没添加应用。当前不读取窗口标题。";
 "onboarding.v2.privacy.titles.enable" = "读取这些应用的窗口标题";
 "onboarding.v2.privacy.titles.remove" = "停止读取 %@ 的窗口标题";
 "onboarding.v2.privacy.titles.invalid_app" = "没有识别出应用。请选择已安装的 .app 文件。";
 "onboarding.v2.privacy.titles.storage.title" = "如何保存新标题";
-"onboarding.v2.privacy.titles.storage.detail" = "完整标题有助于识别课程，也可能包含个人信息。只存指纹或长度会隐藏名称。";
+"onboarding.v2.privacy.titles.storage.detail" = "完整标题有助于识别课程，也可能包含个人信息。只存指纹或长度时，新记录里不会保留标题原文。";
 "onboarding.v2.privacy.no_screenshots" = "不截屏";
 "onboarding.v2.privacy.no_indexing" = "不索引文档内容";
 "onboarding.v2.privacy.no_network" = "离线可用";
@@ -1277,7 +1277,7 @@
 "privacy.status.not_needed" = "无需授权";
 "privacy.status.no_apps_allowed" = "未选应用";
 "privacy.capture.title" = "窗口标题";
-"privacy.capture.heading" = "记录所选应用的标题";
+"privacy.capture.heading" = "记录所选应用的窗口标题";
 "privacy.capture.detail" = "标题可以帮助区分课程和项目，也可能包含姓名或私人内容。";
 "privacy.capture.permission_warning" = "请在系统设置中允许 Chronicle 使用辅助功能，才能读取所选应用的标题。";
 "privacy.window_titles.allowed_count.one" = "已允许 %d 个应用";
