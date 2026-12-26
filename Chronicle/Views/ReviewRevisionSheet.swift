@@ -75,6 +75,7 @@ struct ReviewRevisionSheet: View {
         }
         .frame(minWidth: 760, idealWidth: 860, minHeight: 620, idealHeight: 760)
         .background(DesignSystem.Colors.background)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("reviewRevision.sheet")
         .interactiveDismissDisabled(isCommitting)
         .onAppear { load() }

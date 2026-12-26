@@ -68,6 +68,7 @@ struct ReviewRevisionHistorySheet: View {
         .frame(minWidth: 720, idealWidth: 820, minHeight: 520, idealHeight: 640)
         .background(DesignSystem.Colors.background)
         .onAppear { load() }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("reviewHistory.sheet")
     }
 
@@ -163,6 +164,7 @@ struct ReviewRevisionHistorySheet: View {
                 }
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("reviewHistory.snapshot.\(detail.snapshot.id)")
     }
 

@@ -548,6 +548,7 @@ struct GeneralPreferencesView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("preferences.advancedTracking")
     }
 
@@ -1589,6 +1590,8 @@ struct GeneralPreferencesView: View {
 
     private var idleSettingsSection: some View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
+            idleDecisionCard
+
             advancedToggleRow(
                 systemImage: "moon.zzz",
                 title: "preferences.advanced_tracking.idle.toggle",
@@ -1656,8 +1659,6 @@ struct GeneralPreferencesView: View {
 
                 idleAllowlistPanel
             }
-
-            idleDecisionCard
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -2241,6 +2242,7 @@ private struct IdleDecisionCard: View {
                 }
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("preferences.advancedTracking.idleLiveStatus")
     }
 

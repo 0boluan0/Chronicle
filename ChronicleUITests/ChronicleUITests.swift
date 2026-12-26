@@ -476,10 +476,11 @@ final class ChronicleUITests: XCTestCase {
             surfaceLabel(english: "Review Idle Settings", simplifiedChinese: "检查空闲设置")
         )
         clickElement(reviewIdleSettings, in: app)
-        XCTAssertTrue(
-            app.descendants(matching: .any)["preferences.advancedTracking.idleLiveStatus"]
-                .waitForExistence(timeout: 10)
-        )
+        let liveDecision = app.descendants(matching: .any)["preferences.advancedTracking.idleLiveStatus"]
+        XCTAssertTrue(liveDecision.waitForExistence(timeout: 10))
+        XCTAssertTrue(waitUntil(timeout: 5) {
+            app.scrollViews["preferences.page.scroll"].frame.intersects(liveDecision.frame)
+        }, "The menu bar explanation should lead directly to the current idle decision.")
         XCTAssertFalse(app.descendants(matching: .any)["popover.commandCenter"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["popover.positioning"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["popover.commandCenter.flow"].exists)
@@ -2114,7 +2115,20 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["reports.closeout.workspace"].exists)
 
         let dailyNotes = app.textViews["reports.daily.notes.text"]
-        XCTAssertTrue(scroll(reportsScroll, to: dailyNotes, attempts: 20, deltaY: 210))
+        XCTAssertTrue(dailyNotes.waitForExistence(timeout: 5))
+        // A macOS text view may report isHittable while its center is behind
+        // the fixed page header. Scroll in the gutter, outside nested editors.
+        let viewport = reportsScroll.frame.insetBy(dx: 1, dy: 16)
+        let gutter = reportsScroll.coordinate(withNormalizedOffset: CGVector(dx: 0.015, dy: 0.5))
+        func centerIsVisible() -> Bool {
+            let frame = dailyNotes.frame
+            return !frame.isEmpty && viewport.contains(CGPoint(x: frame.midX, y: frame.midY))
+        }
+        for _ in 0..<12 {
+            if centerIsVisible() { break }
+            gutter.scroll(byDeltaX: 0, deltaY: dailyNotes.frame.midY < viewport.midY ? 210 : -210)
+        }
+        XCTAssertTrue(centerIsVisible() && dailyNotes.isHittable, "Editor \(dailyNotes.frame) outside \(viewport)")
         replaceText("Unsaved report note", in: dailyNotes, app: app)
 
         selectReviewedMarkdown(in: app)
