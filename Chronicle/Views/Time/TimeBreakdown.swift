@@ -72,19 +72,25 @@ struct TimeBreakdown: View {
                     .fixedSize(horizontal: false, vertical: true)
                     VStack(alignment: .leading, spacing: 14) {
                         study
-                        HStack(spacing: 25) { projects; investment }
+                        HStack(alignment: .top, spacing: 14) {
+                            projects.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                            investment.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                        }
                     }
                 }
                 TimeTrend(data: data, mode: mode, drill: drill)
                 Divider()
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 14) {
-                        activityTotals
+                        activityTotals()
                         Spacer(minLength: 0)
                         controls
                     }
                     VStack(alignment: .leading, spacing: 12) {
-                        HStack(spacing: 14) { activityTotals }
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 14) { activityTotals() }
+                            HStack(alignment: .top, spacing: 10) { activityTotals(stacked: true) }
+                        }
                         controls
                     }
                 }
@@ -133,13 +139,12 @@ struct TimeBreakdown: View {
         .buttonStyle(InspectTimeButton())
         .accessibilityLabel("\(L(title)), \(text)")
         .accessibilityIdentifier(identifier)
-        .fixedSize(horizontal: true, vertical: false)
     }
 
-    @ViewBuilder private var activityTotals: some View {
-        total("time.active", data.active, .active)
-        total("time.kind.idle", data.seconds(.idle), .kind(.idle))
-        total("time.observed", data.observed, .all)
+    @ViewBuilder private func activityTotals(stacked: Bool = false) -> some View {
+        total("time.active", data.active, .active, stacked: stacked)
+        total("time.kind.idle", data.seconds(.idle), .kind(.idle), stacked: stacked)
+        total("time.observed", data.observed, .all, stacked: stacked)
     }
 
     private var controls: some View {
@@ -157,16 +162,20 @@ struct TimeBreakdown: View {
         .fixedSize()
     }
 
-    private func total(_ title: LocalizedStringKey, _ seconds: Int64, _ filter: TimeRecordFilter) -> some View {
-        Button { inspect(filter) } label: {
-            HStack(spacing: 4) {
+    private func total(_ title: LocalizedStringKey, _ seconds: Int64, _ filter: TimeRecordFilter,
+                       stacked: Bool) -> some View {
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
+                             : AnyLayout(HStackLayout(spacing: 4))
+        return Button { inspect(filter) } label: {
+            layout {
                 Text(title).foregroundStyle(.secondary)
                 Text(TimeText.duration(seconds, compact: true)).fontWeight(.medium)
             }
             .font(.callout).monospacedDigit()
+            .lineLimit(1).minimumScaleFactor(0.75)
         }
         .buttonStyle(InspectTimeButton())
-        .fixedSize()
+        .fixedSize(horizontal: !stacked, vertical: true)
     }
 }
 
@@ -234,10 +243,9 @@ private struct TimeTrend: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 4))
                             }
                             .frame(height: 86)
-                            Text(axis[i]).font(.caption2).foregroundStyle(.secondary)
+                            Text(showLabel(i) ? axis[i] : " ").font(.caption2).foregroundStyle(.secondary)
                                 .lineLimit(1).minimumScaleFactor(0.65)
-                                .opacity(showLabel(i) ? 1 : 0)
-                                .frame(maxWidth: .infinity)
+                                .frame(minWidth: 0, maxWidth: .infinity)
                         }
                         .contentShape(Rectangle())
                     }

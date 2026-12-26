@@ -3014,8 +3014,8 @@
 "time.report.copy" = "Copy text";
 "time.report.copied" = "Copied";
 "time.report.failed" = "Copy failed. Select text and copy manually.";
-"time.report.day" = "Daily totals";
-"time.report.month" = "Monthly totals";
+"time.report.day" = "Time by day";
+"time.report.month" = "Time by month";
 "time.report.header" = "Estimated time from retained Mac records";
 "time.report.context" = "Includes %@ matched from nearby records";
 "time.report.reading" = "Includes %@ of likely reading";
@@ -3045,3 +3045,8 @@
 "time.next" = "Next period";
 "time.pick" = "Choose date";
 "time.popover" = "Study & practice today";
+"time.report.includeAll" = "Include leisure, idle and unclassified time";
+"time.report.empty" = "No study, practice, projects or routine work recorded in this period.";
+"time.notice.failure" = "Some activity could not be saved. Totals may be incomplete.";
+"time.notice.setup" = "Finish setup to start recording activity on this Mac.";
+"time.notice.welcome" = "Continue setup";

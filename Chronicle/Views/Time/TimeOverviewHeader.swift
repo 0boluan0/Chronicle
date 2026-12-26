@@ -12,7 +12,11 @@ struct TimeOverviewHeader: View {
             HStack(spacing: 14) { dateButton; Spacer(minLength: 0); rangePicker; navigation }
             VStack(alignment: .leading, spacing: 10) {
                 dateButton
-                HStack(spacing: 10) { rangePicker; Spacer(minLength: 0); navigation }
+                HStack(spacing: 8) {
+                    rangePicker.controlSize(.small)
+                    Spacer(minLength: 0)
+                    navigation
+                }
             }
         }
     }

@@ -285,13 +285,20 @@ extension TimeEstimateTests {
             row(8, morning + 25_200, morning + 27_000, "Anki"),
             row(9, morning + 27_600, morning + 28_800, "Safari")
         ], tags: [], start: bounds.start, end: bounds.end)
+        let year = DateRangeMode.year.bounds(for: date)
+        let annual = TimeEstimate.calculate(activities: [
+            row(1, year.start, year.start + 3_950 * 3_600, "Safari", "ST447"),
+            row(2, year.start + 3_950 * 3_600, year.end - 1_000 * 3_600, "Xcode", "Atlas — Main.swift"),
+            row(3, year.end - 1_000 * 3_600, year.end, "Idle", idle: true)
+        ], tags: [], start: year.start, end: year.end)
         for id in ["en", "zh-Hans"] {
             language.currentLanguage = id
-            for width: CGFloat in [368, 768] {
+            for width: CGFloat in [348, 368, 768] {
+                let selectedMode: DateRangeMode = width == 348 ? .year : .day
                 let dark = (width > 500) == (id == "en")
                 let board = VStack(alignment: .leading, spacing: 16) {
-                    TimeOverviewHeader(mode: .constant(.day), date: .constant(date), loading: false, reload: {})
-                    TimeBreakdown(data: data, mode: .day, showAll: .constant(false),
+                    TimeOverviewHeader(mode: .constant(selectedMode), date: .constant(date), loading: false, reload: {})
+                    TimeBreakdown(data: selectedMode == .year ? annual : data, mode: selectedMode, showAll: .constant(false),
                                   inspect: { _ in }, openReport: {}, drill: { _ in })
                 }
                 .frame(width: width, alignment: .topLeading)
@@ -344,5 +351,70 @@ extension TimeEstimateTests {
         XCTAssertEqual(estimate("Unrelated page").contextual, 0)
         let interrupted = material.prefix(2) + [row(3, 980, 1_010, "Mail"), row(4, 1_010, 1_200, "Safari", "IC447")]
         XCTAssertEqual(TimeEstimate.calculate(activities: Array(interrupted), tags: [], start: 0, end: 1_200).contextual, 0)
+    }
+}
+
+extension TimeEstimateTests {
+    @MainActor
+    func testWeeklyReportDistinguishesRoutineOnlyDaysFromMissingDays() throws {
+        let calendar = Calendar.current
+        let midnight = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 4, day: 13)))
+        let t = Int64(midnight.timeIntervalSince1970)
+        let next = t + 86_400
+        let estimate = TimeEstimate.calculate(activities: [
+            row(1, t, t + 3_600, "Mail", "Re: private"),
+            row(2, next, next + 600, "Anki"),
+            row(3, next + 600, next + 2_400, "Safari", "IC447"),
+            row(4, next + 2_400, next + 3_000, "Xcode", "Atlas — Main.swift"),
+            row(5, next + 86_400, next + 90_000, "Safari", "Private video — YouTube"),
+            row(6, next + 90_000, next + 91_000, "Idle", idle: true),
+            row(7, next + 91_000, next + 92_000, "Some app")
+        ], tags: [], start: t, end: t + 7 * 86_400)
+        let report = TimeText.report(estimate, dateLabel: "Week", mode: .week)
+        let details = try XCTUnwrap(report.components(separatedBy: L("time.report.day") + "\n").last)
+        let lines = details.split(separator: "\n")
+        XCTAssertEqual(lines.count, 2)
+        XCTAssertTrue(lines.first?.contains(TimeText.kind(.light) + " " + TimeText.duration(3_600)) == true)
+        XCTAssertTrue(lines.last?.contains(L("time.learning") + " " + TimeText.duration(2_400)) == true)
+        XCTAssertTrue(lines.last?.contains(TimeText.kind(.project) + " " + TimeText.duration(600)) == true)
+        XCTAssertTrue(report.contains(L("time.deep") + "  " + TimeText.duration(2_400)))
+        XCTAssertFalse(report.contains("private"))
+        let full = TimeText.report(estimate, dateLabel: "Week", mode: .week, includeAll: true)
+        for kind in [TimeKind.idle, .leisure, .other] {
+            XCTAssertFalse(report.contains(TimeText.kind(kind)))
+            XCTAssertTrue(full.contains(TimeText.kind(kind)))
+        }
+        XCTAssertFalse(full.contains("Private video"))
+        XCTAssertEqual(full.components(separatedBy: L("time.report.day") + "\n").last?.split(separator: "\n").count, 3)
+    }
+
+    func testManyUnreviewedTabChangesKeepDailyAndMonthlyTotalsConsistent() {
+        // One tab switch every 30 seconds for eight hours a day, across thirty days.
+        // Include unique page titles to exercise more than the per-query label cache.
+        var rows = [ActivityRow]()
+        for day in 0..<30 {
+            for event in 0..<960 {
+                let id = Int64(day * 960 + event)
+                let start = Int64(day) * 86_400 + id % 960 * 30
+                switch event % 4 {
+                case 0: rows.append(row(id, start, start + 30, "Safari", "IC447 Lecture page \(id)"))
+                case 1: rows.append(row(id, start, start + 30, "Safari", "Message \(id) - Gmail"))
+                case 2: rows.append(row(id, start, start + 30, "Safari", "Episode \(id) • Netflix"))
+                default: rows.append(row(id, start, start + 30, "Xcode", "Atlas — File\(id).swift"))
+                }
+            }
+        }
+        let time = TimeEstimate.calculate(activities: rows, tags: [], start: 0, end: 30 * 86_400)
+        XCTAssertEqual(time.observed, 30 * 8 * 3_600)
+        XCTAssertEqual(time.learning, 30 * 2 * 3_600)
+        XCTAssertEqual(time.seconds(.project), 30 * 2 * 3_600)
+        XCTAssertEqual(time.seconds(.light), 30 * 2 * 3_600)
+        XCTAssertEqual(time.seconds(.leisure), 30 * 2 * 3_600)
+        XCTAssertEqual(time.subjects.count, 2)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let buckets = time.buckets(by: .day, calendar: calendar)
+        XCTAssertEqual(buckets.count, 30)
+        XCTAssertTrue(buckets.allSatisfy { $0.invested == 4 * 3_600 })
     }
 }

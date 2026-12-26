@@ -409,7 +409,7 @@ struct DashboardView: View {
         return HStack(spacing: 10) {
             Image(systemName: section.systemImage)
                 .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                .foregroundStyle(isSelected ? Color.primary : Color.secondary)
                 .frame(width: 18)
             Text(section.titleKey)
                 .fontWeight(isSelected ? .semibold : .regular)

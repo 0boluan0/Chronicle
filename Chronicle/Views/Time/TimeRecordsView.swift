@@ -230,11 +230,18 @@ private struct TimeCorrectionView: View {
 struct TimeReportView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var copied: Bool?
-    let text: String
+    @State private var includeAll = false
+    let data: TimeEstimate
+    let dateLabel: String
+    let mode: DateRangeMode
 
     var body: some View {
+        let text = TimeText.report(data, dateLabel: dateLabel, mode: mode, includeAll: includeAll)
         VStack(alignment: .leading, spacing: 14) {
-            Text("time.report").font(.title2.bold())
+            Text(mode == .week ? "time.report.week" : "time.report").font(.title2.bold())
+            Toggle("time.report.includeAll", isOn: $includeAll)
+                .onChange(of: includeAll) { _, _ in copied = nil }
+                .accessibilityIdentifier("time.report.includeAll")
             Text("time.report.details").font(.callout).foregroundStyle(.secondary)
             ScrollView {
                 Text(verbatim: text).font(.body.monospacedDigit()).lineSpacing(4).textSelection(.enabled)

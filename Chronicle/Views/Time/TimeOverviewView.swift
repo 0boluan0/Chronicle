@@ -82,12 +82,12 @@ struct TimeOverviewView: View {
                 } else if let data = loader.value {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
-                            if appState.trackingPaused || !appState.idleDetectionEnabled { trackingNotice }
+                            trackingNotice
                             if data.observed > 0 {
                                 TimeBreakdown(data: data, mode: mode, showAll: $showAll, inspect: {
                                     showRecords(data, filter: $0)
                                 }, openReport: {
-                                    selectedSheet = .report(TimeText.report(data, dateLabel: mode.displaySubtitle(for: date), mode: mode))
+                                    selectedSheet = .report(data, mode.displaySubtitle(for: date), mode)
                                 }, drill: drill)
                             } else {
                                 empty
@@ -138,8 +138,8 @@ struct TimeOverviewView: View {
             switch sheet {
             case .records(let snapshot, let filter):
                 TimeRecordsView(data: snapshot, filter: filter)
-            case .report(let report):
-                TimeReportView(text: report)
+            case .report(let data, let dateLabel, let mode):
+                TimeReportView(data: data, dateLabel: dateLabel, mode: mode)
             }
         }
     }
@@ -148,7 +148,8 @@ struct TimeOverviewView: View {
         ContentUnavailableView {
             Label("time.empty", systemImage: "clock")
         } description: {
-            Text(showingCurrentPeriod ? "time.empty.detail" : "time.empty.other")
+            Text(showingCurrentPeriod && appState.captureRuntimePresentationState == .recording
+                 ? "time.empty.detail" : "time.empty.other")
         }
         .frame(maxWidth: .infinity, minHeight: 210)
         .accessibilityIdentifier("time.empty")
@@ -159,14 +160,41 @@ struct TimeOverviewView: View {
             !appState.accessibilityAuthorized || appState.windowTitlePrivacyMode != .raw
     }
 
-    private var trackingNotice: some View {
-        HStack {
-            Label(appState.trackingPaused ? "time.notice.paused" : "time.notice.disabled",
-                  systemImage: "pause.circle").font(.callout)
-            Spacer()
-            Button("time.notice.idle") { AppWindowRouter.shared.open(.settings(.general)) }
+    @ViewBuilder private var trackingNotice: some View {
+        switch appState.captureRuntimePresentationState {
+        case .captureSaveFailed:
+            notice("time.notice.failure", icon: "exclamationmark.triangle", action: "popover.tracking.open_health",
+                   identifier: "time.openHealth") {
+                AppWindowRouter.shared.open(.settings(.supportHealth))
+            }
+        case .setupRequired:
+            notice("time.notice.setup", icon: "person.crop.circle", action: "time.notice.welcome",
+                   identifier: "time.setup") {
+                AppWindowRouter.shared.open(.welcome)
+            }
+        case .paused:
+            notice("time.notice.paused", icon: "pause.circle", action: "menu.resume_tracking",
+                   identifier: "time.resume") {
+                ActivityTracker.shared.requestTrackingPausedState(false)
+            }
+        case .recording where !appState.idleDetectionEnabled:
+            notice("time.notice.disabled", icon: "moon.zzz", action: "time.notice.idle",
+                   identifier: "time.idleSettings") {
+                AppWindowRouter.shared.open(.settings(.general))
+            }
+        default:
+            EmptyView()
         }
-        .foregroundStyle(.secondary)
+    }
+
+    private func notice(_ text: LocalizedStringKey, icon: String, action: LocalizedStringKey,
+                        identifier: String, perform: @escaping () -> Void) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon).foregroundStyle(.orange)
+            Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button(action, action: perform).accessibilityIdentifier(identifier)
+        }
     }
 
     private var privacyNotice: some View {
@@ -241,7 +269,7 @@ struct TimeOverviewView: View {
 
 private enum TimeOverviewSheet: Identifiable {
     case records(TimeEstimate, TimeRecordFilter)
-    case report(String)
+    case report(TimeEstimate, String, DateRangeMode)
     var id: String {
         switch self {
         case .records: return "records"

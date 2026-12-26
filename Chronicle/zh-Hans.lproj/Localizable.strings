@@ -3013,8 +3013,8 @@
 "time.report.copy" = "复制文本";
 "time.report.copied" = "已复制";
 "time.report.failed" = "复制失败，可选中文字手动复制。";
-"time.report.day" = "每日投入";
-"time.report.month" = "每月投入";
+"time.report.day" = "每日明细";
+"time.report.month" = "每月明细";
 "time.report.header" = "基于保留的 Mac 活动记录估算";
 "time.report.context" = "含上下文归类 %@";
 "time.report.reading" = "含 %@ 推测阅读时间";
@@ -3044,3 +3044,8 @@
 "time.next" = "下一时段";
 "time.pick" = "选择日期";
 "time.popover" = "今日学习与练习";
+"time.report.includeAll" = "包含休闲、空闲与未分类时间";
+"time.report.empty" = "这段时间未记录到学习、练习、项目或浅度工作。";
+"time.notice.failure" = "部分活动保存失败，实际时长可能更长。";
+"time.notice.setup" = "完成首次设置后，Chronicle 才会开始记录这台 Mac 上的活动。";
+"time.notice.welcome" = "继续设置";

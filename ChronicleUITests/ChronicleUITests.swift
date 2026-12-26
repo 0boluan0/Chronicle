@@ -1274,6 +1274,10 @@ final class ChronicleUITests: XCTestCase {
             "A failed raw-event write must never project review work."
         )
 
+        clickElement(app.descendants(matching: .any)["dashboard.section.time"], in: app)
+        XCTAssertTrue(app.buttons["time.openHealth"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["time.empty"].waitForExistence(timeout: 5))
+        clickElement(app.descendants(matching: .any)["dashboard.section.pendingReview"], in: app)
         let openHealth = app.buttons["pendingReview.empty.openHealth"]
         XCTAssertTrue(openHealth.waitForExistence(timeout: 5))
         XCTAssertEqual(
@@ -1865,6 +1869,10 @@ final class ChronicleUITests: XCTestCase {
         let text = try XCTUnwrap(report.value as? String)
         XCTAssertTrue(text.contains("Study lab"), text)
         XCTAssertFalse(text.contains("Lecture notes"))
+        let leisure = surfaceLabel(english: "Leisure", simplifiedChinese: "休闲")
+        XCTAssertFalse(text.contains(leisure))
+        clickElement(app.descendants(matching: .any)["time.report.includeAll"], in: app)
+        XCTAssertTrue(waitUntil(timeout: 5) { (report.value as? String)?.contains(leisure) == true })
         clickElement(app.buttons["time.report.done"], in: app)
         clickElement(app.buttons["time.today"], in: app)
         XCTAssertTrue(app.descendants(matching: .any)["time.empty"].waitForExistence(timeout: 5))
