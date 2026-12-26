@@ -310,10 +310,16 @@ module ChronicleJourneyGuard
       "truthful legacy Reviewed Markdown"
     )
 
-    require_fragment!(pending_review, 'pendingReview.notes', "Pending Review Notes stable identifier")
+    # A nested counter such as pendingReview.notes.count cannot stand in for
+    # the section that owns the notes. Require the complete identifier.
     require_fragment!(
       pending_review,
-      'pendingReview.note.\(note.id)',
+      '.accessibilityIdentifier("pendingReview.notes")',
+      "Pending Review Notes stable identifier"
+    )
+    require_fragment!(
+      pending_review,
+      '.accessibilityIdentifier("pendingReview.note.\(note.id)")',
       "Pending Review Note row stable identifier"
     )
 

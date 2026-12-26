@@ -562,6 +562,11 @@ line_mutations = [
     ".accessibilityIdentifier(\"pendingReview.notes\")"
   ],
   [
+    "Pending Review Note row stable identifier",
+    "Chronicle/Views/PendingReviewView.swift",
+    '.accessibilityIdentifier("pendingReview.note.\(note.id)")'
+  ],
+  [
     "Timeline Note stable identifier",
     "Chronicle/Views/WorkBlockTimelineView.swift",
     ".accessibilityIdentifier(\"timeline.reviewNote.\\(note.snapshotId):\\(note.ordinal)\")"
