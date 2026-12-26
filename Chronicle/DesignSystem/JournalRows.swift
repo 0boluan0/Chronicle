@@ -1,0 +1,103 @@
+import SwiftUI
+
+/// Align dates between the overview's detail sheet and the timeline.
+struct JournalDayHeading: View {
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Text(verbatim: title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Rectangle().fill(DesignSystem.Colors.hairline).frame(height: 1)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+/// A sequence of rows shares a single page. Only a highlighted row has a filled background.
+struct JournalRow<Content: View>: View {
+    var highlighted = false
+    @ViewBuilder let content: () -> Content
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        let rule = contrast == .increased ? DesignSystem.Colors.mutedText : DesignSystem.Colors.hairline
+        content()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 12)
+            .background {
+                if highlighted {
+                    let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    shape.fill(DesignSystem.Colors.accentWash)
+                    shape.strokeBorder(DesignSystem.Colors.accentSkyBlue, lineWidth: contrast == .increased ? 2 : 1)
+                } else {
+                    Rectangle().fill(rule).frame(height: 1)
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                }
+            }
+    }
+}
+
+/// Display the range and duration as a single unit wherever the session appears.
+struct SessionTimeLabel: View {
+    let range: String
+    let seconds: Int64
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            DurationLabel(seconds: seconds, size: 16, compact: true)
+                .accessibilityLabel(TimeText.duration(seconds, compact: true))
+            Text(verbatim: range)
+                .font(DesignSystem.Typography.caption.monospacedDigit())
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(width: 118, alignment: .leading)
+    }
+}
+
+/// Keep each date, status and category intact when a column narrows.
+/// The same subview is used at every width, including its accessibility identifier.
+struct MetadataLine: Layout {
+    var spacing: CGFloat = 12
+    var lineSpacing: CGFloat = 5
+
+    private func layout(width: CGFloat?, views: Subviews) -> (CGSize, [CGRect]) {
+        let limit = width.flatMap { $0.isFinite ? max(0, $0) : nil } ?? .infinity
+        var frames: [CGRect] = []
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var height: CGFloat = 0
+        var longest: CGFloat = 0
+        for view in views {
+            let ideal = view.sizeThatFits(.unspecified)
+            if x > 0 && x + ideal.width > limit {
+                y += height + lineSpacing
+                x = 0
+                height = 0
+            }
+            let size = ideal.width <= limit ? ideal : view.sizeThatFits(.init(width: limit, height: nil))
+            frames.append(CGRect(x: x, y: y, width: size.width, height: size.height))
+            longest = max(longest, x + size.width)
+            height = max(height, size.height)
+            x += size.width + spacing
+        }
+        return (CGSize(width: min(limit, longest), height: y + height), frames)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        layout(width: proposal.width, views: subviews).0
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let frames = layout(width: bounds.width, views: subviews).1
+        for (frame, view) in zip(frames, subviews) {
+            view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                       anchor: .topLeading, proposal: ProposedViewSize(frame.size))
+        }
+    }
+}

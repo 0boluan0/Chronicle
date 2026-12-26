@@ -730,7 +730,7 @@ struct PendingReviewView: View {
                     )
                 }
                 .padding(14)
-                .background(DesignSystem.Colors.inset, in: RoundedRectangle(cornerRadius: 12))
+                .background(LakeScene.sky, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                 structuralEditToolbar
             }
@@ -2237,16 +2237,10 @@ private struct PendingReviewBlockRow: View {
                         .accessibilityLabel(L(isSelectedForMerge ? "pending_review.selection.remove" : "pending_review.selection.add"))
                         .accessibilityIdentifier("workBlock.\(block.id).select")
 
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(Self.timeRange(block))
-                                .fixedSize(horizontal: false, vertical: true)
-                                .font(DesignSystem.Typography.smallLabel.monospacedDigit())
-                                .foregroundStyle(DesignSystem.Colors.primaryText)
-                            Text(Self.durationText(block.durationSeconds))
-                                .font(DesignSystem.Typography.caption.monospacedDigit())
-                                .foregroundStyle(DesignSystem.Colors.secondaryText)
-                        }
-                        .frame(width: 118, alignment: .leading)
+                        SessionTimeLabel(
+                            range: TimeText.sessionRange(from: block.startTime, to: block.endTime),
+                            seconds: block.durationSeconds
+                        )
 
                         VStack(alignment: .leading, spacing: 8) {
                             TextField("pending_review.block.title_placeholder", text: $title)
@@ -2399,18 +2393,6 @@ private struct PendingReviewBlockRow: View {
 
     private var semanticEditingDisabled: Bool {
         interactionDisabled || isOverlapRecoveryMode
-    }
-
-    private static func timeRange(_ block: ReviewInboxBlock) -> String {
-        let start = Date(timeIntervalSince1970: TimeInterval(block.startTime))
-        let end = Date(timeIntervalSince1970: TimeInterval(block.endTime))
-        let formatter = AppLanguageManager.shared.makeDateFormatter()
-        formatter.setLocalizedDateFormatFromTemplate("j:mm")
-        return "\(TimeText.instant(start, using: formatter))–\(TimeText.instant(end, using: formatter))"
-    }
-
-    private static func durationText(_ seconds: Int64) -> String {
-        PendingReviewView.durationText(seconds)
     }
 }
 

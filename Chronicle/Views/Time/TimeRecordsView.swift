@@ -127,16 +127,9 @@ struct TimeRecordsView: View {
     }
 
     private func dayHeading(_ day: Date) -> some View {
-        HStack(spacing: 14) {
-            Text(clock.dayTitle(day))
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(DesignSystem.Colors.secondaryText)
-                .fixedSize().accessibilityAddTraits(.isHeader)
-            Rectangle().fill(DesignSystem.Colors.hairline).frame(height: 1)
-                .accessibilityHidden(true)
-        }
-        .padding(.top, 4)
-        .padding(.bottom, 18)
+        JournalDayHeading(title: clock.dayTitle(day))
+            .padding(.top, 4)
+            .padding(.bottom, 18)
     }
 
     private func record(_ item: TimeSlice, last: Bool) -> some View {

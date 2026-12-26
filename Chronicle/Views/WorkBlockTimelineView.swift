@@ -82,9 +82,7 @@ struct WorkBlockTimelineView: View {
                         LazyVStack(alignment: .leading, spacing: DesignSystem.Spacing.lg) {
                             ForEach(dayGroups) { group in
                                 VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                                    Text(group.title)
-                                        .font(.headline)
-                                        .foregroundStyle(DesignSystem.Colors.secondaryText)
+                                    JournalDayHeading(title: group.title)
                                     ForEach(group.entries) { entry in
                                         switch entry {
                                         case .workBlock(let row):
@@ -214,31 +212,36 @@ struct WorkBlockTimelineView: View {
 
     private var focusBanner: some View {
         let source = activeFocusRange?.source ?? .insights
-        return RowSurface(tone: .info, isSelected: true) {
-            HStack(alignment: .center, spacing: DesignSystem.Spacing.md) {
-                IconWell(systemImage: "scope", tone: .info)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(L(source.titleLocalizationKey))
-                        .font(.subheadline.weight(.semibold))
-                        .accessibilityIdentifier("timeline.workBlocks.focus.title")
-                    if let activeFocusRange {
-                        Text(focusDetail(activeFocusRange))
-                            .font(DesignSystem.Typography.caption)
-                            .foregroundStyle(DesignSystem.Colors.secondaryText)
-                    }
+        return HStack(alignment: .center, spacing: DesignSystem.Spacing.md) {
+            Image(systemName: "scope")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(DesignSystem.Colors.accentSkyBlue)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(L(source.titleLocalizationKey))
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityIdentifier("timeline.workBlocks.focus.title")
+                if let activeFocusRange {
+                    Text(focusDetail(activeFocusRange))
+                        .font(DesignSystem.Typography.caption)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
                 }
-                Spacer(minLength: DesignSystem.Spacing.md)
-                Button {
-                    activeFocusRange = nil
-                } label: {
-                    Label("timeline.work_blocks.focus.clear", systemImage: "xmark")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .help(L(source.clearHelpLocalizationKey))
-                .accessibilityIdentifier("timeline.workBlocks.focus.clear")
             }
+            Spacer(minLength: DesignSystem.Spacing.md)
+            Button {
+                activeFocusRange = nil
+            } label: {
+                Label("timeline.work_blocks.focus.clear", systemImage: "xmark")
+            }
+            .buttonStyle(SubtleButtonStyle())
+            .font(DesignSystem.Typography.smallLabel)
+            .foregroundStyle(DesignSystem.Colors.secondaryText)
+            .help(L(source.clearHelpLocalizationKey))
+            .accessibilityIdentifier("timeline.workBlocks.focus.clear")
         }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 10)
+        .background(DesignSystem.Colors.inset, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("timeline.workBlocks.focus.banner")
     }
@@ -597,7 +600,7 @@ private struct ReviewNoteHistoryRow: View {
     let onShowHistory: () -> Void
 
     var body: some View {
-        SectionCard {
+        JournalRow(highlighted: isFocused) {
             HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
                 IconWell(
                     systemImage: note.kind == .point ? "note.text" : "timer",
@@ -605,10 +608,11 @@ private struct ReviewNoteHistoryRow: View {
                     accessibilityLabel: L(kindKey)
                 )
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(note.text)
-                        .font(.body)
+                    Text(verbatim: note.text)
+                        .font(.system(size: 15))
+                        .foregroundStyle(DesignSystem.Colors.primaryText)
                         .textSelection(.enabled)
-                    HStack(spacing: 8) {
+                    MetadataLine {
                         Label(LocalizedStringKey(kindKey), systemImage: "checkmark.seal.fill")
                         Text(Self.timeRange(note))
                         Text(String(
@@ -656,13 +660,6 @@ private struct ReviewNoteHistoryRow: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .overlay {
-            if isFocused {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(DesignSystem.Colors.accentSkyBlue, lineWidth: 1.5)
-                    .allowsHitTesting(false)
-            }
-        }
         .accessibilityIdentifier("timeline.reviewNote.\(note.snapshotId):\(note.ordinal)")
     }
 
@@ -684,10 +681,10 @@ private struct ReviewNoteHistoryRow: View {
     private static func timeRange(_ note: ReviewSnapshotNoteRow) -> String {
         let formatter = AppLanguageManager.shared.makeDateFormatter()
         formatter.setLocalizedDateFormatFromTemplate("j:mm")
-        let start = TimeText.instant(Date(timeIntervalSince1970: TimeInterval(note.startTime)), using: formatter)
-        guard let endTime = note.endTime else { return start }
-        let end = TimeText.instant(Date(timeIntervalSince1970: TimeInterval(endTime)), using: formatter)
-        return "\(start)–\(end)"
+        guard let endTime = note.endTime else {
+            return TimeText.instant(Date(timeIntervalSince1970: TimeInterval(note.startTime)), using: formatter)
+        }
+        return TimeText.sessionRange(from: note.startTime, to: endTime)
     }
 }
 
@@ -702,24 +699,18 @@ private struct WorkBlockHistoryRow: View {
     @State private var isLoadingEvidence = false
 
     var body: some View {
-        SectionCard {
+        JournalRow(highlighted: isFocused) {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
                 AdaptiveRow(leadingWidth: 385, alignTop: true) {
                     HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(Self.timeRange(item))
-                                .fixedSize(horizontal: false, vertical: true)
-                                .font(.caption.monospacedDigit())
-                            Text(Self.durationText(item.durationSeconds))
-                                .font(DesignSystem.Typography.caption.monospacedDigit())
-                                .foregroundStyle(DesignSystem.Colors.secondaryText)
-                        }
-                        .frame(width: 112, alignment: .leading)
+                        SessionTimeLabel(range: Self.timeRange(item), seconds: item.durationSeconds)
 
                         VStack(alignment: .leading, spacing: 5) {
-                            Text(item.title)
-                                .font(.headline)
-                            HStack(spacing: 8) {
+                            Text(verbatim: item.title)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(DesignSystem.Colors.primaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                            MetadataLine {
                                 Label(
                                     item.source == .manual ? L("pending_review.source.manual") : L("pending_review.source.automatic"),
                                     systemImage: item.source == .manual ? "person.fill" : "sparkles"
@@ -830,13 +821,6 @@ private struct WorkBlockHistoryRow: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .overlay {
-            if isFocused {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(DesignSystem.Colors.accentSkyBlue, lineWidth: 1.5)
-                    .allowsHitTesting(false)
-            }
-        }
         .accessibilityIdentifier("timeline.workBlock.\(item.id)")
     }
 
@@ -873,7 +857,7 @@ private struct WorkBlockHistoryRow: View {
     }
 
     private static func timeRange(_ item: WorkBlockHistoryItem) -> String {
-        "\(timeText(item.startTime))–\(timeText(item.endTime))"
+        TimeText.sessionRange(from: item.startTime, to: item.endTime)
     }
 
     private static func durationText(_ seconds: Int64) -> String {

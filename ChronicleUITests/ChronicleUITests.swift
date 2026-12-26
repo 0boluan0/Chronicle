@@ -2084,6 +2084,14 @@ final class ChronicleUITests: XCTestCase {
             )
         ]
         XCTAssertTrue(emptyInsights.waitForExistence(timeout: 5))
+        recordWindow(app, "52-empty-insights")
+        let calendar = app.buttons["insights.workBlocks.date"]
+        XCTAssertTrue(calendar.waitForExistence(timeout: 5))
+        clickElement(calendar, in: app)
+        let picker = app.descendants(matching: .any)["insights.workBlocks.calendar"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitUntil(timeout: 5) { !picker.exists && weekRange.isHittable })
         let yearRange = rangePicker.radioButtons[
             surfaceLabel(english: "Year", simplifiedChinese: "年")
         ]
@@ -3816,6 +3824,9 @@ final class ChronicleUITests: XCTestCase {
         let app = XCUIApplication()
         // A different test's visible windows are never part of the new fixture.
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-NSQuitAlwaysKeepsWindows", "NO"]
+        // Exercise both appearances on the disposable Macs. A launch argument
+        // affects only this instance of Chronicle, never the system setting.
+        if language == "en" { app.launchArguments += ["-AppleInterfaceStyle", "Dark"] }
         let defaultsSuiteName = defaultsSuiteName(for: workspace)
         app.launchEnvironment["CHRONICLE_UI_TEST_MODE"] = "1"
         app.launchEnvironment["CHRONICLE_UI_TEST_RESET_STATE"] = resetState ? "1" : "0"

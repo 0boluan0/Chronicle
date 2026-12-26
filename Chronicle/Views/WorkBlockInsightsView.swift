@@ -128,7 +128,7 @@ struct WorkBlockInsightsView: View {
                             systemImage: "checkmark.seal", tone: .info)
         }
         .padding(16)
-        .background(DesignSystem.Colors.inset, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(LakeScene.sky, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private var dailyTrendCard: some View {
@@ -158,12 +158,17 @@ struct WorkBlockInsightsView: View {
     }
 
     private var focusBlocksCard: some View {
-        SectionCard(title: "insights.work_blocks.focus.title") {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("insights.work_blocks.focus.title")
+                    .font(DesignSystem.Typography.panelTitle)
+                    .foregroundStyle(DesignSystem.Colors.primaryText)
+                    .accessibilityAddTraits(.isHeader)
                 Text("insights.work_blocks.focus.detail")
                     .font(DesignSystem.Typography.caption)
                     .foregroundStyle(DesignSystem.Colors.secondaryText)
-
+            }
+            VStack(alignment: .leading, spacing: 11) {
                 if summary.focusBlocks.isEmpty {
                     Text("insights.work_blocks.focus.empty")
                         .font(.callout)
@@ -192,6 +197,8 @@ struct WorkBlockInsightsView: View {
             }
         }
         .accessibilityElement(children: .contain)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 5)
         .accessibilityIdentifier("insights.workBlocks.focus.card")
     }
 
@@ -387,10 +394,11 @@ struct WorkBlockInsightsView: View {
         Button(action: action) {
             HStack(alignment: .center, spacing: DesignSystem.Spacing.md) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(title)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
+                    Text(verbatim: title)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(DesignSystem.Colors.primaryText)
+                        .lineLimit(2).truncationMode(.middle)
+                        .help(title)
                     Text(subtitle)
                         .font(DesignSystem.Typography.caption)
                         .foregroundStyle(DesignSystem.Colors.secondaryText)
@@ -399,16 +407,19 @@ struct WorkBlockInsightsView: View {
                 Spacer(minLength: DesignSystem.Spacing.md)
                 VStack(alignment: .trailing, spacing: 3) {
                     Text(value)
-                        .font(.body.weight(.medium).monospacedDigit())
-                        .foregroundStyle(.primary)
+                        .font(.system(size: 15, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(DesignSystem.Colors.primaryText)
                     if let status {
                         Text(status)
                             .font(DesignSystem.Typography.caption)
                             .foregroundStyle(DesignSystem.Colors.secondaryText)
                     }
                 }
-                Image(systemName: "arrow.right.circle")
-                    .foregroundStyle(DesignSystem.Colors.accentSkyBlue)
+                .fixedSize()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
+                    .accessibilityHidden(true)
             }
             .contentShape(Rectangle())
         }
@@ -435,11 +446,13 @@ struct WorkBlockInsightsView: View {
     }
 
     private func focusBlockSubtitle(_ block: WorkBlockFocusInsight) -> String {
-        let range = TimeText.interval(
-            from: Date(timeIntervalSince1970: TimeInterval(block.startTime)),
-            to: Date(timeIntervalSince1970: TimeInterval(block.endTime)),
-            using: Self.evidenceRangeFormatter
-        )
+        let range = appState.dateRangeMode == .day
+            ? TimeText.sessionRange(from: block.startTime, to: block.endTime)
+            : TimeText.interval(
+                from: Date(timeIntervalSince1970: TimeInterval(block.startTime)),
+                to: Date(timeIntervalSince1970: TimeInterval(block.endTime)),
+                using: Self.evidenceRangeFormatter
+            )
         guard let tagName = block.tagName, tagName != block.title else { return range }
         return "\(range) · \(tagName)"
     }

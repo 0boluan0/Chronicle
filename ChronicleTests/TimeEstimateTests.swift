@@ -309,6 +309,9 @@ extension TimeEstimateTests {
             XCTAssertNotEqual(a, b)
             let range = TimeText.interval(from: first, to: second, using: span)
             XCTAssertTrue(range.contains(a) && range.contains(b), range)
+            let session = TimeText.sessionRange(from: Int64(first.timeIntervalSince1970),
+                                                to: Int64(second.timeIntervalSince1970), calendar: calendar)
+            XCTAssertEqual(session, range)
             XCTAssertNotEqual(
                 TimeText.interval(from: first, to: first.addingTimeInterval(300), using: span),
                 TimeText.interval(from: second, to: second.addingTimeInterval(300), using: span)
@@ -338,6 +341,10 @@ extension TimeEstimateTests {
         XCTAssertEqual(days.first?.id, day)
         XCTAssertEqual(days.flatMap(\.rows).map(\.start), sample.slices.reversed().map(\.start))
         XCTAssertEqual(TimeRecordDay.group(sample.slices.reversed().prefix(2), calendar: calendar).count, 1)
+        let tiny = TimeText.sessionRange(from: start + 10, to: start + 17, calendar: calendar)
+        XCTAssertTrue(tiny.contains("10") && tiny.contains("17"), tiny)
+        let differentDays = TimeText.sessionRange(from: start - 60, to: start + 5, calendar: calendar)
+        XCTAssertTrue(differentDays.contains("24") && differentDays.contains("25"), differentDays)
         for identifier in ["en_GB", "en_US", "zh_Hans_CN"] {
             let clock = TimeRecordClock(locale: Locale(identifier: identifier), calendar: calendar)
             let short = clock.stamps(for: sample.slices[1])
@@ -669,6 +676,54 @@ extension TimeEstimateTests {
                 .environment(\.locale, language.currentLocale)
                 try capture(page, name: "\(id)-empty-\(dark ? "dark" : "light")", dark: dark, width: 660,
                             heights: 405...562)
+            }
+        }
+    }
+
+    @MainActor
+    func testWorkPatternNavigationAndSessionLabelsFitShortAndWideRows() throws {
+        let language = AppLanguageManager.shared
+        let saved = language.currentLanguage
+        defer { language.currentLanguage = saved }
+        let day = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 4, day: 14)))
+        let start = Int64(day.timeIntervalSince1970) + 54_000
+        for id in ["en", "zh-Hans"] {
+            language.currentLanguage = id
+            for width: CGFloat in [352, 710] {
+                let dark = (id == "en") == (width < 500)
+                let content = VStack(alignment: .leading, spacing: 18) {
+                    DateNavigationHeader(
+                        title: "insights.work_blocks.title", subtitle: DateRangeMode.week.displaySubtitle(for: day),
+                        dateRangeMode: .constant(.week), selectedDate: .constant(day), isLoading: false,
+                        isTodaySelected: false, accessibilityPrefix: "insights.workBlocks",
+                        onPreviousDay: {}, onNextDay: {}, onToday: {}, onRefresh: {}
+                    )
+                    JournalDayHeading(title: TimeRecordClock(locale: language.currentLocale).dayTitle(day))
+                    JournalRow(highlighted: true) {
+                        HStack(alignment: .top, spacing: 12) {
+                            SessionTimeLabel(range: TimeText.sessionRange(from: start, to: start + 5_400),
+                                             seconds: 5_400)
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text("ST447 · Lecture notes").font(.headline)
+                                MetadataLine {
+                                    Label("pending_review.source.automatic", systemImage: "sparkles")
+                                    Label("ST447", systemImage: "tag")
+                                    Label("timeline.work_blocks.reviewed", systemImage: "checkmark.seal")
+                                }
+                                .font(DesignSystem.Typography.caption)
+                                .foregroundStyle(DesignSystem.Colors.secondaryText)
+                            }
+                        }
+                    }
+                }
+                .frame(width: width)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(16)
+                .background(DesignSystem.Colors.paper)
+                .environment(\.locale, language.currentLocale)
+                .environment(\.colorScheme, dark ? .dark : .light)
+                try capture(content, name: "\(id)-sessions-\(Int(width))", dark: dark,
+                            width: width + 32, heights: 170...325)
             }
         }
     }

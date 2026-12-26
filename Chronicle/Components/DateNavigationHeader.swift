@@ -21,40 +21,47 @@ struct DateNavigationHeader: View {
     let onToday: () -> Void
     var onRefresh: (() -> Void)? = nil
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                titleText
-                Spacer(minLength: 8)
-                if isLoading { loadingIndicator }
-                if availableRangeModes.count > 1 { rangePicker }
-                refreshButton
-            }
+    @State private var showsCalendar = false
 
-            AdaptiveRow(leadingWidth: 246, spacing: 16) {
-                HStack(spacing: 9) {
-                    Text(displaySubtitle)
-                        .font(.body.weight(.medium))
-                        .monospacedDigit()
-                        .foregroundStyle(DesignSystem.Colors.primaryText)
-                        .accessibilityValue(rangeModeText)
-                        .accessibilityIdentifier("\(accessibilityPrefix).rangeContext.status")
+    var body: some View {
+        AdaptiveRow(leadingWidth: 232, spacing: 16, rowSpacing: 12) {
+            VStack(alignment: .leading, spacing: 7) {
+                titleText
+                HStack(spacing: 10) {
+                    datePicker
                     dateStatusPill
                 }
-                .help(L(rangeContextDetailKey))
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("\(accessibilityPrefix).rangeContext")
-                HStack(spacing: 6) {
-                    previousButton
-                    datePicker
-                    nextButton
-                    todayButton
+            }
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 14) {
+                    if availableRangeModes.count > 1 { rangePicker.fixedSize() }
+                    navigation
+                }
+                HStack(spacing: 8) {
+                    if availableRangeModes.count > 1 { rangePicker.controlSize(.small) }
+                    navigation.controlSize(.small)
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("\(accessibilityPrefix).dateControls")
+    }
+
+    private var navigation: some View {
+        HStack(spacing: 5) {
+            ControlGroup {
+                previousButton
+                todayButton
+                nextButton
+            }
+            refreshButton
+            if isLoading { loadingIndicator }
+        }
+        .fixedSize()
     }
 
     @ViewBuilder
@@ -64,8 +71,6 @@ struct DateNavigationHeader: View {
                 Image(systemName: "arrow.clockwise")
                     .frame(width: 18, height: 18)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
             .disabled(isLoading)
             .help(L("actions.refresh"))
             .accessibilityLabel(L("actions.refresh"))
@@ -100,8 +105,6 @@ struct DateNavigationHeader: View {
             Image(systemName: "chevron.left")
                 .frame(width: 18, height: 18)
         }
-        .buttonStyle(.borderless)
-        .controlSize(.small)
         .accessibilityLabel(previousRangeLabel)
         .help(previousRangeLabel)
         .accessibilityIdentifier("\(accessibilityPrefix).previous")
@@ -112,8 +115,6 @@ struct DateNavigationHeader: View {
             Image(systemName: "chevron.right")
                 .frame(width: 18, height: 18)
         }
-        .buttonStyle(.borderless)
-        .controlSize(.small)
         .accessibilityLabel(nextRangeLabel)
         .help(nextRangeLabel)
         .disabled(!canAdvanceDate)
@@ -141,28 +142,38 @@ struct DateNavigationHeader: View {
     }
 
     private var datePicker: some View {
-        DatePicker(L("date_navigation.pick_date"), selection: daySelection, in: ...Date(), displayedComponents: .date)
-            .labelsHidden()
-            .datePickerStyle(.compact)
-            .controlSize(.small)
-            .accessibilityLabel(L("date_navigation.pick_date"))
-            .accessibilityIdentifier("\(accessibilityPrefix).date")
+        Button { showsCalendar.toggle() } label: {
+            HStack(spacing: 6) {
+                Text(displaySubtitle)
+                    .font(.body.weight(.medium)).monospacedDigit()
+                    .foregroundStyle(DesignSystem.Colors.primaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityValue(rangeModeText)
+                    .accessibilityIdentifier("\(accessibilityPrefix).rangeContext.status")
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: "\(L("date_navigation.pick_date")), \(displaySubtitle)"))
+        .accessibilityHint(L(rangeContextDetailKey))
+        .help(L("date_navigation.pick_date"))
+        .accessibilityIdentifier("\(accessibilityPrefix).date")
+        .popover(isPresented: $showsCalendar) {
+            DatePicker(L("date_navigation.pick_date"), selection: daySelection, in: ...Date(), displayedComponents: .date)
+                .labelsHidden()
+                .datePickerStyle(.graphical)
+                .accessibilityIdentifier("\(accessibilityPrefix).calendar")
+                .padding(12)
+                .onChange(of: selectedDate) { _, _ in showsCalendar = false }
+        }
     }
 
     private var todayButton: some View {
         Button(action: onToday) {
-            Label {
-                Text(L("date_navigation.today"))
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-            } icon: {
-                Image(systemName: "calendar")
-            }
+            Text(L("date_navigation.today"))
         }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-        .tint(DesignSystem.Colors.accentSkyBlue)
         .disabled(dateRangeMode == .day ? isTodaySelected : selectedRangeContainsToday)
         .help(L("date_navigation.today_help"))
         .accessibilityLabel(L("date_navigation.today_help"))
@@ -177,8 +188,6 @@ struct DateNavigationHeader: View {
         }
         .pickerStyle(.segmented)
         .labelsHidden()
-        .controlSize(.small)
-        .fixedSize()
         .help(L("date_navigation.range_help"))
         .accessibilityIdentifier("\(accessibilityPrefix).range")
     }

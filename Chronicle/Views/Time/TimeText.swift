@@ -54,6 +54,27 @@ enum TimeText {
         return first + clock(start) + " – " + last + clock(end)
     }
 
+    /// Day groups already supply a date. Keep the date when a session
+    /// crosses midnight and both clock readings for a sub-minute session.
+    static func sessionRange(from start: Int64, to end: Int64, calendar: Calendar = .current) -> String {
+        let a = Date(timeIntervalSince1970: TimeInterval(start))
+        let b = Date(timeIntervalSince1970: TimeInterval(end))
+        let sameDay = calendar.isDate(a, inSameDayAs: b)
+        if b.timeIntervalSince(a) < 60 {
+            let point = AppLanguageManager.shared.makeDateFormatter()
+            point.calendar = calendar
+            point.timeZone = calendar.timeZone
+            point.setLocalizedDateFormatFromTemplate(sameDay ? "jms" : "yMMMdjms")
+            let changes = calendar.timeZone.secondsFromGMT(for: a) != calendar.timeZone.secondsFromGMT(for: b)
+            return instant(a, using: point, showOffset: changes) + "–" + instant(b, using: point, showOffset: changes)
+        }
+        let formatter = AppLanguageManager.shared.makeDateIntervalFormatter()
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        if sameDay { formatter.dateTemplate = "jm" }
+        return interval(from: a, to: b, using: formatter)
+    }
+
     static func duration(_ seconds: Int64, compact: Bool = false) -> String {
         if seconds >= 3_600 {
             if seconds % 3_600 < 60 {

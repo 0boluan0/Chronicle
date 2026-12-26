@@ -229,6 +229,7 @@ struct NotesLibraryView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("notes.library.capture.title")
                 .font(DesignSystem.Typography.sectionHeader)
+                .foregroundStyle(DesignSystem.Colors.primaryText)
                 .accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: 8) {
                 TextField("notes.library.capture.placeholder", text: $draftNote, axis: .vertical)
@@ -261,7 +262,7 @@ struct NotesLibraryView: View {
                 }
             }
             .padding(14)
-            .background(DesignSystem.Colors.inset, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(LakeScene.sky, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(isDraftNoteFocused ? DesignSystem.Colors.accentSkyBlue : DesignSystem.Colors.hairline,
@@ -336,18 +337,13 @@ struct NotesLibraryView: View {
 
     private func noteRow(_ item: NotesLibraryItem) -> some View {
         let savedReviewCount = reviewReferenceCounts[item.id] ?? 0
-        return SectionCard {
+        return JournalRow {
             HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-                Image(systemName: item.systemImage)
-                    .foregroundStyle(item.isManualBlock ? DesignSystem.Colors.accentSkyBlue : Color.secondary)
-                    .frame(width: 22)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(item.text)
-                        .font(.body)
-                        .textSelection(.enabled)
-                    HStack(spacing: 8) {
-                        Text(Self.dateTimeText(item.timestamp))
-                        Text(LocalizedStringKey(item.kindKey))
+                VStack(alignment: .leading, spacing: 7) {
+                    MetadataLine {
+                        Label(LocalizedStringKey(item.kindKey), systemImage: item.systemImage)
+                            .foregroundStyle(DesignSystem.Colors.accentSkyBlue)
+                        Text(Self.dateTimeText(item.timestamp)).monospacedDigit()
                         if let duration = item.durationSeconds {
                             Text(Self.durationText(duration))
                         }
@@ -361,14 +357,20 @@ struct NotesLibraryView: View {
                     }
                     .font(DesignSystem.Typography.caption)
                     .foregroundStyle(DesignSystem.Colors.secondaryText)
+                    Text(verbatim: item.text)
+                        .font(.system(size: 15))
+                        .lineSpacing(4)
+                        .foregroundStyle(DesignSystem.Colors.primaryText)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer()
+                .frame(maxWidth: .infinity, alignment: .leading)
                 if let editRequest = item.editRequest(savedReviewCount: savedReviewCount) {
                     Button {
                         actionStatus = nil
                         editingRequest = editRequest
                     } label: {
-                        Image(systemName: "pencil")
+                        Image(systemName: "pencil").frame(width: 22, height: 22)
                     }
                     .buttonStyle(.borderless)
                     .disabled(deletingItemID != nil || isUpdatingItem)
@@ -389,7 +391,7 @@ struct NotesLibraryView: View {
                             }
                             .accessibilityLabel(L("notes.library.delete.deleting"))
                         } else {
-                            Image(systemName: "trash")
+                            Image(systemName: "trash").frame(width: 22, height: 22)
                         }
                     }
                     .buttonStyle(.borderless)
