@@ -3002,11 +3002,13 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["selfCheck.page"].waitForExistence(timeout: 5))
         let closeHealth = app.buttons["selfCheck.headerClose"]
         XCTAssertTrue(closeHealth.waitForExistence(timeout: 5) && closeHealth.isHittable)
-        XCTAssertTrue(scroll(
-            app.scrollViews["selfCheck.scroll"],
-            to: app.buttons["selfCheck.actions.run"],
-            deltaY: -160
-        ))
+        let healthScroll = app.scrollViews["selfCheck.scroll"]
+        XCTAssertTrue(scroll(healthScroll, to: app.buttons["selfCheck.actions.run"], deltaY: -160))
+        XCTAssertFalse(healthScroll.frame.isEmpty)
+        XCTAssertTrue(
+            app.windows.firstMatch.frame.insetBy(dx: -1, dy: -1).contains(healthScroll.frame),
+            "Health Report extends outside Settings. \(healthScroll.frame) in \(app.windows.firstMatch.frame)"
+        )
         recordWindow(app, "31-health")
         let repairGroupTitle = app.descendants(matching: .any)["selfCheck.actions.repair.title"]
         XCTAssertTrue(repairGroupTitle.exists)
@@ -3025,9 +3027,10 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["selfCheck.readiness.path.fix"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["selfCheck.readiness.path.share"].exists)
         XCTAssertFalse(app.staticTexts["Start with the current state"].exists)
-        let healthScroll = app.scrollViews["selfCheck.scroll"]
         XCTAssertTrue(revealControl(app.buttons["selfCheck.actions.copy"], in: healthScroll))
-        recordWindow(app, "40-diagnostics")
+        healthScroll.scroll(byDeltaX: 0, deltaY: -440)
+        XCTAssertTrue(closeHealth.isHittable, "The close button should stay visible above the results.")
+        recordWindow(app, "40-results")
 
         app.terminate()
     }

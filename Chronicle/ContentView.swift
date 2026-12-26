@@ -116,6 +116,72 @@ nonisolated struct PopoverTodaySnapshot: Equatable {
     }
 }
 
+struct MenuStatusHeader: View {
+    let state: CaptureRuntimePresentationState
+    let openCaptureHealth: () -> Void
+    let openSettings: () -> Void
+
+    var body: some View {
+        let (statusText, tone) = presentation
+        HStack(spacing: DesignSystem.Spacing.sm) {
+            JournalMark(side: 30)
+            Text("app.name")
+                .font(DesignSystem.Typography.wordmark)
+                .lineLimit(1)
+                .minimumScaleFactor(0.9)
+            Spacer(minLength: 0)
+
+            if state == .captureSaveFailed {
+                Button(action: openCaptureHealth) {
+                    StatusPill(
+                        statusText,
+                        systemImage: "externaldrive.badge.exclamationmark",
+                        tone: tone
+                    )
+                    .fixedSize()
+                }
+                .buttonStyle(.plain)
+                .help(L("popover.tracking.failure_action"))
+                .accessibilityLabel(L("popover.tracking.failure_action"))
+                .accessibilityIdentifier("popover.captureSaveFailure")
+            } else {
+                RecordingStatus(title: statusText, color: tone.color)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .help(statusText)
+            }
+
+            Button(action: openSettings) {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 15))
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
+                    .frame(width: 22, height: 22)
+            }
+            .buttonStyle(SubtleButtonStyle())
+            .help(L("menu.preferences"))
+            .accessibilityLabel(L("menu.preferences"))
+            .accessibilityIdentifier("popover.openSettings")
+        }
+    }
+
+    private var presentation: (String, DesignSystem.StatusTone) {
+        switch state {
+        case .archivePreparing:
+            return (L("popover.tracking.archive_preparing"), .info)
+        case .archiveUnavailable:
+            return (L("popover.tracking.archive_unavailable"), .critical)
+        case .setupRequired:
+            return (L("popover.tracking.setup_required"), .info)
+        case .captureSaveFailed:
+            return (L("popover.tracking.capture_failed"), .critical)
+        case .paused:
+            return (L("popover.tracking.paused"), .warning)
+        case .recording:
+            return (L("popover.tracking.running"), .success)
+        }
+    }
+}
+
 struct ContentView: View {
     @EnvironmentObject private var appState: AppState
     @ObservedObject private var idleRuntime = AppState.shared.idleRuntime
@@ -141,7 +207,9 @@ struct ContentView: View {
     var body: some View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 11) {
-                header
+                MenuStatusHeader(state: captureRuntimeState, openCaptureHealth: openCaptureHealth) {
+                    AppWindowRouter.shared.open(.settings())
+                }
                 if let archiveUnavailableMessage {
                     archiveUnavailableCard(message: archiveUnavailableMessage)
                 }
@@ -238,48 +306,6 @@ struct ContentView: View {
         }
         .onChange(of: appState.archiveStartupErrorMessage) { _, _ in
             refreshPopoverData()
-        }
-    }
-
-    private var header: some View {
-        HStack(spacing: DesignSystem.Spacing.sm) {
-            JournalMark(side: 30)
-            Text("app.name")
-                .font(DesignSystem.Typography.wordmark)
-
-            Spacer(minLength: DesignSystem.Spacing.sm)
-
-            if captureRuntimeState == .captureSaveFailed {
-                Button(action: openCaptureHealth) {
-                    StatusPill(
-                        trackingStatusText,
-                        systemImage: trackingStatusIconName,
-                        tone: trackingStatusTone
-                    )
-                }
-                .buttonStyle(.plain)
-                .help(L("popover.tracking.open_health"))
-                .accessibilityLabel(L("popover.tracking.failure_action"))
-                .accessibilityIdentifier("popover.captureSaveFailure")
-            } else {
-                RecordingStatus(title: trackingStatusText, color: trackingStatusTone.color)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                    .help(trackingStatusText)
-            }
-
-            Button {
-                AppWindowRouter.shared.open(.settings())
-            } label: {
-                Image(systemName: "gearshape")
-                    .font(.system(size: 15))
-                    .foregroundStyle(DesignSystem.Colors.secondaryText)
-                    .frame(width: 22, height: 22)
-            }
-            .buttonStyle(SubtleButtonStyle())
-            .help(L("menu.preferences"))
-            .accessibilityLabel(L("menu.preferences"))
-            .accessibilityIdentifier("popover.openSettings")
         }
     }
 
@@ -841,57 +867,8 @@ struct ContentView: View {
         return name
     }
 
-    private var trackingStatusText: String {
-        switch captureRuntimeState {
-        case .archivePreparing:
-            return L("popover.tracking.archive_preparing")
-        case .archiveUnavailable:
-            return L("popover.tracking.archive_unavailable")
-        case .setupRequired:
-            return L("popover.tracking.setup_required")
-        case .captureSaveFailed:
-            return L("popover.tracking.capture_failed")
-        case .paused:
-            return L("popover.tracking.paused")
-        case .recording:
-            return L("popover.tracking.running")
-        }
-    }
-
     private var runtimeCaptureAvailable: Bool {
         appState.archiveReady && appState.onboardingCompleted
-    }
-
-    private var trackingStatusIconName: String {
-        switch captureRuntimeState {
-        case .archivePreparing:
-            return "clock.arrow.circlepath"
-        case .archiveUnavailable:
-            return "externaldrive.badge.exclamationmark"
-        case .setupRequired:
-            return "checklist"
-        case .captureSaveFailed:
-            return "externaldrive.badge.exclamationmark"
-        case .paused:
-            return "pause.circle.fill"
-        case .recording:
-            return "record.circle"
-        }
-    }
-
-    private var trackingStatusTone: DesignSystem.StatusTone {
-        switch captureRuntimeState {
-        case .archivePreparing:
-            return .info
-        case .archiveUnavailable, .captureSaveFailed:
-            return .critical
-        case .setupRequired:
-            return .info
-        case .paused:
-            return .warning
-        case .recording:
-            return .success
-        }
     }
 
     private var captureRuntimeState: CaptureRuntimePresentationState {

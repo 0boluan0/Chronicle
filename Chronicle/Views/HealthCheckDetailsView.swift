@@ -18,13 +18,21 @@ struct HealthCheckDetailsView: View {
     @State private var statusIsError = false
     @State private var ownsFeedbackBundleCreation = false
 
+    var paneHeight: CGFloat = AppWindowMetrics.preferencesDefault.height
     let onClose: () -> Void
+
+    // The sheet attaches below the Settings title bar. Size it against
+    // the visible pane, never the full length of the scrolled support page.
+    static func heightLimit(in paneHeight: CGFloat) -> CGFloat {
+        max(400, paneHeight - 76)
+    }
 
     private var isCreatingFeedbackBundle: Bool {
         feedbackBundleService.isCreating
     }
 
     var body: some View {
+        let limit = Self.heightLimit(in: paneHeight)
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.lg) {
             header
 
@@ -50,12 +58,12 @@ struct HealthCheckDetailsView: View {
         }
         .padding(.top, DesignSystem.Spacing.lg)
         .frame(
-            minWidth: 440,
-            idealWidth: 720,
+            minWidth: 540,
+            idealWidth: 640,
             maxWidth: .infinity,
-            minHeight: 480,
-            idealHeight: 720,
-            maxHeight: .infinity,
+            minHeight: 400,
+            idealHeight: min(640, limit),
+            maxHeight: limit,
             alignment: .topLeading
         )
         .background(DesignSystem.Colors.paper)

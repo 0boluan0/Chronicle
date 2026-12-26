@@ -778,6 +778,48 @@ extension TimeEstimateTests {
     }
 
     @MainActor
+    func testMenuStatusFitsWithoutTruncatingTheSaveWarning() throws {
+        let language = AppLanguageManager.shared
+        let saved = language.currentLanguage
+        defer { language.currentLanguage = saved }
+        let states: [CaptureRuntimePresentationState] = [
+            .recording, .paused, .setupRequired, .archivePreparing, .archiveUnavailable, .captureSaveFailed
+        ]
+        let inset = DesignSystem.Spacing.lg
+        for id in ["en", "zh-Hans"] {
+            language.currentLanguage = id
+            let locale = language.currentLocale
+            for state in states {
+                // A constrained frame can pass even with an ellipsis. Measure
+                // the uncompressed header, then render it at both real sizes.
+                let header = MenuStatusHeader(state: state, openCaptureHealth: {}, openSettings: {})
+                    .fixedSize()
+                    .environment(\.locale, locale)
+                let width = NSHostingView(rootView: header).fittingSize.width
+                XCTAssertLessThanOrEqual(width + inset * 2, AppWindowMetrics.popoverMinimum.width,
+                                         "Menu status \(state) in \(id) needs \(width) points before insets")
+            }
+            for width in [AppWindowMetrics.popoverMinimum.width, AppWindowMetrics.popoverDefault.width] {
+                let dark = (id == "en") == (width == AppWindowMetrics.popoverDefault.width)
+                let sample = VStack(spacing: 14) {
+                    ForEach(states.indices, id: \.self) { index in
+                        MenuStatusHeader(state: states[index], openCaptureHealth: {}, openSettings: {})
+                    }
+                }
+                .padding(inset)
+                .frame(width: width)
+                .fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(DesignSystem.Colors.primaryText)
+                .background(DesignSystem.Colors.paper)
+                .environment(\.locale, locale)
+                .environment(\.colorScheme, dark ? .dark : .light)
+                try capture(sample, name: "\(id)-status-\(Int(width))", dark: dark,
+                            width: width, heights: 265...310)
+            }
+        }
+    }
+
+    @MainActor
     func testWelcomeExampleFitsBothWindowWidthsAndMatchesTheStudyTotal() throws {
         let language = AppLanguageManager.shared
         let saved = language.currentLanguage
@@ -899,6 +941,12 @@ extension TimeEstimateTests {
 
     @MainActor
     func testIllustratedSettingsHeadersAndSupportActionsWrapWithThePane() throws {
+        for height in [AppWindowMetrics.preferencesMinimum.height, AppWindowMetrics.preferencesDefault.height, 900] {
+            let limit = HealthCheckDetailsView.heightLimit(in: height)
+            XCTAssertGreaterThanOrEqual(limit, 400)
+            XCTAssertLessThanOrEqual(limit, height - 60)
+        }
+        XCTAssertEqual(HealthCheckDetailsView.heightLimit(in: 0), 400)
         let language = AppLanguageManager.shared
         let saved = language.currentLanguage
         defer { language.currentLanguage = saved }

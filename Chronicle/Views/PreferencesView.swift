@@ -314,8 +314,10 @@ struct PreferencesView: View {
                 )
             }
         case .support:
-            PreferencesSectionScrollView {
-                SupportPreferencesView()
+            GeometryReader { pane in
+                PreferencesSectionScrollView {
+                    SupportPreferencesView(paneHeight: pane.size.height)
+                }
             }
         case .privacy:
             PreferencesSectionScrollView(

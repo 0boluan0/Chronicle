@@ -9,6 +9,8 @@ import AppKit
 import SwiftUI
 
 struct SupportPreferencesView: View {
+    let paneHeight: CGFloat
+
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var languageManager: AppLanguageManager
     @ObservedObject private var healthCheck = HealthCheckService.shared
@@ -218,7 +220,7 @@ struct SupportPreferencesView: View {
             openPendingHealthReportIfNeeded()
         }
         .sheet(isPresented: $showHealthReport) {
-            HealthCheckDetailsView {
+            HealthCheckDetailsView(paneHeight: paneHeight) {
                 showHealthReport = false
             }
             .environmentObject(appState)

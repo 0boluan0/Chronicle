@@ -2845,7 +2845,7 @@
 "menu.status.archive_preparing" = "Preparing encrypted archive · not recording yet";
 "popover.tracking.archive_preparing" = "Opening archive";
 "menu.status.capture_failed" = "Some activity wasn’t saved · Open App Health";
-"popover.tracking.capture_failed" = "Some activity was not saved";
+"popover.tracking.capture_failed" = "Save failed";
 "popover.tracking.capture_failed_detail" = "Your timeline may have gaps since Chronicle opened.";
 "popover.tracking.failure_action" = "Some activity was not saved. Open App Health";
 "popover.tracking.open_health" = "Open App Health";

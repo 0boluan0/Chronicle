@@ -2844,7 +2844,7 @@
 "menu.status.archive_preparing" = "正在准备加密档案 · 尚未记录";
 "popover.tracking.archive_preparing" = "正在打开档案";
 "menu.status.capture_failed" = "部分活动未能保存 · 打开运行状况";
-"popover.tracking.capture_failed" = "部分活动未能保存";
+"popover.tracking.capture_failed" = "部分活动未保存";
 "popover.tracking.capture_failed_detail" = "本次打开 Chronicle 后，时间线里可能缺少记录。";
 "popover.tracking.failure_action" = "部分活动未能保存。打开运行状况";
 "popover.tracking.open_health" = "打开运行状况";
