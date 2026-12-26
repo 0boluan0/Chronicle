@@ -774,8 +774,7 @@ private struct WorkBlockHistoryRow: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Self.accessibilitySummary(item))
-                    .accessibilityValue(focusSource.map { L($0.rowValueLocalizationKey) } ?? "")
+                    .accessibilityLabel(accessibilitySummary)
                     .accessibilityIdentifier("timeline.workBlock.\(item.id).summary")
 
                     if let snapshotID = item.reviewSnapshotId {
@@ -911,7 +910,9 @@ private struct WorkBlockHistoryRow: View {
         return String(format: L("duration.minutes"), minutes)
     }
 
-    private static func accessibilitySummary(_ item: WorkBlockHistoryItem) -> String {
+    // AX groups on macOS can drop custom values. Keep the focus context in
+    // the spoken summary so a highlighted row is identifiable without color.
+    private var accessibilitySummary: String {
         let source = item.source == .manual
             ? L("pending_review.source.manual")
             : L("pending_review.source.automatic")
@@ -921,15 +922,17 @@ private struct WorkBlockHistoryRow: View {
         let status = item.isReviewed
             ? L("timeline.work_blocks.reviewed")
             : L("timeline.work_blocks.pending")
-        return String(
+        let summary = String(
             format: L("timeline.work_blocks.accessibility.summary"),
             item.title,
-            timeRange(item),
-            durationText(item.durationSeconds),
+            Self.timeRange(item),
+            Self.durationText(item.durationSeconds),
             source,
             category,
             status
         )
+        guard let focusSource else { return summary }
+        return summary + " · " + L(focusSource.rowValueLocalizationKey)
     }
 
     private static func timeText(_ timestamp: Int64) -> String {

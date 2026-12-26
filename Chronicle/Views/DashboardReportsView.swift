@@ -3738,6 +3738,7 @@ private struct ReportToolSurface<Content: View>: View {
     var body: some View {
         if let accessibilityIdentifier {
             surface
+                .accessibilityElement(children: .contain)
                 .accessibilityIdentifier(accessibilityIdentifier)
         } else {
             surface
@@ -3991,6 +3992,7 @@ private struct ReportNotesEditorView: View {
                     .scrollContentBackground(.hidden)
                     .padding(DesignSystem.Spacing.sm)
                     .frame(minHeight: 96, maxHeight: 140)
+                    .accessibilityLabel(L("reports.notes.label"))
                     .accessibilityIdentifier("\(accessibilityPrefix).notes.text")
 
                 if text.isEmpty {

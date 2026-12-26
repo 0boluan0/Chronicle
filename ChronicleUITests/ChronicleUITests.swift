@@ -1185,9 +1185,11 @@ final class ChronicleUITests: XCTestCase {
                 surfaceLabel(english: "Reviewed", simplifiedChinese: "已复盘")
             )
         )
-        XCTAssertEqual(
-            reviewedSummary.value as? String,
-            surfaceLabel(english: "Included in saved review", simplifiedChinese: "已包含在已保存复盘中")
+        XCTAssertTrue(
+            reviewedSummary.label.contains(
+                surfaceLabel(english: "Included in saved review", simplifiedChinese: "已包含在已保存复盘中")
+            ),
+            reviewedSummary.label
         )
         let reviewHistory = app.buttons.matching(
             NSPredicate(format: "identifier BEGINSWITH %@ AND identifier ENDSWITH %@", "timeline.review.", ".history")
@@ -2094,37 +2096,24 @@ final class ChronicleUITests: XCTestCase {
                       || app.staticTexts[replacementTitle].exists, csvReplacementPolicy.debugDescription)
         XCTAssertTrue(app.buttons["reports.daily.resetTemplate"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["reports.weekly.resetTemplate"].waitForExistence(timeout: 5))
-        let dailyTemplate = app.descendants(matching: .any)["reports.daily.template.text"]
-        let weeklyTemplate = app.descendants(matching: .any)["reports.weekly.template.text"]
-        XCTAssertTrue(dailyTemplate.waitForExistence(timeout: 5))
-        XCTAssertTrue(weeklyTemplate.waitForExistence(timeout: 5))
-        let dailyTemplateText = (dailyTemplate.value as? String) ?? dailyTemplate.label
-        let weeklyTemplateText = (weeklyTemplate.value as? String) ?? weeklyTemplate.label
-        XCTAssertTrue(
-            dailyTemplateText.contains(
-                surfaceLabel(english: "# Daily Review", simplifiedChinese: "# 每日复盘")
-            ),
-            "The built-in daily template should follow the selected app language."
-        )
-        XCTAssertTrue(
-            weeklyTemplateText.contains(
-                surfaceLabel(english: "# Weekly Review", simplifiedChinese: "# 每周复盘")
-            ),
-            "The built-in weekly template should follow the selected app language."
-        )
-        XCTAssertTrue(
-            app.descendants(matching: .any)["reports.daily.templatePresets.preview"]
-                .waitForExistence(timeout: 5)
-        )
-        XCTAssertTrue(
-            app.descendants(matching: .any)["reports.weekly.templatePresets.preview"]
-                .waitForExistence(timeout: 5)
-        )
+        // The adaptive grid creates the weekly composer only as it enters the viewport.
+        for (kind, title) in [
+            ("daily", surfaceLabel(english: "# Daily Review", simplifiedChinese: "# 每日复盘")),
+            ("weekly", surfaceLabel(english: "# Weekly Review", simplifiedChinese: "# 每周复盘"))
+        ] {
+            let template = app.textViews["reports.\(kind).template.text"]
+            XCTAssertTrue(scroll(reportsScroll, to: template, attempts: 20, deltaY: -240))
+            let content = try XCTUnwrap(template.value as? String)
+            XCTAssertTrue(content.contains(title), "Expected \(title) in \(content.prefix(60))")
+            XCTAssertTrue(
+                app.descendants(matching: .any)["reports.\(kind).templatePresets.preview"]
+                    .waitForExistence(timeout: 5)
+            )
+        }
         XCTAssertFalse(app.descendants(matching: .any)["reports.closeout.workspace"].exists)
 
-        let dailyNotes = app.descendants(matching: .any)["reports.daily.notes.text"]
-        XCTAssertTrue(dailyNotes.waitForExistence(timeout: 5))
-        XCTAssertTrue(scroll(reportsScroll, to: dailyNotes, attempts: 20, deltaY: -250))
+        let dailyNotes = app.textViews["reports.daily.notes.text"]
+        XCTAssertTrue(scroll(reportsScroll, to: dailyNotes, attempts: 20, deltaY: 210))
         replaceText("Unsaved report note", in: dailyNotes, app: app)
 
         selectReviewedMarkdown(in: app)
@@ -2603,8 +2592,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["privacy.storage.folderRow"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["privacy.storage.dangerRow"].waitForExistence(timeout: 5))
         let wipeData = app.buttons["privacy.wipeData"]
-        XCTAssertTrue(wipeData.waitForExistence(timeout: 5))
-        XCTAssertTrue(scroll(app.scrollViews["preferences.page.scroll"], to: wipeData, attempts: 16, deltaY: -230))
+        XCTAssertTrue(scroll(preferencesScroll, to: wipeData, attempts: 16, deltaY: -230))
         clickElement(wipeData, in: app)
 
         let createRecoveryBeforeWipe = app.buttons["privacy.wipePreparation.createArchive"]
@@ -2639,6 +2627,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["privacy.storage.resetPath.open"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["privacy.storage.resetPath.backup"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["privacy.storage.resetPath.delete"].exists)
+        XCTAssertTrue(scroll(preferencesScroll, to: app.buttons["privacy.openSupport"], attempts: 12, deltaY: -190))
         XCTAssertTrue(app.descendants(matching: .any)["privacy.sharing.header"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["privacy.sharing.actions"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["privacy.sharing.supportDestination"].waitForExistence(timeout: 5))
@@ -3722,7 +3711,12 @@ final class ChronicleUITests: XCTestCase {
         clickElement(element, in: app)
         ensureForeground(app)
         app.typeKey("a", modifierFlags: .command)
-        enterFocusedText(text, app: app)
+        if element.elementType == .textView {
+            // A TextEditor accepts literal tabs as part of the document.
+            app.typeText(text)
+        } else {
+            enterFocusedText(text, app: app)
+        }
         let settled = waitUntil(timeout: 5) {
             String(describing: element.value ?? "") == text
         }
