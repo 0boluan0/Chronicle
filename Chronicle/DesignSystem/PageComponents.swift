@@ -1,5 +1,26 @@
 import SwiftUI
 
+struct SidebarIdentity<Detail: View>: View {
+    @ViewBuilder let detail: () -> Detail
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable().scaledToFit().frame(width: 39, height: 39)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("app.name").font(.system(size: 17, weight: .semibold, design: .rounded))
+                detail().font(DesignSystem.Typography.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 15)
+        .padding(.top, 10)
+        .padding(.bottom, 16)
+        .accessibilityElement(children: .combine)
+    }
+}
+
 struct PageHeading: View {
     let title: LocalizedStringKey
     let detail: LocalizedStringKey

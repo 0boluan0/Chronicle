@@ -81,14 +81,11 @@ struct PrivacyPreferencesView: View {
     var body: some View {
         PreferencesPageLayout(
             titleKey: "preferences.privacy",
-            descriptionKey: "privacy.page.description",
-            systemImage: "hand.raised",
-            statusText: permissionSummaryText,
-            statusSystemImage: titleCaptureIconName,
-            tone: permissionTone
+            descriptionKey: "privacy.page.description"
         ) {
             overviewSection
             captureSection
+            filePrivacyNotes
             localDataSection
             sharingSection
             telemetrySection
@@ -209,152 +206,35 @@ struct PrivacyPreferencesView: View {
 
     private var overviewSection: some View {
         SectionCard(title: "privacy.overview.title") {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                Text("privacy.overview.body")
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(4)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-
-                LazyVGrid(
-                    columns: adaptiveColumns(minimum: 150, spacing: DesignSystem.Spacing.md),
-                    alignment: .leading,
-                    spacing: DesignSystem.Spacing.md
-                ) {
-                    MetricValueView(
-                        title: "privacy.summary.storage",
-                        value: L("privacy.summary.local"),
-                        systemImage: "externaldrive",
-                        tone: .success
-                    )
-                    MetricValueView(
-                        title: "privacy.summary.title_capture",
-                        value: titleCaptureSummaryText,
-                        systemImage: "text.viewfinder",
-                        tone: titleCaptureTone
-                    )
-                    MetricValueView(
-                        title: "privacy.summary.permission",
-                        value: permissionSummaryText,
-                        systemImage: "hand.raised",
-                        tone: permissionTone
-                    )
-                    MetricValueView(
-                        title: "privacy.summary.telemetry",
-                        value: telemetrySummaryText,
-                        systemImage: "waveform.path.ecg",
-                        tone: telemetryTone
-                    )
-                }
-
-                privacyReleaseGuardrails
+            SummaryGrid(minimum: 115, spacing: 12) {
+                MetricValueView(title: "privacy.summary.storage", value: L("privacy.summary.local"),
+                                systemImage: "externaldrive", tone: .info)
+                MetricValueView(title: "privacy.summary.title_capture", value: titleCaptureSummaryText,
+                                systemImage: "text.viewfinder", tone: titleCaptureTone)
+                MetricValueView(title: "privacy.summary.permission", value: permissionSummaryText,
+                                systemImage: "hand.raised", tone: permissionTone)
+                MetricValueView(title: "privacy.summary.telemetry", value: telemetrySummaryText,
+                                systemImage: "waveform.path.ecg", tone: telemetryTone)
             }
         }
     }
 
-    private var privacyReleaseGuardrails: some View {
-        RowSurface(tone: .info) {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                LazyVGrid(
-                    columns: adaptiveColumns(minimum: 230, spacing: DesignSystem.Spacing.md),
-                    alignment: .leading,
-                    spacing: DesignSystem.Spacing.sm
-                ) {
-                    HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-                        IconWell(
-                            systemImage: "checkmark.shield",
-                            tone: .info,
-                            accessibilityLabel: L("privacy.guardrails.title")
-                        )
-
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("privacy.guardrails.title")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundColor(DesignSystem.Colors.primaryText)
-                                .lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
-
-                            Text("privacy.guardrails.detail")
-                                .font(DesignSystem.Typography.caption)
-                                .foregroundColor(DesignSystem.Colors.secondaryText)
-                                .lineLimit(3)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-
-                    StatusPill(
-                        titleCaptureSummaryText,
-                        systemImage: titleCaptureIconName,
-                        tone: titleCaptureTone
-                    )
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-
-                LazyVGrid(
-                    columns: adaptiveColumns(minimum: 180, spacing: DesignSystem.Spacing.sm),
-                    alignment: .leading,
-                    spacing: DesignSystem.Spacing.sm
-                ) {
-                    privacyGuardrailItem(
-                        systemImage: "text.viewfinder",
-                        titleKey: "privacy.guardrails.mode_title",
-                        detailKey: "privacy.guardrails.mode_detail",
-                        tone: titleCaptureTone,
-                        accessibilityIdentifier: "privacy.guardrails.mode"
-                    )
-                    privacyGuardrailItem(
-                        systemImage: "square.and.arrow.down",
-                        titleKey: "privacy.guardrails.export_title",
-                        detailKey: "privacy.guardrails.export_detail",
-                        tone: .success,
-                        accessibilityIdentifier: "privacy.guardrails.export"
-                    )
-                    privacyGuardrailItem(
-                        systemImage: "shippingbox",
-                        titleKey: "privacy.guardrails.support_title",
-                        detailKey: "privacy.guardrails.support_detail",
-                        tone: .info,
-                        accessibilityIdentifier: "privacy.guardrails.support"
-                    )
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+    private var filePrivacyNotes: some View {
+        SectionCard(title: "privacy.guardrails.title") {
+            PreferenceLabel(icon: "text.viewfinder", title: "privacy.guardrails.mode_title",
+                            detail: "privacy.guardrails.mode_detail")
+                .accessibilityIdentifier("privacy.guardrails.mode")
+            Divider()
+            PreferenceLabel(icon: "square.and.arrow.down", title: "privacy.guardrails.export_title",
+                            detail: "privacy.guardrails.export_detail")
+                .accessibilityIdentifier("privacy.guardrails.export")
+            Divider()
+            PreferenceLabel(icon: "shippingbox", title: "privacy.guardrails.support_title",
+                            detail: "privacy.guardrails.support_detail")
+                .accessibilityIdentifier("privacy.guardrails.support")
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("privacy.guardrails")
-    }
-
-    private func privacyGuardrailItem(
-        systemImage: String,
-        titleKey: LocalizedStringKey,
-        detailKey: LocalizedStringKey,
-        tone: DesignSystem.StatusTone,
-        accessibilityIdentifier: String
-    ) -> some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
-            Image(systemName: systemImage)
-                .font(.caption.weight(.semibold))
-                .foregroundColor(tone.color)
-                .frame(width: 16, height: 18)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(titleKey)
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Text(detailKey)
-                    .font(.caption2)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .frame(maxWidth: .infinity, minHeight: 62, alignment: .topLeading)
-        .accessibilityIdentifier(accessibilityIdentifier)
     }
 
     private func privacyStatusHeader(
@@ -366,69 +246,12 @@ struct PrivacyPreferencesView: View {
         statusIcon: String,
         accessibilityIdentifier: String
     ) -> some View {
-        privacyStatusHeader(
-            systemImage: systemImage,
-            tone: tone,
-            title: title,
-            detail: detail,
-            status: status,
-            statusIcon: statusIcon,
-            accessibilityIdentifier: accessibilityIdentifier
-        ) {
-            EmptyView()
+        AdaptiveRow(leadingWidth: 186) {
+            PreferenceLabel(icon: systemImage, title: title, detail: detail, tone: tone)
+            StatusPill(status, systemImage: statusIcon, tone: tone)
         }
-    }
-
-    private func privacyStatusHeader<Trailing: View>(
-        systemImage: String,
-        tone: DesignSystem.StatusTone,
-        title: LocalizedStringKey,
-        detail: LocalizedStringKey,
-        status: String,
-        statusIcon: String,
-        accessibilityIdentifier: String,
-        @ViewBuilder trailing: () -> Trailing
-    ) -> some View {
-        LazyVGrid(
-            columns: adaptiveColumns(minimum: 240, spacing: DesignSystem.Spacing.md),
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.sm
-        ) {
-            privacyStatusLead(systemImage: systemImage, tone: tone, title: title, detail: detail)
-
-            privacyResponsiveActions {
-                StatusPill(status, systemImage: statusIcon, tone: tone)
-                trailing()
-            }
-            .frame(maxWidth: .infinity, alignment: .trailing)
-        }
+        .accessibilityElement(children: .combine)
         .accessibilityIdentifier(accessibilityIdentifier)
-    }
-
-    private func privacyStatusLead(
-        systemImage: String,
-        tone: DesignSystem.StatusTone,
-        title: LocalizedStringKey,
-        detail: LocalizedStringKey
-    ) -> some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-            IconWell(systemImage: systemImage, tone: tone)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Text(detail)
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
     }
 
     private func privacyActionRow<Action: View>(
@@ -439,32 +262,21 @@ struct PrivacyPreferencesView: View {
         accessibilityIdentifier: String,
         @ViewBuilder action: () -> Action
     ) -> some View {
-        RowSurface(tone: tone) {
-            LazyVGrid(
-                columns: adaptiveColumns(minimum: 240, spacing: DesignSystem.Spacing.md),
-                alignment: .leading,
-                spacing: DesignSystem.Spacing.sm
-            ) {
-                privacyStatusLead(systemImage: systemImage, tone: tone, title: title, detail: detail)
-                action()
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-            }
+        AdaptiveRow(leadingWidth: 210) {
+            PreferenceLabel(icon: systemImage, title: title, detail: detail, tone: tone)
+            action()
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier(accessibilityIdentifier)
     }
 
     private var captureSection: some View {
         SectionCard(title: "privacy.capture.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                privacyStatusHeader(
-                    systemImage: "text.viewfinder",
-                    tone: titleCaptureTone,
-                    title: "privacy.capture.heading",
-                    detail: "privacy.capture.detail",
-                    status: titleCaptureStatusText,
-                    statusIcon: titleCaptureIconName,
-                    accessibilityIdentifier: "privacy.capture.header"
-                ) {
+                HStack(spacing: 14) {
+                    PreferenceLabel(icon: "text.viewfinder", title: "privacy.capture.heading",
+                                    detail: "privacy.capture.detail")
+                        .accessibilityIdentifier("privacy.capture.header")
                     Toggle("preferences.window_titles.capture", isOn: windowTitleCaptureBinding)
                         .labelsHidden()
                         .toggleStyle(.switch)
@@ -479,6 +291,7 @@ struct PrivacyPreferencesView: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                .labelsHidden()
                 .disabled(!appState.windowTitleCaptureEnabled)
                 .accessibilityIdentifier("privacy.windowTitleMode")
 
@@ -486,6 +299,7 @@ struct PrivacyPreferencesView: View {
                     .font(DesignSystem.Typography.caption)
                     .foregroundColor(DesignSystem.Colors.secondaryText)
 
+                Divider()
                 WindowTitleAllowlistEditorView(
                     accessibilityIdentifier: "privacy.windowTitles.editor"
                 )
@@ -577,7 +391,7 @@ struct PrivacyPreferencesView: View {
                             .font(DesignSystem.Typography.caption.weight(.semibold))
                             .foregroundColor(DesignSystem.Colors.secondaryText)
                         Text(DatabaseService.shared.databasePath)
-                            .font(.caption.monospaced())
+                            .font(DesignSystem.Typography.caption.monospaced())
                             .foregroundColor(DesignSystem.Colors.secondaryText)
                             .textSelection(.enabled)
                             .lineLimit(2)
@@ -585,7 +399,7 @@ struct PrivacyPreferencesView: View {
                     .padding(.top, DesignSystem.Spacing.xs)
                 } label: {
                     privacyActionLabel(L("privacy.storage.technical_details"), systemImage: "wrench.and.screwdriver")
-                        .font(.caption.weight(.medium))
+                        .font(DesignSystem.Typography.caption.weight(.medium))
                 }
 
                 Divider()
@@ -934,15 +748,11 @@ struct PrivacyPreferencesView: View {
     }
 
     private var sharingActionsGroup: some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-            LazyVGrid(
-                columns: adaptiveColumns(minimum: 260, spacing: DesignSystem.Spacing.md),
-                alignment: .leading,
-                spacing: DesignSystem.Spacing.sm
-            ) {
-                diagnosticsActionRow
-                supportDestinationRow
-            }
+        VStack(alignment: .leading, spacing: 12) {
+            Divider()
+            diagnosticsActionRow
+            Divider()
+            supportDestinationRow
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("privacy.sharing.actions")
@@ -993,68 +803,19 @@ struct PrivacyPreferencesView: View {
 
     private var telemetrySection: some View {
         SectionCard(title: "privacy.telemetry_title") {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                privacyStatusHeader(
-                    systemImage: "waveform.path.ecg",
-                    tone: telemetryTone,
-                    title: "privacy.telemetry.heading",
-                    detail: "privacy.telemetry_note",
-                    status: telemetryStatusText,
-                    statusIcon: telemetryIconName,
-                    accessibilityIdentifier: "privacy.telemetry.header"
-                )
-
-                Divider()
-
-                telemetryPromiseRow
-
-                telemetryToggleRow
-
-                telemetryExportActionRow
-
-                StatusBannerView(status: telemetryStatus, accessibilityIdentifier: "privacy.telemetryStatus")
+            HStack(spacing: 14) {
+                PreferenceLabel(icon: "waveform.path.ecg", title: "privacy.telemetry_enabled",
+                                detail: "privacy.telemetry_note")
+                    .accessibilityIdentifier("privacy.telemetry.header")
+                Toggle("privacy.telemetry_enabled", isOn: $appState.telemetryEnabled)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private var telemetryToggleRow: some View {
-        RowSurface(tone: telemetryTone) {
-            LazyVGrid(
-                columns: adaptiveColumns(minimum: 220, spacing: DesignSystem.Spacing.md),
-                alignment: .leading,
-                spacing: DesignSystem.Spacing.sm
-            ) {
-                privacyStatusLead(
-                    systemImage: "switch.2",
-                    tone: telemetryTone,
-                    title: "privacy.telemetry_enabled",
-                    detail: "privacy.telemetry_note"
-                )
-
-                privacyResponsiveActions {
-                    StatusPill(telemetryStatusText, systemImage: telemetryIconName, tone: telemetryTone)
-                    Toggle("privacy.telemetry_enabled", isOn: $appState.telemetryEnabled)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                }
-                .frame(maxWidth: .infinity, alignment: .trailing)
-            }
-        }
-        .accessibilityIdentifier("privacy.telemetry.toggleRow")
-    }
-
-    private func privacyResponsiveActions<Content: View>(
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: DesignSystem.Spacing.sm) {
-                content()
-            }
-
-            VStack(alignment: .trailing, spacing: DesignSystem.Spacing.sm) {
-                content()
-            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("privacy.telemetry.toggleRow")
+            Divider()
+            telemetryExportActionRow
+            StatusBannerView(status: telemetryStatus, accessibilityIdentifier: "privacy.telemetryStatus")
         }
     }
 
@@ -1079,20 +840,6 @@ struct PrivacyPreferencesView: View {
             .buttonStyle(.bordered)
             .disabled(isExportingTelemetry)
             .accessibilityIdentifier("privacy.exportTelemetry")
-        }
-    }
-
-    private var telemetryPromiseRow: some View {
-        RowSurface(tone: .success) {
-            privacyStatusHeader(
-                systemImage: "lock.doc",
-                tone: .success,
-                title: "privacy.telemetry.local_title",
-                detail: "privacy.telemetry.local_detail",
-                status: L("privacy.status.no_upload"),
-                statusIcon: "arrow.up.circle",
-                accessibilityIdentifier: "privacy.telemetry.promise"
-            )
         }
     }
 
@@ -1167,23 +914,6 @@ struct PrivacyPreferencesView: View {
         return L("privacy.status.enabled")
     }
 
-    private var titleCaptureStatusText: String {
-        titleCaptureSummaryText
-    }
-
-    private var titleCaptureIconName: String {
-        if !appState.windowTitleCaptureEnabled {
-            return "pause.circle"
-        }
-        if appState.windowTitleAllowedBundleIDs.isEmpty {
-            return "app.badge"
-        }
-        if !appState.accessibilityAuthorized {
-            return "exclamationmark.triangle.fill"
-        }
-        return "checkmark.seal.fill"
-    }
-
     private var titleCaptureTone: DesignSystem.StatusTone {
         if !appState.windowTitleCaptureEnabled {
             return .neutral
@@ -1215,14 +945,6 @@ struct PrivacyPreferencesView: View {
 
     private var telemetrySummaryText: String {
         appState.telemetryEnabled ? L("privacy.status.enabled") : L("privacy.status.off")
-    }
-
-    private var telemetryStatusText: String {
-        telemetrySummaryText
-    }
-
-    private var telemetryIconName: String {
-        appState.telemetryEnabled ? "checkmark.circle.fill" : "pause.circle"
     }
 
     private var telemetryTone: DesignSystem.StatusTone {
@@ -1825,7 +1547,7 @@ private struct PortableArchiveCreateSheet: View {
                         .accessibilityIdentifier("privacy.portableArchive.heading")
                     Text("privacy.portable_archive.create_sheet.detail")
                         .font(DesignSystem.Typography.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -1840,13 +1562,13 @@ private struct PortableArchiveCreateSheet: View {
 
             if let validationMessage {
                 Label(validationMessage, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
+                    .font(DesignSystem.Typography.caption)
                     .foregroundStyle(DesignSystem.StatusTone.warning.color)
                     .accessibilityIdentifier("privacy.portableArchive.validation")
             } else {
                 Label("privacy.portable_archive.passphrase_help", systemImage: "key")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
             }
 
             HStack {
@@ -1997,7 +1719,7 @@ private struct PortableArchiveRestoreSheet: View {
                         : "privacy.portable_archive.restore_flow.review.detail"
                 )
                 .font(DesignSystem.Typography.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
                 .accessibilityIdentifier("privacy.portableArchive.restoreFlow.detail")
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -2014,14 +1736,14 @@ private struct PortableArchiveRestoreSheet: View {
     private var selectedArchive: some View {
         RowSurface(tone: .info, isHovering: false) {
             HStack(spacing: DesignSystem.Spacing.md) {
-                Image(systemName: "doc.badge.lock")
+                Image(systemName: "lock.doc")
                     .foregroundStyle(DesignSystem.StatusTone.info.color)
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text("privacy.portable_archive.restore_flow.source.label")
                         .font(DesignSystem.Typography.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
                     Text(sourceDescription)
                         .font(.body.weight(.medium))
                         .lineLimit(2)
@@ -2030,7 +1752,7 @@ private struct PortableArchiveRestoreSheet: View {
                         .accessibilityIdentifier("privacy.portableArchive.restoreFlow.source.fileName")
                     Text(sourceParentDescription)
                         .font(DesignSystem.Typography.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .textSelection(.enabled)
@@ -2060,13 +1782,13 @@ private struct PortableArchiveRestoreSheet: View {
 
             if let validationMessage {
                 Label(validationMessage, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
+                    .font(DesignSystem.Typography.caption)
                     .foregroundStyle(DesignSystem.StatusTone.warning.color)
                     .accessibilityIdentifier("privacy.portableArchive.restoreFlow.passphraseValidation")
             } else {
                 Label("privacy.portable_archive.passphrase_help", systemImage: "key")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
             }
 
             if isInspecting {
@@ -2075,7 +1797,7 @@ private struct PortableArchiveRestoreSheet: View {
                         .controlSize(.small)
                     Text("privacy.portable_archive.restore_flow.verifying.detail")
                         .font(DesignSystem.Typography.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .accessibilityElement(children: .combine)
@@ -2100,7 +1822,7 @@ private struct PortableArchiveRestoreSheet: View {
                     )
                 )
                 .font(DesignSystem.Typography.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
                 .accessibilityIdentifier("privacy.portableArchive.restoreFlow.summary.format")
             }
 
@@ -2180,12 +1902,12 @@ private struct PortableArchiveRestoreSheet: View {
 
             Text(LocalizedStringKey(replacementImpactKey))
                 .font(DesignSystem.Typography.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
 
             Text("privacy.portable_archive.restore_flow.impact.quit")
                 .font(DesignSystem.Typography.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
 
             Toggle(LocalizedStringKey(replacementAcknowledgementKey), isOn: $acceptsReplacement)
@@ -2268,7 +1990,7 @@ private struct PortableArchiveRestoreSheet: View {
         HStack(alignment: .firstTextBaseline, spacing: DesignSystem.Spacing.md) {
             Text(LocalizedStringKey(titleKey))
                 .font(DesignSystem.Typography.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
             Spacer(minLength: DesignSystem.Spacing.md)
             Text(value)
                 .font(DesignSystem.Typography.caption)

@@ -14,7 +14,6 @@ struct SupportPreferencesView: View {
     @ObservedObject private var healthCheck = HealthCheckService.shared
     @ObservedObject private var feedbackBundleService = FeedbackBundleService.shared
 
-    @State private var readinessStatus: StatusMessage?
     @State private var identityStatus: StatusMessage?
     @State private var docsStatus: StatusMessage?
     @State private var feedbackStatus: StatusMessage?
@@ -34,11 +33,7 @@ struct SupportPreferencesView: View {
     var body: some View {
         PreferencesPageLayout(
             titleKey: "preferences.support",
-            descriptionKey: "support.page.description",
-            systemImage: readinessIconName,
-            statusText: readinessText,
-            statusSystemImage: readinessStatusIconName,
-            tone: readinessTone
+            descriptionKey: "support.page.description"
         ) {
             SectionCard(title: "support.readiness.title") {
                 VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
@@ -47,18 +42,16 @@ struct SupportPreferencesView: View {
                         tone: readinessTone,
                         title: readinessHeadline,
                         detail: readinessDetail,
-                        status: readinessText,
+                        status: readinessState == .notRun ? nil : readinessText,
                         statusIcon: readinessStatusIconName,
                         accessibilityIdentifier: "support.readiness.header"
                     )
 
-                    Divider()
-
-                    supportReadinessFacts
-
+                    if readinessState != .notRun {
+                        Divider()
+                        supportReadinessFacts
+                    }
                     readinessActionGroup
-
-                    StatusBannerView(status: readinessStatus, accessibilityIdentifier: "support.readinessStatus")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -132,7 +125,7 @@ struct SupportPreferencesView: View {
                         .padding(.top, 4)
                     } label: {
                         Label(L("support.identity.technical_details"), systemImage: "wrench.and.screwdriver")
-                            .font(.caption.weight(.medium))
+                            .font(DesignSystem.Typography.caption.weight(.medium))
                     }
 
                     StatusBannerView(status: identityStatus, accessibilityIdentifier: "support.identityStatus")
@@ -147,8 +140,6 @@ struct SupportPreferencesView: View {
                         tone: .info,
                         title: L("support.docs.heading"),
                         detail: L("support.docs.detail"),
-                        status: L("support.docs.status"),
-                        statusIcon: "doc.text.magnifyingglass",
                         accessibilityIdentifier: "support.docs.header"
                     )
 
@@ -164,18 +155,6 @@ struct SupportPreferencesView: View {
                             )
                         } label: {
                             supportActionLabel(L("privacy.open_data_safety_guide"), systemImage: "lock.shield")
-                        }
-                        .buttonStyle(.bordered)
-
-                        Button {
-                            open(
-                                url: migrationGuideURL,
-                                target: .docs,
-                                successKey: "support.status.opened_migration_guide",
-                                failureKey: "support.status.open_failed_url"
-                            )
-                        } label: {
-                            supportActionLabel(L("support.identity.open_upgrade_guide"), systemImage: "arrow.triangle.2.circlepath")
                         }
                         .buttonStyle(.bordered)
 
@@ -205,8 +184,6 @@ struct SupportPreferencesView: View {
                         tone: .info,
                         title: L("support.feedback.heading"),
                         detail: L("support.feedback.note"),
-                        status: L("support.feedback.status"),
-                        statusIcon: "lock.doc",
                         accessibilityIdentifier: "support.feedback.header"
                     )
 
@@ -256,11 +233,7 @@ struct SupportPreferencesView: View {
     }
 
     private var supportReadinessFacts: some View {
-        LazyVGrid(
-            columns: adaptiveColumns(minimum: 160, spacing: DesignSystem.Spacing.sm),
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.sm
-        ) {
+        SummaryGrid(minimum: 140, spacing: 12) {
             supportFact(
                 titleKey: "support.readiness.facts.checked_title",
                 value: supportReadinessCheckedText,
@@ -295,55 +268,26 @@ struct SupportPreferencesView: View {
         tone: DesignSystem.StatusTone,
         accessibilityIdentifier: String
     ) -> some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
-            Image(systemName: systemImage)
-                .font(.caption.weight(.semibold))
-                .foregroundColor(tone.color)
-                .frame(width: 16, height: 18)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(titleKey)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Text(value)
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .help(value)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        VStack(alignment: .leading, spacing: 4) {
+            Label(titleKey, systemImage: systemImage)
+                .font(DesignSystem.Typography.caption)
+                .foregroundStyle(tone.color)
+            Text(value)
+                .font(.body.weight(.medium).monospacedDigit())
+                .foregroundStyle(DesignSystem.Colors.primaryText)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, DesignSystem.Spacing.sm)
-        .padding(.vertical, 7)
-        .frame(maxWidth: .infinity, minHeight: 54, alignment: .topLeading)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
-                .fill(tone.color.opacity(0.065))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
-                .stroke(tone.color.opacity(0.16), lineWidth: 1)
-        )
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(accessibilityIdentifier)
     }
 
     private var supportPackageTrustRow: some View {
-        RowSurface(tone: .success) {
-            supportStatusHeader(
-                systemImage: "lock.doc",
-                tone: .success,
-                title: L("support.feedback.local_title"),
-                detail: L("support.feedback.local_detail"),
-                status: L("support.feedback.local_status"),
-                statusIcon: "checkmark.shield",
-                accessibilityIdentifier: "support.feedback.localPromise"
-            )
-        }
+        Label("support.feedback.local_detail", systemImage: "lock.doc")
+            .font(DesignSystem.Typography.caption)
+            .foregroundStyle(DesignSystem.Colors.secondaryText)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("support.feedback.localPromise")
     }
 
     private func supportStatusHeader(
@@ -355,103 +299,28 @@ struct SupportPreferencesView: View {
         statusIcon: String? = nil,
         accessibilityIdentifier: String
     ) -> some View {
-        supportStatusHeader(
-            systemImage: systemImage,
-            tone: tone,
-            title: title,
-            detail: detail,
-            status: status,
-            statusIcon: statusIcon,
-            accessibilityIdentifier: accessibilityIdentifier
-        ) {
-            EmptyView()
-        }
-    }
-
-    private func supportStatusHeader<Trailing: View>(
-        systemImage: String,
-        tone: DesignSystem.StatusTone,
-        title: String,
-        detail: String,
-        status: String? = nil,
-        statusIcon: String? = nil,
-        accessibilityIdentifier: String,
-        @ViewBuilder trailing: () -> Trailing
-    ) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-                supportStatusLead(systemImage: systemImage, tone: tone, title: title, detail: detail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                supportStatusTrailing(status: status, statusIcon: statusIcon, tone: tone, trailing: trailing)
-                    .fixedSize(horizontal: true, vertical: false)
-            }
-
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                supportStatusLead(systemImage: systemImage, tone: tone, title: title, detail: detail)
-
-                supportStatusTrailing(status: status, statusIcon: statusIcon, tone: tone, trailing: trailing)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-        .accessibilityIdentifier(accessibilityIdentifier)
-    }
-
-    private func supportStatusLead(
-        systemImage: String,
-        tone: DesignSystem.StatusTone,
-        title: String,
-        detail: String
-    ) -> some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-            IconWell(systemImage: systemImage, tone: tone)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Text(detail)
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .help(detail)
+        AdaptiveRow(leadingWidth: 224, alignTop: true) {
+            HStack(alignment: .top, spacing: 12) {
+                IconWell(systemImage: systemImage, tone: tone)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(DesignSystem.Colors.primaryText)
+                    Text(detail)
+                        .font(DesignSystem.Typography.caption)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
+                        .lineSpacing(2)
+                }
+                .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
 
-    private func supportStatusTrailing<Trailing: View>(
-        status: String?,
-        statusIcon: String?,
-        tone: DesignSystem.StatusTone,
-        @ViewBuilder trailing: () -> Trailing
-    ) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: DesignSystem.Spacing.sm) {
-                supportStatusPill(status: status, statusIcon: statusIcon, tone: tone)
-                trailing()
-            }
-
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                supportStatusPill(status: status, statusIcon: statusIcon, tone: tone)
-                trailing()
+            if let status, let statusIcon {
+                StatusPill(status, systemImage: statusIcon, tone: tone)
             }
         }
-    }
-
-    @ViewBuilder
-    private func supportStatusPill(
-        status: String?,
-        statusIcon: String?,
-        tone: DesignSystem.StatusTone
-    ) -> some View {
-        if let status, let statusIcon {
-            StatusPill(status, systemImage: statusIcon, tone: tone)
-        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(accessibilityIdentifier)
     }
 
     @ViewBuilder
@@ -496,10 +365,9 @@ struct SupportPreferencesView: View {
     }
 
     private var readinessActionGroup: some View {
-        responsiveActionGroup {
+        HStack(spacing: 10) {
             primaryReadinessAction
-
-            if readinessState != .ready {
+            if readinessState == .notRun || readinessState == .running || readinessState == .failed {
                 Button {
                     showHealthReport = true
                 } label: {
@@ -508,26 +376,8 @@ struct SupportPreferencesView: View {
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier("support.openHealthReport")
             }
-
-            Button {
-                openAppSupportFolder(target: .readiness)
-            } label: {
-                supportActionLabel(L("support.actions.open_app_support"), systemImage: "folder")
-            }
-            .buttonStyle(.bordered)
-
-            feedbackBundleButton(target: .readiness)
         }
-    }
-
-    private func feedbackBundleButton(target: SupportStatusTarget) -> some View {
-        Button {
-            createFeedbackBundle(target: target)
-        } label: {
-            feedbackBundleActionLabel
-        }
-        .buttonStyle(.bordered)
-        .disabled(isCreatingFeedbackBundle)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
@@ -553,10 +403,6 @@ struct SupportPreferencesView: View {
         }
     }
 
-    private func adaptiveColumns(minimum: CGFloat, spacing: CGFloat) -> [GridItem] {
-        [GridItem(.adaptive(minimum: minimum), spacing: spacing, alignment: .leading)]
-    }
-
     private var versionString: String {
         let shortVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         let buildVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
@@ -573,7 +419,6 @@ struct SupportPreferencesView: View {
     }
 
     private enum SupportStatusTarget {
-        case readiness
         case identity
         case docs
         case feedback
@@ -838,7 +683,7 @@ struct SupportPreferencesView: View {
                 .frame(width: 16, height: 18)
 
             Text(text)
-                .font(.caption.monospaced())
+                .font(DesignSystem.Typography.caption.monospaced())
                 .foregroundColor(DesignSystem.Colors.primaryText)
                 .lineLimit(3)
                 .truncationMode(.middle)
@@ -949,8 +794,6 @@ struct SupportPreferencesView: View {
 
     private func setStatus(_ status: StatusMessage, target: SupportStatusTarget) {
         switch target {
-        case .readiness:
-            readinessStatus = status
         case .identity:
             identityStatus = status
         case .docs:

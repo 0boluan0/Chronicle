@@ -9,8 +9,7 @@ import SwiftUI
 
 struct PreferencesPageLayout<Content: View>: View {
     let titleKey: LocalizedStringKey
-    let descriptionKey: LocalizedStringKey?
-    let systemImage: String
+    let descriptionKey: LocalizedStringKey
     let statusText: String?
     let statusSystemImage: String?
     let tone: DesignSystem.StatusTone
@@ -18,8 +17,7 @@ struct PreferencesPageLayout<Content: View>: View {
 
     init(
         titleKey: LocalizedStringKey,
-        descriptionKey: LocalizedStringKey? = nil,
-        systemImage: String = "slider.horizontal.3",
+        descriptionKey: LocalizedStringKey,
         statusText: String? = nil,
         statusSystemImage: String? = nil,
         tone: DesignSystem.StatusTone = .info,
@@ -27,7 +25,6 @@ struct PreferencesPageLayout<Content: View>: View {
     ) {
         self.titleKey = titleKey
         self.descriptionKey = descriptionKey
-        self.systemImage = systemImage
         self.statusText = statusText
         self.statusSystemImage = statusSystemImage
         self.tone = tone
@@ -35,72 +32,51 @@ struct PreferencesPageLayout<Content: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.lg) {
-            pageHeader
+        VStack(alignment: .leading, spacing: 16) {
+            AdaptiveRow(leadingWidth: 236, alignTop: true) {
+                PageHeading(title: titleKey, detail: descriptionKey)
+                if let statusText {
+                    StatusPill(statusText, systemImage: statusSystemImage, tone: tone)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("preferences.pageHeader")
 
             content
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
+}
 
-    private var pageHeader: some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-                    pageHeaderLead
-                        .frame(maxWidth: .infinity, alignment: .leading)
+struct PreferenceLabel: View {
+    let icon: String
+    let title: LocalizedStringKey
+    var detail: LocalizedStringKey?
+    var tone: DesignSystem.StatusTone = .info
 
-                    pageHeaderStatus
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-
-                VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                    pageHeaderLead
-                    pageHeaderStatus
-                }
-            }
-
-            Rectangle()
-                .fill(tone.color.opacity(0.18))
-                .frame(height: 1)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("preferences.pageHeader")
-    }
-
-    private var pageHeaderLead: some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-            IconWell(
-                systemImage: systemImage,
-                tone: tone,
-                accessibilityLabel: L("preferences.page.header")
-            )
-
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
-                Text(titleKey)
-                    .font(DesignSystem.Typography.title)
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                if let descriptionKey {
-                    Text(descriptionKey)
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(tone.color)
+                .frame(width: 19)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(DesignSystem.Colors.primaryText)
+                if let detail {
+                    Text(detail)
                         .font(DesignSystem.Typography.caption)
-                        .foregroundColor(DesignSystem.Colors.secondaryText)
-                        .lineLimit(3)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
+                        .lineSpacing(2)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    @ViewBuilder
-    private var pageHeaderStatus: some View {
-        if let statusText {
-            StatusPill(statusText, systemImage: statusSystemImage, tone: tone)
-        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -123,9 +99,10 @@ struct PreferencesSectionScrollView<Content: View>: View {
             ScrollView(.vertical) {
                 content
                     .frame(maxWidth: readableContentWidth, alignment: .leading)
-                    .padding(20)
+                    .padding(21)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
             }
+            .background(DesignSystem.Colors.background)
             .accessibilityIdentifier("preferences.page.scroll")
             .onAppear {
                 fulfillScrollRequest(using: proxy, animated: false)

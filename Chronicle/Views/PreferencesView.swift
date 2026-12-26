@@ -196,9 +196,6 @@ struct PreferencesView: View {
             VStack(alignment: .leading, spacing: 0) {
                 sidebarHeader
 
-                Divider()
-                    .padding(.horizontal, DesignSystem.Spacing.md)
-
                 List(selection: Binding<Section?>(
                     get: { selectedSection },
                     set: { newValue in
@@ -215,7 +212,7 @@ struct PreferencesView: View {
                 }
                 .listStyle(.sidebar)
             }
-            .navigationSplitViewColumnWidth(min: 208, ideal: 240, max: 300)
+            .navigationSplitViewColumnWidth(min: 176, ideal: 206, max: 266)
         } detail: {
             detailView
                 .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
@@ -275,38 +272,33 @@ struct PreferencesView: View {
     }
 
     private var sidebarHeader: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        SidebarIdentity {
             Text("preferences.title")
-                .font(.headline.weight(.semibold))
-                .foregroundStyle(.primary)
+                .foregroundStyle(.secondary)
         }
-        .padding(.horizontal, DesignSystem.Spacing.lg)
-        .padding(.top, DesignSystem.Spacing.lg)
-        .padding(.bottom, DesignSystem.Spacing.sm)
-        .accessibilityElement(children: .combine)
         .accessibilityIdentifier("preferences.sidebar.header")
     }
 
     private func sidebarRow(for section: Section) -> some View {
         return HStack(spacing: 10) {
             Image(systemName: section.systemImage)
-                .foregroundStyle(selectedSection == section ? DesignSystem.Colors.accentSkyBlue : DesignSystem.Colors.secondaryText)
-                .frame(width: 18)
+                .font(.system(size: 16))
+                .frame(width: 19)
+                .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(section.titleKey)
                     .fontWeight(selectedSection == section ? .semibold : .regular)
                     .lineLimit(1)
                 Text(section.subtitleKey)
-                    .font(.caption)
+                    .font(DesignSystem.Typography.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.vertical, 2)
-        .help("\(L(section.titleStringKey)): \(L(section.subtitleStringKey))")
+        .padding(.vertical, 5)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(L(section.titleStringKey)): \(L(section.subtitleStringKey))")
     }

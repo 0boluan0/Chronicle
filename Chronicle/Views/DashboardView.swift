@@ -368,27 +368,13 @@ struct DashboardView: View {
     }
 
     private var sidebarHeader: some View {
-        HStack(spacing: 9) {
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable().scaledToFit().frame(width: 39, height: 39)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text("app.name").font(.system(size: 17, weight: .semibold, design: .rounded))
-                HStack(spacing: 5) {
-                    Circle().fill(recordingIndicator.color).frame(width: 7, height: 7)
-                        .accessibilityHidden(true)
-                    Text(recordingIndicator.title)
-                        .font(DesignSystem.Typography.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+        SidebarIdentity {
+            HStack(spacing: 5) {
+                Circle().fill(recordingIndicator.color).frame(width: 7, height: 7)
+                    .accessibilityHidden(true)
+                Text(recordingIndicator.title).foregroundStyle(.secondary)
             }
         }
-        .padding(.horizontal, 15)
-        .padding(.top, 10)
-        .padding(.bottom, 16)
-        .accessibilityElement(children: .combine)
         .accessibilityIdentifier("dashboard.sidebar.header")
     }
 

@@ -99,8 +99,14 @@ final class ChronicleUITests: XCTestCase {
         )
         app.launch()
 
-        XCTAssertTrue(app.staticTexts[surfaceLabel(english: "Categories", simplifiedChinese: "分类")].waitForExistence(timeout: 10))
-        recordWindow(app, "17-categories")
+        let sections = app.radioGroups["tagsRules.sectionPicker"]
+        XCTAssertTrue(sections.waitForExistence(timeout: 10))
+        let categories = sections.radioButtons[surfaceLabel(english: "Categories", simplifiedChinese: "分类")]
+        let rules = sections.radioButtons[surfaceLabel(english: "Rules", simplifiedChinese: "规则")]
+        XCTAssertTrue(categories.waitForExistence(timeout: 5))
+        XCTAssertTrue(rules.exists)
+        XCTAssertTrue(sections.radioButtons[surfaceLabel(english: "Apps", simplifiedChinese: "应用")].exists)
+        XCTAssertEqual(sections.radioButtons.count, 3)
         XCTAssertFalse(app.staticTexts["1. Categories"].exists)
         XCTAssertFalse(app.staticTexts["2. Apps"].exists)
         XCTAssertFalse(app.staticTexts["3. Automation"].exists)
@@ -113,9 +119,9 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertFalse(app.buttons["tags.setup.primaryAction"].exists)
         XCTAssertFalse(app.buttons["tags.setup.reviewApps"].exists)
         XCTAssertFalse(app.buttons["tags.setup.reviewAutomation"].exists)
-        XCTAssertTrue(app.staticTexts[surfaceLabel(english: "Category brief", simplifiedChinese: "分类简报")].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts[surfaceLabel(english: "Starter categories are ready for daily logs.", simplifiedChinese: "基础分类已可用于今日日志。")].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.descendants(matching: .any)["tagsRules.sectionPicker"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts[surfaceLabel(english: "Your categories", simplifiedChinese: "分类概况")].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts[surfaceLabel(english: "All starter categories are in place", simplifiedChinese: "已添加全部预设分类")].waitForExistence(timeout: 5))
+        recordWindow(app, "17-categories")
         XCTAssertFalse(app.descendants(matching: .any)["tagsRules.headerPath"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["tagsRules.headerPath.tags"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["tagsRules.headerPath.rules"].exists)
@@ -126,9 +132,20 @@ final class ChronicleUITests: XCTestCase {
 
         let preferencesScroll = app.scrollViews["preferences.page.scroll"]
         XCTAssertTrue(preferencesScroll.waitForExistence(timeout: 5))
+        clickElement(rules, in: app)
+        XCTAssertTrue(app.textFields["rules.create.name"].waitForExistence(timeout: 5))
+        recordWindow(app, "27-rules")
+        clickElement(categories, in: app)
         let categoryDraft = app.textFields["tags.create.name"]
         XCTAssertTrue(scroll(preferencesScroll, to: categoryDraft))
         replaceText("Unsaved category", in: categoryDraft, app: app)
+        XCTAssertTrue(scroll(preferencesScroll, to: rules, attempts: 10, deltaY: 210))
+        clickElement(rules, in: app)
+        let keepCategory = app.buttons["preferences.tags.navigation.keepEditing"]
+        XCTAssertTrue(keepCategory.waitForExistence(timeout: 5))
+        clickElement(keepCategory, in: app)
+        XCTAssertEqual(categoryDraft.value as? String, "Unsaved category")
+        XCTAssertFalse(app.textFields["rules.create.name"].exists)
         let supportSection = app.descendants(matching: .any)["preferences.section.support"]
         XCTAssertTrue(supportSection.waitForExistence(timeout: 5))
         clickElement(supportSection, in: app)
@@ -154,10 +171,11 @@ final class ChronicleUITests: XCTestCase {
         )
         app.launch()
 
-        XCTAssertTrue(app.staticTexts[surfaceLabel(english: "First-pass review", simplifiedChinese: "首次整理")].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts[surfaceLabel(english: "No pending changes", simplifiedChinese: "暂无待应用变更")].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts[surfaceLabel(english: "Frequently used apps", simplifiedChinese: "常用应用")].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts[surfaceLabel(english: "No unsaved changes", simplifiedChinese: "没有未保存的修改")].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["wizard.controls"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["wizard.rangeDetail"].waitForExistence(timeout: 5))
+        recordWindow(app, "28-apps")
         XCTAssertFalse(app.descendants(matching: .any)["wizard.outcomeStrip"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["wizard.outcome.item.review"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["wizard.outcome.item.sections"].exists)
@@ -185,9 +203,9 @@ final class ChronicleUITests: XCTestCase {
         )
         app.launch()
 
-        XCTAssertTrue(app.staticTexts[surfaceLabel(english: "Review focus", simplifiedChinese: "整理重点")].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts[surfaceLabel(english: "Ready to classify future activity.", simplifiedChinese: "未来活动已经可以自动分类。")].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts[surfaceLabel(english: "Review apps", simplifiedChinese: "整理应用")].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts[surfaceLabel(english: "App defaults", simplifiedChinese: "应用的默认分类")].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts[surfaceLabel(english: "No apps awaiting a category", simplifiedChinese: "当前没有待分类的应用")].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts[surfaceLabel(english: "App list", simplifiedChinese: "全部应用")].waitForExistence(timeout: 5))
         XCTAssertFalse(app.descendants(matching: .any)["appMappings.path"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["appMappings.impactStrip"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["appMappings.impact.future"].exists)
@@ -202,7 +220,7 @@ final class ChronicleUITests: XCTestCase {
         replaceText("Safari", in: mappingSearch, app: app)
         XCTAssertTrue(app.buttons["appMappings.clearSearchInput"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["appMappings.activeFilters"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts[surfaceLabel(english: "Current review view", simplifiedChinese: "当前整理视图")].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts[surfaceLabel(english: "Active filters", simplifiedChinese: "当前筛选")].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts[surfaceLabel(english: "Search: Safari", simplifiedChinese: "搜索：Safari")].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["appMappings.clearFilters"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Safari"].waitForExistence(timeout: 5))
@@ -535,7 +553,7 @@ final class ChronicleUITests: XCTestCase {
             captureFailure.label,
             surfaceLabel(
                 english: "Some activity was not saved. Open App Health",
-                simplifiedChinese: "部分活动未能保存。打开应用健康"
+                simplifiedChinese: "部分活动未能保存。打开运行状况"
             )
         )
         XCTAssertFalse(
@@ -1336,7 +1354,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(openHealth.waitForExistence(timeout: 5))
         XCTAssertEqual(
             openHealth.label,
-            surfaceLabel(english: "Open App Health", simplifiedChinese: "打开应用健康")
+            surfaceLabel(english: "Open App Health", simplifiedChinese: "打开运行状况")
         )
         clickElement(openHealth, in: app)
         XCTAssertTrue(
@@ -2481,7 +2499,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["preferences.section.privacy"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["preferences.pageHeader"].waitForExistence(timeout: 5))
         recordWindow(app, "19-privacy")
-        XCTAssertTrue(app.staticTexts[surfaceLabel(english: "At a glance", simplifiedChinese: "一眼看清")].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts[surfaceLabel(english: "Current settings", simplifiedChinese: "当前设置")].waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["Recommended next step"].exists)
         XCTAssertFalse(app.staticTexts["Privacy status"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["privacy.next.header"].exists)
@@ -2547,6 +2565,7 @@ final class ChronicleUITests: XCTestCase {
         )
         XCTAssertTrue(app.buttons["privacy.portableArchive.confirmCreate"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["privacy.portableArchive.confirmCreate"].isEnabled)
+        recordWindow(app, "30-portable")
         let cancelPortableArchive = app.buttons["privacy.portableArchive.cancel"]
         XCTAssertTrue(cancelPortableArchive.waitForExistence(timeout: 5))
         XCTAssertEqual(
@@ -2726,7 +2745,7 @@ final class ChronicleUITests: XCTestCase {
 
         XCTAssertTrue(app.staticTexts["preferences.section.support"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["preferences.pageHeader"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts[surfaceLabel(english: "App Health", simplifiedChinese: "应用健康")].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts[surfaceLabel(english: "App Health", simplifiedChinese: "运行状况")].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["support.readiness.header"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["support.identity.header"].waitForExistence(timeout: 5))
         recordWindow(app, "20-support")
@@ -2782,7 +2801,7 @@ final class ChronicleUITests: XCTestCase {
 
         XCTAssertTrue(app.staticTexts["preferences.section.support"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["preferences.pageHeader"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts[surfaceLabel(english: "App Health", simplifiedChinese: "应用健康")].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts[surfaceLabel(english: "App Health", simplifiedChinese: "运行状况")].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["support.readiness.header"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["support.openHealthReport"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["selfCheck.page"].waitForExistence(timeout: 5))
@@ -2791,6 +2810,7 @@ final class ChronicleUITests: XCTestCase {
             to: app.buttons["selfCheck.actions.run"],
             deltaY: -160
         ))
+        recordWindow(app, "31-health")
         let repairGroupTitle = app.descendants(matching: .any)["selfCheck.actions.repair.title"]
         XCTAssertTrue(repairGroupTitle.exists)
         XCTAssertTrue(
@@ -2848,6 +2868,7 @@ final class ChronicleUITests: XCTestCase {
         ]
         XCTAssertTrue(scroll(preferencesScroll, to: shortcutEnabled, attempts: 18, deltaY: -210))
         XCTAssertTrue(app.descendants(matching: .any)["preferences.quickCaptureShortcut.header"].exists)
+        recordWindow(app, "29-shortcut")
         XCTAssertTrue(controlIsOn(shortcutEnabled))
         let shortcutRecorder = app.buttons["preferences.quickCaptureShortcut.recorder"]
         XCTAssertTrue(shortcutRecorder.waitForExistence(timeout: 5))
@@ -3210,46 +3231,43 @@ final class ChronicleUITests: XCTestCase {
         app.launch()
 
         let readiness = app.descendants(matching: .any)["preferences.readiness"]
-        let readinessAction = app.buttons["preferences.readiness.action.loginItems"]
         let launchToggle = app.descendants(matching: .any)[
             "preferences.general.launchAtLogin.toggle"
         ]
         let openSettings = app.buttons["preferences.general.launchAtLogin.openSettings"]
         let cancelRequest = app.buttons["preferences.general.launchAtLogin.cancelPending"]
-        let approvalHeadline = app.staticTexts.matching(
-            textContains(surfaceLabel(english: "Automatic start needs approval", simplifiedChinese: "自动启动需要批准"))
+        let pendingNotice = app.staticTexts.matching(
+            textContains(surfaceLabel(english: "Approve Chronicle in Login Items", simplifiedChinese: "请在“登录项”中批准 Chronicle"))
         ).firstMatch
         XCTAssertTrue(waitUntil(timeout: 10) {
-            readiness.exists && readinessAction.exists && approvalHeadline.exists &&
+            readiness.exists && pendingNotice.exists &&
                 launchToggle.exists && !launchToggle.isEnabled &&
                 String(describing: launchToggle.value ?? "") == "0" &&
                 openSettings.exists && cancelRequest.exists
         })
         XCTAssertEqual(
-            readinessAction.label,
+            openSettings.label,
             surfaceLabel(english: "Open Login Items", simplifiedChinese: "打开登录项")
         )
-
-        clickElement(readinessAction, in: app)
+        recordWindow(app, "26-login-approval")
+        clickElement(openSettings, in: app)
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
         XCTAssertTrue(readiness.exists)
         XCTAssertTrue(cancelRequest.exists)
 
         clickElement(cancelRequest, in: app)
-        let startupAction = app.buttons["preferences.readiness.action.startup"]
-        let manualHeadline = app.staticTexts.matching(
-            textContains(surfaceLabel(english: "Manual start is still on", simplifiedChinese: "仍需要手动启动"))
+        let manualNotice = app.staticTexts.matching(
+            textContains(surfaceLabel(english: "Open Chronicle yourself", simplifiedChinese: "登录后需手动打开 Chronicle"))
         ).firstMatch
         XCTAssertTrue(waitUntil(timeout: 5) {
-            startupAction.exists && manualHeadline.exists &&
+            manualNotice.exists && !pendingNotice.exists &&
                 launchToggle.isEnabled && String(describing: launchToggle.value ?? "") == "0" &&
                 !openSettings.exists && !cancelRequest.exists
         })
 
-        clickElement(startupAction, in: app)
+        clickElement(launchToggle, in: app)
         XCTAssertTrue(waitUntil(timeout: 5) {
-            launchToggle.isEnabled && controlIsOn(launchToggle) &&
-                !startupAction.exists
+            launchToggle.isEnabled && controlIsOn(launchToggle) && !manualNotice.exists
         })
         app.terminate()
     }

@@ -15,7 +15,6 @@ struct DebugPreferencesView: View {
         PreferencesPageLayout(
             titleKey: "preferences.debug",
             descriptionKey: "preferences.debug.description",
-            systemImage: appState.debugLoggingEnabled ? "record.circle" : "ladybug",
             statusText: L(appState.debugLoggingEnabled ? "preferences.debug.logging_on" : "preferences.debug.logging_off"),
             statusSystemImage: appState.debugLoggingEnabled ? "record.circle" : "circle",
             tone: appState.debugLoggingEnabled ? .warning : .neutral

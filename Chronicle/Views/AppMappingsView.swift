@@ -165,8 +165,6 @@ struct AppMappingsView: View {
                 }
             }
 
-            mappingSummaryStrip
-
             mappingReviewBoard
 
             mappingFilterBar
@@ -204,11 +202,7 @@ struct AppMappingsView: View {
     }
 
     private var mappingSummaryStrip: some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 160), spacing: DesignSystem.Spacing.md)],
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.md
-        ) {
+        SummaryGrid(minimum: 108, spacing: 12) {
             MetricValueView(
                 title: "apps.summary.needs_review",
                 value: "\(needsReviewMappingCount)",
@@ -242,145 +236,43 @@ struct AppMappingsView: View {
 
     private var mappingReviewBoard: some View {
         SectionCard(title: "apps.review.title") {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                mappingReviewHeader
-
+            AdaptiveRow(leadingWidth: 188) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(LocalizedStringKey(needsReviewMappingCount == 0 ? "apps.review.ready_title" : "apps.review.focus_title"))
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(DesignSystem.Colors.primaryText)
+                    Text(LocalizedStringKey(needsReviewMappingCount == 0 ? "apps.review.ready_detail" : "apps.review.focus_detail"))
+                        .font(DesignSystem.Typography.caption)
+                        .lineSpacing(2)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                mappingReviewActions
+            }
+            if !appMappings.isEmpty { mappingSummaryStrip }
+            if !mappingReviewCandidates.isEmpty {
                 Divider()
-
-                VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                    LazyVGrid(
-                        columns: [GridItem(.adaptive(minimum: 140), spacing: DesignSystem.Spacing.md)],
-                        alignment: .leading,
-                        spacing: DesignSystem.Spacing.sm
-                    ) {
-                        focusMetric(
-                            title: "apps.review.untagged",
-                            value: "\(untaggedMappingCount)",
-                            systemImage: "exclamationmark.triangle.fill",
-                            tone: untaggedMappingCount == 0 ? .success : .warning
-                        )
-
-                        focusMetric(
-                            title: "apps.review.uncategorized",
-                            value: "\(uncategorizedMappingCount)",
-                            systemImage: "folder.badge.questionmark",
-                            tone: uncategorizedMappingCount == 0 ? .success : .warning
-                        )
-
-                        focusMetric(
-                            title: "apps.review.manual",
-                            value: "\(manualOnlyMappingCount)",
-                            systemImage: "hand.point.left.fill",
-                            tone: manualOnlyMappingCount == 0 ? .neutral : .info
-                        )
-                    }
-
-                    mappingReviewQueue
-
-                    mappingReviewActions
-                }
-            }
-        }
-    }
-
-    private var mappingReviewHeader: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: DesignSystem.Spacing.md) {
-                mappingReviewHeaderLead
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                mappingReviewStatusPill
-                    .fixedSize(horizontal: true, vertical: false)
-            }
-
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                mappingReviewHeaderLead
-                mappingReviewStatusPill
-            }
-        }
-    }
-
-    private var mappingReviewHeaderLead: some View {
-        HStack(alignment: .center, spacing: DesignSystem.Spacing.md) {
-            IconWell(
-                systemImage: needsReviewMappingCount == 0 ? "checkmark.seal.fill" : "tray.and.arrow.down.fill",
-                tone: needsReviewMappingCount == 0 ? .success : .warning,
-                accessibilityLabel: L("apps.review.title")
-            )
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(LocalizedStringKey(needsReviewMappingCount == 0 ? "apps.review.ready_title" : "apps.review.focus_title"))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Text(LocalizedStringKey(needsReviewMappingCount == 0 ? "apps.review.ready_detail" : "apps.review.focus_detail"))
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private var mappingReviewStatusPill: some View {
-        StatusPill(
-            reviewStatusText,
-            systemImage: needsReviewMappingCount == 0 ? "checkmark.circle" : "exclamationmark.triangle.fill",
-            tone: needsReviewMappingCount == 0 ? .success : .warning
-        )
-    }
-
-    private var mappingReviewQueue: some View {
-        RowSurface(tone: mappingReviewQueueTone) {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
-                    IconWell(
-                        systemImage: needsReviewMappingCount == 0 ? "checkmark.seal.fill" : "tray.full.fill",
-                        tone: mappingReviewQueueTone,
-                        accessibilityLabel: L("apps.review.queue.title")
-                    )
-                    .frame(width: 32, height: 32)
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("apps.review.queue.title")
-                            .font(.caption.weight(.semibold))
-                            .foregroundColor(DesignSystem.Colors.primaryText)
-
-                        Text(LocalizedStringKey(needsReviewMappingCount == 0 ? "apps.review.queue.ready_detail" : "apps.review.queue.detail"))
-                            .font(.caption2)
-                            .foregroundColor(DesignSystem.Colors.secondaryText)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
+                HStack(spacing: 12) {
+                    Text("apps.review.queue.title").font(.body.weight(.medium))
                     Spacer(minLength: 0)
-
-                    StatusPill(
-                        mappingReviewQueueStatusText,
-                        systemImage: needsReviewMappingCount == 0 ? "checkmark.circle" : "number",
-                        tone: mappingReviewQueueTone
-                    )
+                    Text(String(format: L("apps.review.queue.summary"), untaggedMappingCount, uncategorizedMappingCount))
+                        .font(DesignSystem.Typography.caption)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-
-                if !mappingReviewCandidates.isEmpty {
-                    LazyVGrid(
-                        columns: [GridItem(.adaptive(minimum: 210), spacing: DesignSystem.Spacing.sm, alignment: .topLeading)],
-                        alignment: .leading,
-                        spacing: DesignSystem.Spacing.sm
-                    ) {
-                        ForEach(mappingReviewCandidates.prefix(3)) { mapping in
-                            mappingReviewQueueItem(mapping)
-                        }
-
-                        if mappingReviewQueueRemainingCount > 0 {
-                            mappingReviewQueueMoreItem
-                        }
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 210), spacing: 8, alignment: .topLeading)],
+                    alignment: .leading, spacing: 8
+                ) {
+                    ForEach(mappingReviewCandidates.prefix(3)) { mapping in
+                        mappingReviewQueueItem(mapping)
                     }
+                    if mappingReviewQueueRemainingCount > 0 { mappingReviewQueueMoreItem }
                 }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("appMappings.reviewQueue")
             }
         }
-        .accessibilityIdentifier("appMappings.reviewQueue")
     }
 
     private func mappingReviewQueueItem(_ mapping: AppMappingRow) -> some View {
@@ -396,7 +288,7 @@ struct AppMappingsView: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(mapping.appName)
-                    .font(.caption.weight(.semibold))
+                    .font(DesignSystem.Typography.caption.weight(.semibold))
                     .foregroundColor(DesignSystem.Colors.primaryText)
                     .lineLimit(2)
                     .minimumScaleFactor(0.82)
@@ -404,7 +296,7 @@ struct AppMappingsView: View {
                     .help(mapping.appName)
 
                 Text(mappingReviewQueueReasonText(for: mapping))
-                    .font(.caption2)
+                    .font(DesignSystem.Typography.caption)
                     .foregroundColor(DesignSystem.Colors.secondaryText)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -448,10 +340,10 @@ struct AppMappingsView: View {
         } label: {
             HStack(spacing: DesignSystem.Spacing.sm) {
                 Image(systemName: "ellipsis.circle")
-                    .font(.caption.weight(.semibold))
+                    .font(DesignSystem.Typography.caption.weight(.semibold))
 
                 Text(String(format: L("apps.review.queue.more"), mappingReviewQueueRemainingCount))
-                    .font(.caption.weight(.semibold))
+                    .font(DesignSystem.Typography.caption.weight(.semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.82)
                     .help(String(format: L("apps.review.queue.more"), mappingReviewQueueRemainingCount))
@@ -583,31 +475,6 @@ struct AppMappingsView: View {
         mappingFilterScope = .all
     }
 
-    private func focusMetric(
-        title: LocalizedStringKey,
-        value: String,
-        systemImage: String,
-        tone: DesignSystem.StatusTone
-    ) -> some View {
-        HStack(spacing: DesignSystem.Spacing.sm) {
-            Image(systemName: systemImage)
-                .font(.caption.weight(.semibold))
-                .foregroundColor(tone.color)
-                .frame(width: 16)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.caption2)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(1)
-                Text(value)
-                    .font(.headline.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .monospacedDigit()
-            }
-        }
-    }
-
     private var mappingFilterBar: some View {
         SectionCard(title: "apps.filters.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
@@ -630,41 +497,8 @@ struct AppMappingsView: View {
     }
 
     private var mappingSearchField: some View {
-        HStack(spacing: DesignSystem.Spacing.sm) {
-            Image(systemName: "magnifyingglass")
-                .foregroundColor(DesignSystem.Colors.secondaryText)
-                .frame(width: 18)
-
-            TextField(L("apps.search.placeholder"), text: $searchText)
-                .textFieldStyle(.plain)
-                .accessibilityIdentifier("appMappings.search")
-
-            if hasSearchFilter {
-                Button {
-                    searchText = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(DesignSystem.Colors.secondaryText)
-                }
-                .buttonStyle(.plain)
-                .help(L("actions.clear_search"))
-                .accessibilityLabel(L("actions.clear_search"))
-                .accessibilityIdentifier("appMappings.clearSearchInput")
-            }
-        }
-        .padding(.horizontal, DesignSystem.Spacing.md)
-        .padding(.vertical, 7)
-        .frame(minWidth: 240)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .fill(Color(nsColor: .textBackgroundColor))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .stroke(DesignSystem.Colors.separator.opacity(0.45), lineWidth: 1)
-        )
-        .frame(maxWidth: .infinity, alignment: .leading)
+        PageSearchField(title: "apps.search.placeholder", query: $searchText,
+                        fieldID: "appMappings.search", clearID: "appMappings.clearSearchInput")
     }
 
     private var mappingRefreshButton: some View {
@@ -680,14 +514,13 @@ struct AppMappingsView: View {
         }
         .buttonStyle(.bordered)
         .disabled(isLoadingMappings)
-        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("appMappings.refresh")
     }
 
     private var mappingFilterScopePicker: some View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
             Text("apps.filter.scope")
-                .font(.caption2.weight(.semibold))
+                .font(DesignSystem.Typography.caption.weight(.semibold))
                 .foregroundColor(DesignSystem.Colors.secondaryText)
                 .lineLimit(1)
 
@@ -736,17 +569,17 @@ struct AppMappingsView: View {
     private var mappingActiveFiltersSummary: some View {
         HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
             Image(systemName: "line.3.horizontal.decrease.circle")
-                .font(.caption.weight(.semibold))
+                .font(DesignSystem.Typography.caption.weight(.semibold))
                 .foregroundColor(mappingFilterTone.color)
                 .frame(width: 18)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text("apps.filters.active_title")
-                    .font(.caption.weight(.semibold))
+                    .font(DesignSystem.Typography.caption.weight(.semibold))
                     .foregroundColor(DesignSystem.Colors.primaryText)
 
                 Text(activeFilterSummaryText)
-                    .font(.caption2)
+                    .font(DesignSystem.Typography.caption)
                     .foregroundColor(DesignSystem.Colors.secondaryText)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -891,7 +724,7 @@ struct AppMappingsView: View {
 
                     VStack(alignment: .leading, spacing: 3) {
                         Text("apps.load_more.title")
-                            .font(.caption.weight(.semibold))
+                            .font(DesignSystem.Typography.caption.weight(.semibold))
                             .foregroundColor(DesignSystem.Colors.primaryText)
                             .lineLimit(1)
 
@@ -980,7 +813,7 @@ struct AppMappingsView: View {
                     .accessibilityHidden(true)
 
                 Text("apps.action.refreshing")
-                    .font(.caption.weight(.semibold))
+                    .font(DesignSystem.Typography.caption.weight(.semibold))
                     .foregroundColor(DesignSystem.StatusTone.info.color)
                     .lineLimit(1)
                     .minimumScaleFactor(0.86)
@@ -1140,13 +973,6 @@ struct AppMappingsView: View {
         max(0, mappingReviewCandidates.count - 3)
     }
 
-    private var mappingReviewQueueStatusText: String {
-        if needsReviewMappingCount == 0 {
-            return L("apps.review.queue.status.ready")
-        }
-        return String(format: L("apps.review.queue.status.count"), needsReviewMappingCount)
-    }
-
     private var mappingReviewQueueTone: DesignSystem.StatusTone {
         needsReviewMappingCount == 0 ? .success : .warning
     }
@@ -1170,12 +996,6 @@ struct AppMappingsView: View {
         appMappings.filter { $0.taggingMode == .manualOnly }.count
     }
 
-    private var reviewStatusText: String {
-        if needsReviewMappingCount == 0 {
-            return L("apps.review.status.ready")
-        }
-        return String(format: L("apps.review.status.needs_attention"), needsReviewMappingCount)
-    }
 
     private var mappingFiltersAreActive: Bool {
         hasSearchFilter
@@ -1659,7 +1479,7 @@ private struct AppMappingRowView: View {
                     .help(reportLineText)
 
                 Text(futureSessionLineText)
-                    .font(.caption2)
+                    .font(DesignSystem.Typography.caption)
                     .foregroundColor(DesignSystem.Colors.secondaryText)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1776,7 +1596,7 @@ private struct AppMappingRowView: View {
     private var categoryPickerControl: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("apps.row.category")
-                .font(.caption2.weight(.semibold))
+                .font(DesignSystem.Typography.caption.weight(.semibold))
                 .foregroundColor(DesignSystem.Colors.secondaryText)
             Picker(L("apps.row.category"), selection: selectedTagBinding) {
                 Text(L("Unassigned")).tag(unassignedTagId)
@@ -1793,7 +1613,7 @@ private struct AppMappingRowView: View {
     private var futureBehaviorControl: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("apps.row.future_sessions")
-                .font(.caption2.weight(.semibold))
+                .font(DesignSystem.Typography.caption.weight(.semibold))
                 .foregroundColor(DesignSystem.Colors.secondaryText)
             Picker(L("apps.row.future_sessions"), selection: selectedModeBinding) {
                 ForEach(AppTaggingMode.allCases) { mode in
@@ -1805,7 +1625,7 @@ private struct AppMappingRowView: View {
             .frame(minWidth: 170, maxWidth: 220, alignment: .leading)
 
             Text(modeDetailText)
-                .font(.caption2)
+                .font(DesignSystem.Typography.caption)
                 .foregroundColor(DesignSystem.Colors.secondaryText)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1816,7 +1636,7 @@ private struct AppMappingRowView: View {
     private var rowBadges: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("apps.row.current_state")
-                .font(.caption2.weight(.semibold))
+                .font(DesignSystem.Typography.caption.weight(.semibold))
                 .foregroundColor(DesignSystem.Colors.secondaryText)
 
             HStack(spacing: DesignSystem.Spacing.xs) {

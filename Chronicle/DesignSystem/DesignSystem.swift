@@ -525,10 +525,9 @@ struct MetricValueView: View {
                 .font(.system(size: 18, weight: .semibold, design: .rounded))
                 .foregroundColor(DesignSystem.Colors.primaryText)
                 .monospacedDigit()
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .minimumScaleFactor(0.75)
-                .help(value)
+                .lineLimit(2)
+                .minimumScaleFactor(0.86)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)

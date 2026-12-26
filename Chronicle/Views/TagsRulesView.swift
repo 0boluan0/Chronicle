@@ -131,298 +131,6 @@ private func tagsRulesActionLabel(_ title: String, systemImage: String) -> some 
     ActionButtonLabel(title, systemImage: systemImage, fillsWidth: false)
 }
 
-struct TagsRulesView: View {
-    enum Section: String, CaseIterable, Identifiable {
-        case tags
-        case rules
-
-        var id: String { rawValue }
-
-        var titleKey: LocalizedStringKey {
-            LocalizedStringKey(titleStringKey)
-        }
-
-        var titleStringKey: String {
-            switch self {
-            case .tags:
-                return "tags_rules.tab.tags"
-            case .rules:
-                return "tags_rules.tab.rules"
-            }
-        }
-
-        var detailKey: LocalizedStringKey {
-            LocalizedStringKey(detailStringKey)
-        }
-
-        var detailStringKey: String {
-            switch self {
-            case .tags:
-                return "tags_rules.mode.categories_detail"
-            case .rules:
-                return "tags_rules.mode.automation_detail"
-            }
-        }
-
-        var systemImage: String {
-            switch self {
-            case .tags:
-                return "rectangle.split.3x1"
-            case .rules:
-                return "bolt.circle"
-            }
-        }
-
-        var tone: DesignSystem.StatusTone {
-            switch self {
-            case .tags:
-                return .info
-            case .rules:
-                return .success
-            }
-        }
-    }
-
-    @AppStorage("preferences.tagsRules.selectedSection") private var selectedSectionRaw = Section.tags.rawValue
-    let showHeader: Bool
-    let editSessionGeneration: Int
-    let onDepartureProtectionChange: (PreferencesDepartureProtection) -> Void
-
-    @State private var tagsProtection = PreferencesDepartureProtection.clean
-    @State private var rulesProtection = PreferencesDepartureProtection.clean
-    @State private var localEditSessionGeneration = 0
-    @State private var pendingSectionRaw: String?
-    @State private var showsBlockedDepartureAlert = false
-
-    init(
-        showHeader: Bool = true,
-        editSessionGeneration: Int = 0,
-        onDepartureProtectionChange: @escaping (PreferencesDepartureProtection) -> Void = { _ in }
-    ) {
-        self.showHeader = showHeader
-        self.editSessionGeneration = editSessionGeneration
-        self.onDepartureProtectionChange = onDepartureProtectionChange
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.lg) {
-            if showHeader {
-                classificationHeader
-            }
-
-            sectionPicker
-
-            Group {
-                switch selection {
-                case .tags:
-                    TagsManagementView(
-                        showHeader: false,
-                        onDepartureProtectionChange: { protection in
-                            tagsProtection = protection
-                        }
-                    )
-                    .id("tags:\(editSessionGeneration):\(localEditSessionGeneration)")
-                case .rules:
-                    RulesManagementView(
-                        showHeader: false,
-                        onDepartureProtectionChange: { protection in
-                            rulesProtection = protection
-                        }
-                    )
-                    .id("rules:\(editSessionGeneration):\(localEditSessionGeneration)")
-                }
-            }
-        }
-        .onAppear {
-            reportDepartureProtection()
-        }
-        .onDisappear {
-            onDepartureProtectionChange(.clean)
-        }
-        .onChange(of: effectiveDepartureProtection) { _, _ in
-            reportDepartureProtection()
-        }
-        .onChange(of: editSessionGeneration) { _, _ in
-            tagsProtection = .clean
-            rulesProtection = .clean
-            localEditSessionGeneration &+= 1
-        }
-        .confirmationDialog(
-            L("preferences.navigation.unsaved.title"),
-            isPresented: pendingSectionConfirmationBinding,
-            titleVisibility: .visible
-        ) {
-            Button(L("preferences.navigation.unsaved.discard"), role: .destructive) {
-                confirmPendingSection()
-            }
-            .accessibilityIdentifier("tagsRules.navigation.discard")
-
-            Button(L("preferences.navigation.unsaved.keep"), role: .cancel) {
-                pendingSectionRaw = nil
-            }
-            .accessibilityIdentifier("tagsRules.navigation.keepEditing")
-        } message: {
-            Text(L("preferences.navigation.unsaved.message"))
-        }
-        .alert(
-            L("preferences.navigation.busy.title"),
-            isPresented: $showsBlockedDepartureAlert
-        ) {
-            Button(L("preferences.navigation.unsaved.keep"), role: .cancel) {}
-        } message: {
-            Text(L("preferences.navigation.busy.message"))
-        }
-    }
-
-    private var selection: Section {
-        Section(rawValue: selectedSectionRaw) ?? .tags
-    }
-
-    private var classificationHeader: some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-            HStack(alignment: .center, spacing: DesignSystem.Spacing.md) {
-                IconWell(systemImage: "rectangle.split.3x1", tone: .info, accessibilityLabel: L("preferences.tags_rules"))
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("preferences.tags_rules")
-                        .font(DesignSystem.Typography.title)
-                    Text("tags_rules.page.subtitle")
-                        .font(DesignSystem.Typography.caption)
-                        .foregroundColor(DesignSystem.Colors.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Spacer()
-            }
-
-        }
-        .accessibilityIdentifier("tagsRules.header")
-    }
-
-    private var sectionPicker: some View {
-        SectionCard {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 260), spacing: DesignSystem.Spacing.md, alignment: .topLeading)],
-                    alignment: .leading,
-                    spacing: DesignSystem.Spacing.md
-                ) {
-                    sectionModePicker
-                    sectionPickerSummary
-                }
-            }
-        }
-        .accessibilityIdentifier("tagsRules.sectionPicker")
-    }
-
-    private var sectionModePicker: some View {
-        Picker(
-            "Section",
-            selection: Binding(
-                get: { selectedSectionRaw },
-                set: { requestSection($0) }
-            )
-        ) {
-            ForEach(Section.allCases) { section in
-                Text(section.titleKey).tag(section.rawValue)
-            }
-        }
-        .pickerStyle(.segmented)
-        .tint(DesignSystem.Colors.accentSkyBlue)
-        .frame(maxWidth: 340, alignment: .leading)
-        .accessibilityIdentifier("tagsRules.modePicker")
-    }
-
-    private var effectiveDepartureProtection: PreferencesDepartureProtection {
-        switch selection {
-        case .tags:
-            return tagsProtection
-        case .rules:
-            return rulesProtection
-        }
-    }
-
-    private var pendingSectionConfirmationBinding: Binding<Bool> {
-        Binding(
-            get: { pendingSectionRaw != nil },
-            set: { isPresented in
-                if !isPresented {
-                    pendingSectionRaw = nil
-                }
-            }
-        )
-    }
-
-    private func requestSection(_ rawValue: String) {
-        guard pendingSectionRaw == nil,
-              !showsBlockedDepartureAlert else {
-            return
-        }
-        let decision = PreferencesDepartureGate.decision(
-            isLeaving: selectedSectionRaw != rawValue,
-            protection: effectiveDepartureProtection
-        )
-        switch decision {
-        case .proceed:
-            selectedSectionRaw = rawValue
-        case .confirmDiscard:
-            pendingSectionRaw = rawValue
-        case .stayInPresentedEditor, .waitUntilIdle:
-            showsBlockedDepartureAlert = true
-        }
-    }
-
-    private func confirmPendingSection() {
-        guard let rawValue = pendingSectionRaw else { return }
-        pendingSectionRaw = nil
-        tagsProtection = .clean
-        rulesProtection = .clean
-        localEditSessionGeneration &+= 1
-        selectedSectionRaw = rawValue
-    }
-
-    private func reportDepartureProtection() {
-        onDepartureProtectionChange(effectiveDepartureProtection)
-    }
-
-    private var sectionPickerSummary: some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
-            Image(systemName: selection.systemImage)
-                .font(.caption.weight(.semibold))
-                .foregroundColor(selection.tone.color)
-                .frame(width: 18)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(selection.titleKey)
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .help(L(selection.titleStringKey))
-
-                Text(selection.detailKey)
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .help(L(selection.detailStringKey))
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.horizontal, DesignSystem.Spacing.sm)
-        .padding(.vertical, 7)
-        .frame(idealWidth: 280, maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
-                .fill(selection.tone.color.opacity(0.06))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
-                .stroke(selection.tone.color.opacity(0.16), lineWidth: 1)
-        )
-    }
-}
-
 private func notifyTaggingSetupDidChange() {
     NotificationCenter.default.post(name: .chronicleTaggingSetupDidChange, object: nil)
 }
@@ -466,7 +174,6 @@ struct TagsManagementView: View {
             StatusBannerView(status: lastActionMessage, accessibilityIdentifier: "tagsRules.status")
 
             tagReviewCard
-            tagSummaryStrip
             tagComposer
             tagLibrary
         }
@@ -485,161 +192,66 @@ struct TagsManagementView: View {
 
     private var tagReviewCard: some View {
         SectionCard(title: "tags.review.title") {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                HStack(alignment: .center, spacing: DesignSystem.Spacing.md) {
-                    IconWell(
-                        systemImage: tagReviewIconName,
-                        tone: tagReviewTone,
-                        accessibilityLabel: L("tags.review.title")
-                    )
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(LocalizedStringKey(tagReviewHeadlineKey))
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundColor(DesignSystem.Colors.primaryText)
-
-                        Text(LocalizedStringKey(tagReviewDetailKey))
-                            .font(DesignSystem.Typography.caption)
-                            .foregroundColor(DesignSystem.Colors.secondaryText)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    Spacer()
-                }
-
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 150), spacing: DesignSystem.Spacing.md)],
-                    alignment: .leading,
-                    spacing: DesignSystem.Spacing.md
-                ) {
-                    MetricValueView(
-                        title: "tags.review.total",
-                        value: "\(tags.count)",
-                        systemImage: "rectangle.split.3x1",
-                        tone: tags.isEmpty ? .warning : .info
-                    )
-                    MetricValueView(
-                        title: "tags.review.starters",
-                        value: "\(starterCategoryCount)",
-                        systemImage: "checklist",
-                        tone: missingStarterTags.isEmpty ? .success : .warning
-                    )
-                    MetricValueView(
-                        title: "tags.review.custom",
-                        value: "\(customCategoryCount)",
-                        systemImage: "paintbrush.pointed",
-                        tone: customCategoryCount == 0 ? .neutral : .info
-                    )
-                }
-
-                starterCategoryPreviewStrip
-                tagReviewActions
+            SummaryGrid(minimum: 98) {
+                MetricValueView(title: "tags.review.total", value: "\(tags.count)",
+                                systemImage: "rectangle.split.3x1", tone: .info)
+                MetricValueView(title: "tags.review.starters", value: "\(starterCategoryCount)",
+                                systemImage: "checklist", tone: missingStarterTags.isEmpty ? .info : .warning)
+                MetricValueView(title: "tags.review.custom", value: "\(customCategoryCount)",
+                                systemImage: "paintbrush.pointed", tone: .info)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private var tagReviewActions: some View {
-        ActionButtonGrid(minimumItemWidth: 150) {
-            primaryTagReviewAction
-            secondaryTagReviewActions
-        }
-    }
-
-    private var starterCategoryPreviewStrip: some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .center, spacing: DesignSystem.Spacing.md) {
-                    starterCategoryPreviewLead
-                    Spacer(minLength: DesignSystem.Spacing.sm)
-                    starterCategoryPreviewStatus
-                }
-
-                VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
-                    starterCategoryPreviewLead
-                    starterCategoryPreviewStatus
+            Divider()
+            HStack(spacing: 8) {
+                Text(LocalizedStringKey(tagReviewHeadlineKey))
+                    .font(.headline)
+                    .foregroundStyle(DesignSystem.Colors.primaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                if !missingStarterTags.isEmpty {
+                    StatusPill(String(format: L("tags.review.starter_preview.missing"), missingStarterTags.count),
+                               systemImage: "plus.circle", tone: .warning)
                 }
             }
-
             LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 118), spacing: DesignSystem.Spacing.xs, alignment: .leading)],
-                alignment: .leading,
-                spacing: DesignSystem.Spacing.xs
+                columns: [GridItem(.adaptive(minimum: 153), spacing: 12, alignment: .leading)],
+                alignment: .leading, spacing: 10
             ) {
                 ForEach(starterCategoryPreviewItems) { item in
-                    starterCategoryPreviewChip(item)
+                    HStack(spacing: 7) {
+                        Circle().fill(item.color).frame(width: 9, height: 9)
+                            .overlay { Circle().strokeBorder(.primary.opacity(0.12), lineWidth: 0.5) }
+                        Text(item.name)
+                            .font(.body)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .foregroundStyle(DesignSystem.Colors.primaryText)
+                        if !item.isReady {
+                            Image(systemName: "plus.circle")
+                                .foregroundStyle(DesignSystem.Colors.caution)
+                        }
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(item.accessibilityLabel)
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("tags.review.starterPreview")
+
+            Text(LocalizedStringKey(tagReviewDetailKey))
+                .font(DesignSystem.Typography.caption)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    primaryTagReviewAction
+                    secondaryTagReviewActions
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    primaryTagReviewAction
+                    secondaryTagReviewActions
                 }
             }
         }
-        .padding(DesignSystem.Spacing.sm)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .fill(tagReviewTone.color.opacity(0.06))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .stroke(tagReviewTone.color.opacity(0.16), lineWidth: 1)
-        )
-        .accessibilityIdentifier("tags.review.starterPreview")
-    }
-
-    private var starterCategoryPreviewLead: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text("tags.review.starter_preview.title")
-                .font(.caption.weight(.semibold))
-                .foregroundColor(DesignSystem.Colors.primaryText)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Text("tags.review.starter_preview.detail")
-                .font(.caption2)
-                .foregroundColor(DesignSystem.Colors.secondaryText)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var starterCategoryPreviewStatus: some View {
-        StatusPill(
-            starterCategoryPreviewStatusText,
-            systemImage: missingStarterTags.isEmpty ? "checkmark.circle.fill" : "plus.circle.fill",
-            tone: missingStarterTags.isEmpty ? .success : .warning
-        )
-    }
-
-    private func starterCategoryPreviewChip(_ item: StarterCategoryPreviewItem) -> some View {
-        HStack(spacing: 6) {
-            Circle()
-                .fill(item.color)
-                .frame(width: 8, height: 8)
-
-            Text(item.name)
-                .font(.caption2.weight(.medium))
-                .foregroundColor(DesignSystem.Colors.primaryText)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .help(item.name)
-
-            Spacer(minLength: 0)
-
-            Image(systemName: item.isReady ? "checkmark.circle.fill" : "plus.circle")
-                .font(.caption2.weight(.semibold))
-                .foregroundColor(item.isReady ? DesignSystem.StatusTone.success.color : DesignSystem.StatusTone.warning.color)
-        }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 5)
-        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
-                .fill(item.color.opacity(item.isReady ? 0.12 : 0.07))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
-                .stroke(item.color.opacity(item.isReady ? 0.34 : 0.18), lineWidth: 1)
-        )
-        .opacity(item.isReady ? 1 : 0.74)
-        .accessibilityLabel(item.accessibilityLabel)
     }
 
     @ViewBuilder
@@ -657,7 +269,6 @@ struct TagsManagementView: View {
             }
             .buttonStyle(.borderedProminent)
             .tint(DesignSystem.Colors.accentSkyBlue)
-            .frame(maxWidth: .infinity, alignment: .leading)
             .disabled(isRestoringStarterCategories)
             .accessibilityIdentifier("tags.review.restoreStarters")
         case .ready:
@@ -668,7 +279,6 @@ struct TagsManagementView: View {
             }
             .buttonStyle(.borderedProminent)
             .tint(DesignSystem.Colors.accentSkyBlue)
-            .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("tags.review.reviewApps")
         }
     }
@@ -680,95 +290,29 @@ struct TagsManagementView: View {
             tagsRulesActionLabel(L("tags.review.add_custom"), systemImage: "plus")
         }
         .buttonStyle(.bordered)
-        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("tags.review.addCustom")
     }
 
-    private var tagSummaryStrip: some View {
-        SectionCard {
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 150), spacing: DesignSystem.Spacing.md, alignment: .leading)],
-                alignment: .leading,
-                spacing: DesignSystem.Spacing.md
-            ) {
-                MetricValueView(
-                    title: "tags.summary.total",
-                    value: "\(tags.count)",
-                    systemImage: "rectangle.split.3x1",
-                    tone: tags.isEmpty ? .warning : .info
-                )
-                MetricValueView(
-                    title: "tags.summary.colored",
-                    value: "\(customColorCount)",
-                    systemImage: "paintpalette",
-                    tone: customColorCount == 0 ? .neutral : .success
-                )
-                MetricValueView(
-                    title: "tags.summary.default_color",
-                    value: "\(tags.count - customColorCount)",
-                    systemImage: "circle.dotted",
-                    tone: tags.isEmpty ? .neutral : .warning
-                )
-            }
-        }
-    }
-
     private var tagComposer: some View {
-        SectionCard {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                tagComposerHeader
-                tagComposerControls
+        SectionCard(title: "tags.create.title") {
+            AdaptiveRow(leadingWidth: 200) {
+                tagNameInput
+                HStack(spacing: 12) {
+                    tagColorButton
+                    tagCreateButton
+                }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private var tagComposerHeader: some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 260), spacing: DesignSystem.Spacing.md, alignment: .topLeading)],
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.sm
-        ) {
-            tagComposerLead
-            StatusPill(tagComposerStatusText, systemImage: tagComposerStatusIconName, tone: tagComposerTone)
-        }
-    }
-
-    private var tagComposerLead: some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-            IconWell(systemImage: "plus.circle.fill", tone: tagComposerTone, accessibilityLabel: L("tags.create.title"))
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("tags.create.title")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                Text("tags.create.hint")
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private var tagComposerControls: some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-            tagNameInput
-
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 130), spacing: DesignSystem.Spacing.sm, alignment: .leading)],
-                alignment: .leading,
-                spacing: DesignSystem.Spacing.sm
-            ) {
-                tagColorButton
-                tagCreateButton
-            }
+            Text("tags.create.hint")
+                .font(DesignSystem.Typography.caption)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private var tagNameInput: some View {
         HStack(spacing: DesignSystem.Spacing.sm) {
             Image(systemName: "rectangle.split.3x1")
-                .font(.caption.weight(.semibold))
+                .font(DesignSystem.Typography.caption.weight(.semibold))
                 .foregroundColor(DesignSystem.Colors.secondaryText)
                 .frame(width: 18)
 
@@ -785,7 +329,7 @@ struct TagsManagementView: View {
                     newTagName = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.caption.weight(.semibold))
+                        .font(DesignSystem.Typography.caption.weight(.semibold))
                         .foregroundColor(DesignSystem.Colors.secondaryText)
                 }
                 .buttonStyle(.plain)
@@ -796,15 +340,14 @@ struct TagsManagementView: View {
         }
         .padding(.horizontal, DesignSystem.Spacing.md)
         .padding(.vertical, 7)
-        .frame(minWidth: 240, maxWidth: .infinity)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .fill(Color(nsColor: .textBackgroundColor))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .stroke(DesignSystem.Colors.separator.opacity(0.45), lineWidth: 1)
-        )
+        .frame(maxWidth: .infinity)
+        .background(DesignSystem.Colors.inset, in: RoundedRectangle(cornerRadius: 8))
+        .overlay {
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(isTagNameFocused ? DesignSystem.Colors.accentSkyBlue : DesignSystem.Colors.hairline,
+                              lineWidth: isTagNameFocused ? 1.5 : 1)
+                .allowsHitTesting(false)
+        }
     }
 
     private var tagColorButton: some View {
@@ -831,25 +374,12 @@ struct TagsManagementView: View {
         .buttonStyle(.borderedProminent)
         .tint(DesignSystem.Colors.accentSkyBlue)
         .disabled(createState.isSubmitting || !tagComposerHasText)
-        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityLabel(L("tags.create.add"))
         .accessibilityIdentifier("tags.create.add")
     }
 
     private var tagComposerHasText: Bool {
         !newTagName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private var tagComposerStatusText: String {
-        tagComposerHasText ? L("tags.create.status.ready") : L("tags.create.status.name_needed")
-    }
-
-    private var tagComposerStatusIconName: String {
-        tagComposerHasText ? "checkmark" : "text.cursor"
-    }
-
-    private var tagComposerTone: DesignSystem.StatusTone {
-        tagComposerHasText ? .success : .neutral
     }
 
     private var departureProtection: PreferencesDepartureProtection {
@@ -880,6 +410,18 @@ struct TagsManagementView: View {
     private var tagLibrary: some View {
         SectionCard(title: "tags.library.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
+                HStack(spacing: 20) {
+                    HStack(spacing: 5) {
+                        Label("tags.summary.colored", systemImage: "paintpalette")
+                        Text("\(customColorCount)")
+                    }
+                    HStack(spacing: 5) {
+                        Label("tags.summary.default_color", systemImage: "circle.dotted")
+                        Text("\(tags.count - customColorCount)")
+                    }
+                }
+                .font(DesignSystem.Typography.caption.monospacedDigit())
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
                 Text("tags.library.hint")
                     .font(DesignSystem.Typography.caption)
                     .foregroundColor(DesignSystem.Colors.secondaryText)
@@ -962,13 +504,6 @@ struct TagsManagementView: View {
         }
     }
 
-    private var starterCategoryPreviewStatusText: String {
-        if missingStarterTags.isEmpty {
-            return L("tags.review.starter_preview.ready")
-        }
-        return String(format: L("tags.review.starter_preview.missing"), missingStarterTags.count)
-    }
-
     private enum TagsReviewState: Equatable {
         case empty
         case missingStarters
@@ -1004,26 +539,6 @@ struct TagsManagementView: View {
             return "tags.review.missing_copy"
         case .ready:
             return "tags.review.ready_copy"
-        }
-    }
-
-    private var tagReviewIconName: String {
-        switch tagReviewState {
-        case .empty:
-            return "rectangle.split.3x1"
-        case .missingStarters:
-            return "exclamationmark.triangle.fill"
-        case .ready:
-            return "rectangle.split.3x1"
-        }
-    }
-
-    private var tagReviewTone: DesignSystem.StatusTone {
-        switch tagReviewState {
-        case .empty, .missingStarters:
-            return .warning
-        case .ready:
-            return .success
         }
     }
 
@@ -1258,15 +773,10 @@ struct RulesManagementView: View {
             StatusBannerView(status: lastActionMessage, accessibilityIdentifier: "rules.status")
 
             rulesReviewCard
-            if rulesReviewState == .suggestions {
-                suggestedRulesSection
-                rulesSummaryStrip
-            } else {
-                rulesSummaryStrip
-                suggestedRulesSection
-            }
+            if rulesReviewState == .suggestions { suggestedRulesSection }
             ruleComposer
             rulesList
+            if rulesReviewState != .suggestions { suggestedRulesSection }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onAppear {
@@ -1283,110 +793,37 @@ struct RulesManagementView: View {
 
     private var rulesReviewCard: some View {
         SectionCard(title: "rules.review.title") {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                HStack(alignment: .center, spacing: DesignSystem.Spacing.md) {
-                    IconWell(
-                        systemImage: rulesReviewIconName,
-                        tone: rulesReviewTone,
-                        accessibilityLabel: L("rules.review.title")
-                    )
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(LocalizedStringKey(rulesReviewHeadlineKey))
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundColor(DesignSystem.Colors.primaryText)
-
-                        Text(LocalizedStringKey(rulesReviewDetailKey))
-                            .font(DesignSystem.Typography.caption)
-                            .foregroundColor(DesignSystem.Colors.secondaryText)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    Spacer()
-
-                    StatusPill(rulesReviewStatusText, systemImage: rulesReviewStatusIconName, tone: rulesReviewTone)
-                }
-
-                Divider()
-
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 156), spacing: DesignSystem.Spacing.sm)],
-                    alignment: .leading,
-                    spacing: DesignSystem.Spacing.sm
-                ) {
-                    rulesReviewMetric(
-                        title: "rules.review.suggestions",
-                        value: "\(ruleSuggestions.count)",
-                        detail: "rules.review.suggestions_detail",
-                        systemImage: "sparkles",
-                        tone: ruleSuggestions.isEmpty ? .neutral : .info
-                    )
-
-                    rulesReviewMetric(
-                        title: "rules.review.enabled",
-                        value: "\(enabledRuleCount)",
-                        detail: "rules.review.enabled_detail",
-                        systemImage: "bolt.fill",
-                        tone: enabledRuleCount == 0 ? .warning : .success
-                    )
-
-                    rulesReviewMetric(
-                        title: "rules.review.paused",
-                        value: "\(disabledRuleCount)",
-                        detail: "rules.review.paused_detail",
-                        systemImage: "pause.circle",
-                        tone: disabledRuleCount == 0 ? .neutral : .warning
-                    )
-                }
-
-                rulesReviewActions
+            SummaryGrid(minimum: 110, spacing: 12) {
+                MetricValueView(
+                    title: "rules.summary.active",
+                    value: "\(enabledRuleCount)",
+                    systemImage: "bolt.fill",
+                    tone: enabledRuleCount == 0 ? .neutral : .info
+                )
+                MetricValueView(
+                    title: "rules.summary.paused",
+                    value: "\(disabledRuleCount)",
+                    systemImage: "pause.circle",
+                    tone: disabledRuleCount == 0 ? .neutral : .warning
+                )
+                MetricValueView(
+                    title: "rules.summary.suggestions",
+                    value: "\(ruleSuggestions.count)",
+                    systemImage: "sparkles",
+                    tone: ruleSuggestions.isEmpty ? .neutral : .info
+                )
+                MetricValueView(
+                    title: "rules.summary.scoped",
+                    value: "\(scopedRuleCount)",
+                    systemImage: "app.connected.to.app.below.fill",
+                    tone: scopedRuleCount == 0 ? .neutral : .info
+                )
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            Divider()
+            PreferenceLabel(icon: rulesReviewIconName, title: LocalizedStringKey(rulesReviewHeadlineKey),
+                            detail: LocalizedStringKey(rulesReviewDetailKey), tone: rulesReviewTone)
+            rulesReviewActions
         }
-    }
-
-    private func rulesReviewMetric(
-        title: LocalizedStringKey,
-        value: String,
-        detail: LocalizedStringKey,
-        systemImage: String,
-        tone: DesignSystem.StatusTone
-    ) -> some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
-            Image(systemName: systemImage)
-                .font(.caption.weight(.semibold))
-                .foregroundColor(tone.color)
-                .frame(width: 16, height: 18)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.caption2)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Text(value)
-                    .font(.headline.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .monospacedDigit()
-
-                Text(detail)
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(DesignSystem.Spacing.sm)
-        .frame(minWidth: 150, maxWidth: .infinity, minHeight: 84, alignment: .topLeading)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
-                .fill(tone.color.opacity(0.06))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
-                .stroke(tone.color.opacity(0.16), lineWidth: 1)
-        )
     }
 
     private var rulesReviewActions: some View {
@@ -1473,94 +910,25 @@ struct RulesManagementView: View {
         }
     }
 
-    private var rulesSummaryStrip: some View {
-        SectionCard {
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 150), spacing: DesignSystem.Spacing.md, alignment: .leading)],
-                alignment: .leading,
-                spacing: DesignSystem.Spacing.md
-            ) {
-                MetricValueView(
-                    title: "rules.summary.active",
-                    value: "\(enabledRuleCount)",
-                    systemImage: "bolt.fill",
-                    tone: enabledRuleCount == 0 ? .warning : .success
-                )
-                MetricValueView(
-                    title: "rules.summary.paused",
-                    value: "\(disabledRuleCount)",
-                    systemImage: "pause.circle",
-                    tone: disabledRuleCount == 0 ? .neutral : .warning
-                )
-                MetricValueView(
-                    title: "rules.summary.suggestions",
-                    value: "\(ruleSuggestions.count)",
-                    systemImage: "sparkles",
-                    tone: ruleSuggestions.isEmpty ? .neutral : .info
-                )
-                MetricValueView(
-                    title: "rules.summary.scoped",
-                    value: "\(scopedRuleCount)",
-                    systemImage: "app.connected.to.app.below.fill",
-                    tone: scopedRuleCount == 0 ? .neutral : .info
-                )
-            }
-        }
-    }
-
     private var ruleComposer: some View {
-        SectionCard {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                ruleComposerHeader
-                ruleComposerControls
+        SectionCard(title: "rules.create.title") {
+            AdaptiveRow(leadingWidth: 180) {
+                ruleNameInput
+                ruleCreateButton
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            Text("rules.create.hint")
+                .font(DesignSystem.Typography.caption)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("rules.create.card")
-    }
-
-    private var ruleComposerHeader: some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 260), spacing: DesignSystem.Spacing.md, alignment: .topLeading)],
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.sm
-        ) {
-            ruleComposerLead
-            StatusPill(ruleComposerStatusText, systemImage: ruleComposerStatusIconName, tone: ruleComposerTone)
-        }
-    }
-
-    private var ruleComposerLead: some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-            IconWell(systemImage: "wand.and.stars", tone: ruleComposerTone, accessibilityLabel: L("rules.create.title"))
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("rules.create.title")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                Text("rules.create.hint")
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private var ruleComposerControls: some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 180), spacing: DesignSystem.Spacing.sm, alignment: .leading)],
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.sm
-        ) {
-            ruleNameInput
-            ruleCreateButton
-        }
     }
 
     private var ruleNameInput: some View {
         HStack(spacing: DesignSystem.Spacing.sm) {
             Image(systemName: "bolt.circle")
-                .font(.caption.weight(.semibold))
+                .font(DesignSystem.Typography.caption.weight(.semibold))
                 .foregroundColor(DesignSystem.Colors.secondaryText)
                 .frame(width: 18)
 
@@ -1577,7 +945,7 @@ struct RulesManagementView: View {
                     newRuleName = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.caption.weight(.semibold))
+                        .font(DesignSystem.Typography.caption.weight(.semibold))
                         .foregroundColor(DesignSystem.Colors.secondaryText)
                 }
                 .buttonStyle(.plain)
@@ -1588,14 +956,16 @@ struct RulesManagementView: View {
         }
         .padding(.horizontal, DesignSystem.Spacing.md)
         .padding(.vertical, 7)
-        .frame(minWidth: 240, maxWidth: .infinity)
+        .frame(maxWidth: .infinity)
         .background(
             RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .fill(Color(nsColor: .textBackgroundColor))
+                .fill(DesignSystem.Colors.inset)
         )
         .overlay(
             RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .stroke(DesignSystem.Colors.separator.opacity(0.45), lineWidth: 1)
+                .strokeBorder(isRuleNameFocused ? DesignSystem.Colors.accentSkyBlue : DesignSystem.Colors.hairline,
+                              lineWidth: isRuleNameFocused ? 1.5 : 1)
+                .allowsHitTesting(false)
         )
     }
 
@@ -1613,25 +983,12 @@ struct RulesManagementView: View {
         .buttonStyle(.borderedProminent)
         .tint(DesignSystem.Colors.accentSkyBlue)
         .disabled(createState.isSubmitting || !ruleComposerHasText)
-        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityLabel(L("rules.create.add"))
         .accessibilityIdentifier("rules.create.add")
     }
 
     private var ruleComposerHasText: Bool {
         !newRuleName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private var ruleComposerStatusText: String {
-        ruleComposerHasText ? L("rules.create.status.ready") : L("rules.create.status.name_needed")
-    }
-
-    private var ruleComposerStatusIconName: String {
-        ruleComposerHasText ? "checkmark" : "text.cursor"
-    }
-
-    private var ruleComposerTone: DesignSystem.StatusTone {
-        ruleComposerHasText ? .success : .neutral
     }
 
     private var departureProtection: PreferencesDepartureProtection {
@@ -1661,7 +1018,7 @@ struct RulesManagementView: View {
                             .font(DesignSystem.Typography.caption)
                             .foregroundColor(DesignSystem.Colors.secondaryText)
                         Text("rules.library.note")
-                            .font(.caption2)
+                            .font(DesignSystem.Typography.caption)
                             .foregroundColor(DesignSystem.Colors.secondaryText)
                     }
 
@@ -1772,32 +1129,6 @@ struct RulesManagementView: View {
         }
     }
 
-    private var rulesReviewStatusText: String {
-        switch rulesReviewState {
-        case .suggestions:
-            return L("rules.review.status.suggestions")
-        case .empty:
-            return L("rules.review.status.empty")
-        case .paused:
-            return L("rules.review.status.paused")
-        case .ready:
-            return L("rules.review.status.ready")
-        }
-    }
-
-    private var rulesReviewStatusIconName: String {
-        switch rulesReviewState {
-        case .suggestions:
-            return "sparkles"
-        case .empty:
-            return "circle"
-        case .paused:
-            return "pause.circle"
-        case .ready:
-            return "checkmark"
-        }
-    }
-
     private var rulesReviewIconName: String {
         switch rulesReviewState {
         case .suggestions:
@@ -1816,7 +1147,7 @@ struct RulesManagementView: View {
         case .suggestions:
             return .info
         case .empty:
-            return .warning
+            return .info
         case .paused:
             return .warning
         case .ready:
@@ -2346,7 +1677,7 @@ private struct TagEditorRow: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("tags.row.name_label")
-                    .font(.caption2.weight(.semibold))
+                    .font(DesignSystem.Typography.caption.weight(.semibold))
                     .foregroundColor(DesignSystem.Colors.secondaryText)
 
                 TextField(L("tags.row.name_placeholder"), text: $name)
@@ -2356,7 +1687,7 @@ private struct TagEditorRow: View {
                 HStack(spacing: 6) {
                     StatusPill(colorStatusText, systemImage: colorStatusIcon, tone: rowTone)
                     Text(String(format: L("tags.row.id"), tag.id))
-                        .font(.caption2)
+                        .font(DesignSystem.Typography.caption)
                         .foregroundColor(DesignSystem.Colors.secondaryText)
                 }
             }
@@ -2523,10 +1854,10 @@ private struct RuleEditorRow: View {
 
                 VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
                     Text("rules.row.conditions_title")
-                        .font(.caption.weight(.semibold))
+                        .font(DesignSystem.Typography.caption.weight(.semibold))
                         .foregroundColor(DesignSystem.Colors.primaryText)
                     Text("rules.row.conditions_detail")
-                        .font(.caption2)
+                        .font(DesignSystem.Typography.caption)
                         .foregroundColor(DesignSystem.Colors.secondaryText)
 
                     LazyVGrid(
@@ -2634,7 +1965,7 @@ private struct RuleEditorRow: View {
                         VStack(alignment: .leading, spacing: 0) {
                             Text(app.appName)
                             Text(app.bundleId)
-                                .font(.caption2)
+                                .font(DesignSystem.Typography.caption)
                                 .foregroundColor(.secondary)
                         }
                     }
@@ -2694,7 +2025,7 @@ private struct RuleEditorRow: View {
 
     private func fieldCaption(_ key: LocalizedStringKey) -> some View {
         Text(key)
-            .font(.caption2.weight(.semibold))
+            .font(DesignSystem.Typography.caption.weight(.semibold))
             .foregroundColor(DesignSystem.Colors.secondaryText)
     }
 
@@ -2910,7 +2241,7 @@ private struct TagColorPopoverContent: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text("tags.color.current")
-                    .font(.caption)
+                    .font(DesignSystem.Typography.caption)
                     .foregroundColor(.secondary)
 
                 ColorSwatchView(hex: hex ?? "")
@@ -2977,7 +2308,7 @@ private struct TagColorPopoverContent: View {
 }
 
 #Preview {
-    TagsRulesView()
+    TagsPreferencesView()
         .padding()
         .environmentObject(AppState.shared)
 }

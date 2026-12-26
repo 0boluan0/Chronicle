@@ -1145,26 +1145,10 @@ struct ReportsWorkspaceView: View {
 
     private var reviewReminderSection: some View {
         SectionCard(title: "reports.review_reminder.title") {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 260), spacing: DesignSystem.Spacing.md)],
-                    alignment: .leading,
-                    spacing: DesignSystem.Spacing.sm
-                ) {
-                    reviewReminderSummary
-                    StatusPill(reviewReminderStatusText, systemImage: reviewReminderStatusIconName, tone: reviewReminderTone)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-
-                reviewReminderScheduleStrip
-
-                Divider()
-
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 240), spacing: DesignSystem.Spacing.md)],
-                    alignment: .leading,
-                    spacing: DesignSystem.Spacing.sm
-                ) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 14) {
+                    PreferenceLabel(icon: "bell", title: "reports.review_reminder.enabled",
+                                    detail: "reports.review_reminder.note")
                     Toggle(
                         L("reports.review_reminder.enabled"),
                         isOn: Binding(
@@ -1172,9 +1156,27 @@ struct ReportsWorkspaceView: View {
                             set: updateDailyReviewReminderEnabled
                         )
                     )
-                        .toggleStyle(.switch)
-                        .accessibilityIdentifier("reports.reviewReminder.enabled")
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .accessibilityIdentifier("reports.reviewReminder.enabled")
+                }
 
+                Divider()
+                AdaptiveRow(leadingWidth: 158) {
+                    PreferenceLabel(icon: "clock", title: "reports.review_reminder.time")
+                    DatePicker(
+                        L("reports.review_reminder.time"),
+                        selection: dailyReviewReminderTimeBinding,
+                        displayedComponents: .hourAndMinute
+                    )
+                    .labelsHidden()
+                    .disabled(!appState.dailyReviewReminderEnabled)
+                    .accessibilityIdentifier("reports.reviewReminder.time")
+                }
+                Divider()
+                HStack(spacing: 14) {
+                    PreferenceLabel(icon: "app.badge", title: "reports.review_reminder.system_notification",
+                                    detail: "reports.review_reminder.system_notification.note")
                     Toggle(
                         L("reports.review_reminder.system_notification"),
                         isOn: Binding(
@@ -1182,118 +1184,33 @@ struct ReportsWorkspaceView: View {
                             set: updateDailyReviewSystemNotificationEnabled
                         )
                     )
+                    .labelsHidden()
                     .disabled(!appState.dailyReviewReminderEnabled)
                     .toggleStyle(.switch)
                     .accessibilityIdentifier("reports.reviewReminder.systemNotification")
-
-                    HStack(spacing: 12) {
-                        Text(L("reports.review_reminder.time"))
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-
-                        DatePicker(
-                            L("reports.review_reminder.time"),
-                            selection: dailyReviewReminderTimeBinding,
-                            displayedComponents: .hourAndMinute
-                        )
-                        .labelsHidden()
-                        .disabled(!appState.dailyReviewReminderEnabled)
-                        .accessibilityIdentifier("reports.reviewReminder.time")
-
-                        Spacer(minLength: 0)
-                    }
                 }
 
-                Text(L("reports.review_reminder.note"))
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-
-                Text(L("reports.review_reminder.system_notification.note"))
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-
+                if appState.dailyReviewReminderEnabled {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        StatusPill(reviewReminderStatusText, systemImage: reviewReminderStatusIconName,
+                                   tone: reviewReminderTone)
+                        Text(reviewReminderScheduleDetail)
+                            .font(DesignSystem.Typography.caption)
+                            .foregroundStyle(DesignSystem.Colors.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("reports.reviewReminder.schedule")
+                }
                 ExportStatusLine(
                     status: reviewReminderNotificationStatus,
                     accessibilityIdentifier: "reports.reviewReminder.notificationStatus"
                 )
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("reports.reviewReminder")
-    }
-
-    private var reviewReminderSummary: some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-            IconWell(
-                systemImage: reviewReminderStatusIconName,
-                tone: reviewReminderTone,
-                accessibilityLabel: L("reports.review_reminder.title")
-            )
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("reports.review_reminder.heading")
-                    .font(.headline.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-
-                Text("reports.review_reminder.detail")
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private var reviewReminderScheduleStrip: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-                reviewReminderScheduleLead
-
-                StatusPill(reviewReminderStatusText, systemImage: reviewReminderStatusIconName, tone: reviewReminderTone)
-                    .fixedSize(horizontal: true, vertical: false)
-            }
-
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                reviewReminderScheduleLead
-
-                StatusPill(reviewReminderStatusText, systemImage: reviewReminderStatusIconName, tone: reviewReminderTone)
-            }
-        }
-        .padding(DesignSystem.Spacing.md)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .fill(Color(nsColor: .textBackgroundColor).opacity(0.42))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .stroke(DesignSystem.Colors.separator.opacity(0.36), lineWidth: 1)
-        )
-        .accessibilityIdentifier("reports.reviewReminder.schedule")
-    }
-
-    private var reviewReminderScheduleLead: some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-            IconWell(
-                systemImage: reviewReminderStatusIconName,
-                tone: reviewReminderTone,
-                accessibilityLabel: L("reports.review_reminder.schedule.title")
-            )
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text("reports.review_reminder.schedule.title")
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Text(reviewReminderScheduleDetail)
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
     }
 
     private func updateDailyReviewReminderEnabled(_ enabled: Bool) {

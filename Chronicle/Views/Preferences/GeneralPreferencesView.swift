@@ -27,18 +27,12 @@ struct GeneralPreferencesView: View {
     var body: some View {
         PreferencesPageLayout(
             titleKey: "preferences.general",
-            descriptionKey: "preferences.general.description",
-            systemImage: readinessIconName,
-            statusText: readinessStatusText,
-            statusSystemImage: readinessIconName,
-            tone: readinessTone
+            descriptionKey: "preferences.general.description"
         ) {
-            readinessSection
             startupSection
             ReviewReminderSettingsView()
             captureSection
             quickCaptureShortcutSection
-            languageSection
             advancedSection
         }
         .onAppear {
@@ -58,136 +52,28 @@ struct GeneralPreferencesView: View {
         }
     }
 
-    private var readinessSection: some View {
-        SectionCard(title: "preferences.readiness.title") {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                LazyVGrid(
-                    columns: adaptiveColumns(minimum: 260, spacing: DesignSystem.Spacing.md),
-                    alignment: .leading,
-                    spacing: DesignSystem.Spacing.sm
-                ) {
-                    readinessLead
-                    readinessAction
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                }
-
-            }
-        }
-        .accessibilityIdentifier("preferences.readiness")
-    }
-
-    private var readinessLead: some View {
-        HStack(alignment: .center, spacing: DesignSystem.Spacing.md) {
-            IconWell(
-                systemImage: readinessIconName,
-                tone: readinessTone,
-                accessibilityLabel: L(readinessHeadlineKey)
-            )
-
-            VStack(alignment: .leading, spacing: 4) {
-                readinessTitleStatus
-
-                Text(LocalizedStringKey(readinessDetailKey))
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private var readinessTitleStatus: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: DesignSystem.Spacing.xs) {
-                readinessHeadlineText
-                StatusPill(readinessStatusText, systemImage: readinessIconName, tone: readinessTone)
-            }
-
-            VStack(alignment: .leading, spacing: 5) {
-                readinessHeadlineText
-                StatusPill(readinessStatusText, systemImage: readinessIconName, tone: readinessTone)
-            }
-        }
-    }
-
-    private var readinessHeadlineText: some View {
-        Text(LocalizedStringKey(readinessHeadlineKey))
-            .font(.subheadline.weight(.semibold))
-            .foregroundColor(DesignSystem.Colors.primaryText)
-            .lineLimit(2)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
     private func generalActionLabel(_ title: String, systemImage: String) -> some View {
         ActionButtonLabel(title, systemImage: systemImage, fillsWidth: false)
     }
 
-    @ViewBuilder
-    private var readinessAction: some View {
-        if launchAtLoginStatus == .requiresApproval {
-            Button {
-                LaunchAtLoginManager.shared.openSystemSettings()
-            } label: {
-                generalActionLabel(L("preferences.readiness.action.login_items"), systemImage: "gearshape")
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(DesignSystem.StatusTone.warning.color)
-            .accessibilityIdentifier("preferences.readiness.action.loginItems")
-        } else if !appState.launchAtLoginEnabled {
-            Button {
-                setLaunchAtLogin(true)
-            } label: {
-                generalActionLabel(L("preferences.readiness.action.startup"), systemImage: "power")
-            }
-            .buttonStyle(.borderedProminent)
-            .accessibilityIdentifier("preferences.readiness.action.startup")
-        } else if !usesCleanTimelineDefaults {
-            Button {
-                restoreCleanTimelineDefaults()
-            } label: {
-                generalActionLabel(L("preferences.readiness.action.recommended"), systemImage: "wand.and.stars")
-            }
-            .buttonStyle(.borderedProminent)
-            .accessibilityIdentifier("preferences.readiness.action.recommended")
-        } else if appState.windowTitleCaptureRequiresAccessibility && !appState.accessibilityAuthorized {
-            Button {
-                AccessibilityPermissionManager.shared.requestPermissionAndOpenSystemSettings()
-            } label: {
-                generalActionLabel(L("preferences.readiness.action.permission"), systemImage: "gearshape")
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(DesignSystem.StatusTone.warning.color)
-            .accessibilityIdentifier("preferences.readiness.action.permission")
-        } else {
-            StatusPill(L("preferences.readiness.action.done"), systemImage: "checkmark.circle.fill", tone: .success)
-        }
-    }
-
     private var startupSection: some View {
-        SectionCard(title: "preferences.setup.title") {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                preferenceStatusHeader(
-                    systemImage: "power",
-                    title: "preferences.setup.heading",
-                    detail: "preferences.setup.detail",
-                    status: startupSummaryText,
-                    statusIcon: startupIconName,
-                    tone: startupTone,
-                    identifier: "preferences.general.startupHeader"
-                )
-
-                Divider()
-
-                preferenceToggleSetting(
-                    systemImage: "power",
-                    title: "preferences.setup.launch_at_login",
-                    detail: "preferences.setup.launch.detail",
-                    isOn: launchAtLoginBinding,
-                    onTone: .success,
-                    identifier: "preferences.general.launchAtLogin"
-                )
-                .disabled(launchAtLoginStatus == .requiresApproval)
+        SectionCard {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 14) {
+                    PreferenceLabel(
+                        icon: "power",
+                        title: "preferences.setup.launch_at_login",
+                        detail: launchAtLoginStatus == .requiresApproval ? nil :
+                            (appState.launchAtLoginEnabled
+                                ? "preferences.setup.launch.detail" : "preferences.readiness.detail.manual")
+                    )
+                    .accessibilityIdentifier("preferences.general.startupHeader")
+                    Toggle("preferences.setup.launch_at_login", isOn: launchAtLoginBinding)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .disabled(launchAtLoginStatus == .requiresApproval)
+                        .accessibilityIdentifier("preferences.general.launchAtLogin.toggle")
+                }
 
                 if let launchAtLoginMessage {
                     Text(launchAtLoginMessage)
@@ -196,13 +82,13 @@ struct GeneralPreferencesView: View {
                 }
 
                 if launchAtLoginStatus == .requiresApproval {
-                    HStack(spacing: DesignSystem.Spacing.sm) {
+                    preferenceResponsiveActions {
                         Button {
                             LaunchAtLoginManager.shared.openSystemSettings()
                         } label: {
-                            Label("login_items.open_settings", systemImage: "gearshape")
+                            Label("preferences.readiness.action.login_items", systemImage: "gearshape")
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.borderedProminent)
                         .accessibilityIdentifier("preferences.general.launchAtLogin.openSettings")
 
                         Button {
@@ -214,83 +100,78 @@ struct GeneralPreferencesView: View {
                         .accessibilityIdentifier("preferences.general.launchAtLogin.cancelPending")
                     }
                 }
+                Divider()
+                languageSection
+                if appState.windowTitleCaptureRequiresAccessibility && !appState.accessibilityAuthorized {
+                    Divider()
+                    AdaptiveRow(leadingWidth: 192) {
+                        PreferenceLabel(icon: "hand.raised", title: "preferences.readiness.headline.permission",
+                                        detail: "preferences.readiness.detail.permission", tone: .warning)
+                        Button("preferences.readiness.action.permission") {
+                            AccessibilityPermissionManager.shared.requestPermissionAndOpenSystemSettings()
+                        }
+                        .accessibilityIdentifier("preferences.readiness.action.permission")
+                    }
+                }
+                if !usesCleanTimelineDefaults {
+                    Divider()
+                    AdaptiveRow(leadingWidth: 192) {
+                        PreferenceLabel(icon: "slider.horizontal.3", title: "preferences.readiness.headline.review",
+                                        detail: "preferences.readiness.detail.review", tone: .neutral)
+                        Button("preferences.readiness.action.recommended") { restoreCleanTimelineDefaults() }
+                            .accessibilityIdentifier("preferences.readiness.action.recommended")
+                    }
+                }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("preferences.readiness")
         }
     }
 
     private var captureSection: some View {
         SectionCard(title: "preferences.capture.title") {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                preferenceStatusHeader(
-                    systemImage: "scope",
-                    title: "preferences.capture.heading",
-                    detail: "preferences.capture.detail",
-                    status: selfTrackingSummaryText,
-                    statusIcon: selfTrackingIconName,
-                    tone: selfTrackingTone,
-                    identifier: "preferences.general.captureHeader"
-                )
-
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 14) {
+                    PreferenceLabel(icon: "scope", title: "preferences.capture.ignore_self",
+                                    detail: "preferences.capture.ignore_self.note")
+                        .accessibilityIdentifier("preferences.general.captureHeader")
+                    Toggle("preferences.capture.ignore_self", isOn: $appState.ignoreChronicleSelf)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .accessibilityIdentifier("preferences.general.ignoreSelf.toggle")
+                }
                 Divider()
-
-                preferenceToggleSetting(
-                    systemImage: "scope",
-                    title: "preferences.capture.ignore_self",
-                    detail: "preferences.capture.ignore_self.note",
-                    isOn: $appState.ignoreChronicleSelf,
-                    onTone: .success,
-                    identifier: "preferences.general.ignoreSelf"
-                )
-
-                Divider()
-
-                preferenceStatusHeader(
-                    systemImage: "hand.raised",
-                    title: "preferences.capture.privacy_title",
-                    detail: "preferences.capture.privacy_detail",
-                    status: windowTitleStatusText,
-                    statusIcon: windowTitleIconName,
-                    tone: windowTitleTone,
-                    identifier: "preferences.general.privacySummary"
-                ) {
-                    Button {
-                        AppWindowRouter.shared.open(.settings(.privacy))
-                    } label: {
-                        generalActionLabel(L("preferences.capture.privacy_action"), systemImage: "arrow.right")
+                AdaptiveRow(leadingWidth: 182) {
+                    PreferenceLabel(icon: "macwindow", title: "preferences.capture.privacy_title",
+                                    detail: "preferences.capture.privacy_detail")
+                        .accessibilityIdentifier("preferences.general.privacySummary")
+                    HStack(spacing: 10) {
+                        StatusPill(windowTitleStatusText, systemImage: windowTitleIconName, tone: windowTitleTone)
+                        Button("preferences.capture.privacy_action") {
+                            AppWindowRouter.shared.open(.settings(.privacy))
+                        }
+                        .accessibilityIdentifier("preferences.general.openPrivacy")
                     }
-                    .buttonStyle(.bordered)
-                    .accessibilityIdentifier("preferences.general.openPrivacy")
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
     private var quickCaptureShortcutSection: some View {
         SectionCard(title: "preferences.shortcut.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                preferenceStatusHeader(
-                    systemImage: "keyboard",
-                    title: "preferences.shortcut.heading",
-                    detail: "preferences.shortcut.detail",
-                    status: shortcutSummaryText,
-                    statusIcon: shortcutStatusIcon,
-                    tone: shortcutTone,
-                    identifier: "preferences.quickCaptureShortcut.header"
-                )
-
-                Divider()
-
-                preferenceToggleSetting(
-                    systemImage: "command",
-                    title: "preferences.shortcut.enabled",
-                    detail: "preferences.shortcut.enabled.detail",
-                    isOn: shortcutEnabledBinding,
-                    onTone: .success,
-                    identifier: "preferences.quickCaptureShortcut.enabled"
-                )
-
+                HStack(spacing: 14) {
+                    PreferenceLabel(icon: "keyboard", title: "preferences.shortcut.enabled",
+                                    detail: "preferences.shortcut.detail")
+                        .accessibilityIdentifier("preferences.quickCaptureShortcut.header")
+                    Toggle("preferences.shortcut.enabled", isOn: shortcutEnabledBinding)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                        .accessibilityIdentifier("preferences.quickCaptureShortcut.enabled.toggle")
+                }
+                if shortcutSettings.runtimeStatus == .unavailable || shortcutSettings.runtimeStatus == .configured {
+                    StatusPill(shortcutSummaryText, systemImage: shortcutStatusIcon, tone: shortcutTone)
+                }
                 Divider()
 
                 HStack(alignment: .center, spacing: DesignSystem.Spacing.md) {
@@ -471,26 +352,29 @@ struct GeneralPreferencesView: View {
     }
 
     private var languageSection: some View {
-        SectionCard(title: "preferences.language.title") {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                preferenceStatusHeader(
-                    systemImage: "globe",
-                    title: "preferences.language.heading",
-                    detail: "preferences.language.note",
-                    status: currentLanguageText,
-                    statusIcon: "textformat",
-                    tone: .info,
-                    identifier: "preferences.general.languageHeader"
-                )
-
-                Picker("preferences.language.label", selection: languageSelectionBinding) {
-                    Text("language.english").tag("en")
-                    Text("language.zh_hans").tag("zh-Hans")
-                }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("preferences.language")
+        AdaptiveRow(leadingWidth: 168) {
+            HStack(spacing: 10) {
+                Image(systemName: "globe")
+                    .font(.system(size: 15, weight: .medium))
+                    .frame(width: 19)
+                    .foregroundStyle(DesignSystem.Colors.accentSkyBlue)
+                    .accessibilityHidden(true)
+                Text("preferences.language.label")
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(DesignSystem.Colors.primaryText)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("preferences.general.languageHeader")
+            Picker("preferences.language.label", selection: languageSelectionBinding) {
+                Text("language.english").tag("en")
+                Text("language.zh_hans").tag("zh-Hans")
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .fixedSize()
+            .help(L("preferences.language.note"))
+            .accessibilityIdentifier("preferences.language")
         }
     }
 
@@ -870,97 +754,6 @@ struct GeneralPreferencesView: View {
         }
     }
 
-    private func preferenceToggleSetting(
-        systemImage: String,
-        title: LocalizedStringKey,
-        detail: LocalizedStringKey,
-        isOn: Binding<Bool>,
-        onTone: DesignSystem.StatusTone,
-        identifier: String
-    ) -> some View {
-        RowSurface(tone: isOn.wrappedValue ? onTone : .neutral) {
-            LazyVGrid(
-                columns: adaptiveColumns(minimum: 230, spacing: DesignSystem.Spacing.md),
-                alignment: .leading,
-                spacing: DesignSystem.Spacing.sm
-            ) {
-                preferenceRecommendationLead(
-                    systemImage: systemImage,
-                    title: title,
-                    detail: detail,
-                    tone: isOn.wrappedValue ? onTone : .neutral
-                )
-
-                preferenceResponsiveActions {
-                    StatusPill(
-                        isOn.wrappedValue ? L("privacy.status.enabled") : L("privacy.status.off"),
-                        systemImage: isOn.wrappedValue ? "checkmark.circle.fill" : "circle",
-                        tone: isOn.wrappedValue ? onTone : .neutral
-                    )
-
-                    Toggle(title, isOn: isOn)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .accessibilityIdentifier("\(identifier).toggle")
-                }
-                .frame(maxWidth: .infinity, alignment: .trailing)
-            }
-        }
-    }
-
-    private func preferenceStatusHeader(
-        systemImage: String,
-        title: LocalizedStringKey,
-        detail: LocalizedStringKey,
-        status: String,
-        statusIcon: String,
-        tone: DesignSystem.StatusTone,
-        identifier: String
-    ) -> some View {
-        preferenceStatusHeader(
-            systemImage: systemImage,
-            title: title,
-            detail: detail,
-            status: status,
-            statusIcon: statusIcon,
-            tone: tone,
-            identifier: identifier
-        ) {
-            EmptyView()
-        }
-    }
-
-    private func preferenceStatusHeader<Trailing: View>(
-        systemImage: String,
-        title: LocalizedStringKey,
-        detail: LocalizedStringKey,
-        status: String,
-        statusIcon: String,
-        tone: DesignSystem.StatusTone,
-        identifier: String,
-        @ViewBuilder trailing: () -> Trailing
-    ) -> some View {
-        LazyVGrid(
-            columns: adaptiveColumns(minimum: 240, spacing: DesignSystem.Spacing.md),
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.sm
-        ) {
-            preferenceRecommendationLead(
-                systemImage: systemImage,
-                title: title,
-                detail: detail,
-                tone: tone
-            )
-
-            preferenceResponsiveActions {
-                StatusPill(status, systemImage: statusIcon, tone: tone)
-                trailing()
-            }
-            .frame(maxWidth: .infinity, alignment: .trailing)
-        }
-        .accessibilityIdentifier(identifier)
-    }
-
     private func preferenceResponsiveActions<Content: View>(
         @ViewBuilder content: () -> Content
     ) -> some View {
@@ -971,30 +764,6 @@ struct GeneralPreferencesView: View {
 
             VStack(alignment: .trailing, spacing: DesignSystem.Spacing.sm) {
                 content()
-            }
-        }
-    }
-
-    private func preferenceRecommendationLead(
-        systemImage: String,
-        title: LocalizedStringKey,
-        detail: LocalizedStringKey,
-        tone: DesignSystem.StatusTone
-    ) -> some View {
-        HStack(alignment: .center, spacing: DesignSystem.Spacing.md) {
-            IconWell(systemImage: systemImage, tone: tone)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .lineLimit(2)
-
-                Text(detail)
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -1076,133 +845,6 @@ struct GeneralPreferencesView: View {
                 .stroke(DesignSystem.Colors.separator.opacity(0.35), lineWidth: 1)
         )
         .help(item.bundleId)
-    }
-
-    private var readinessHeadlineKey: String {
-        if isDailyUseReady {
-            return "preferences.readiness.headline.ready"
-        }
-        if launchAtLoginStatus == .requiresApproval {
-            return "preferences.readiness.headline.login_items"
-        }
-        if appState.windowTitleCaptureRequiresAccessibility && !appState.accessibilityAuthorized {
-            return "preferences.readiness.headline.permission"
-        }
-        if !usesCleanTimelineDefaults {
-            return "preferences.readiness.headline.review"
-        }
-        return "preferences.readiness.headline.manual"
-    }
-
-    private var readinessDetailKey: String {
-        if isDailyUseReady {
-            return "preferences.readiness.detail.ready"
-        }
-        if launchAtLoginStatus == .requiresApproval {
-            return "preferences.readiness.detail.login_items"
-        }
-        if appState.windowTitleCaptureRequiresAccessibility && !appState.accessibilityAuthorized {
-            return "preferences.readiness.detail.permission"
-        }
-        if !usesCleanTimelineDefaults {
-            return "preferences.readiness.detail.review"
-        }
-        return "preferences.readiness.detail.manual"
-    }
-
-    private var readinessStatusText: String {
-        if isDailyUseReady {
-            return L("preferences.readiness.status.ready")
-        }
-        if launchAtLoginStatus == .requiresApproval {
-            return L("preferences.readiness.status.login_items")
-        }
-        if appState.windowTitleCaptureRequiresAccessibility && !appState.accessibilityAuthorized {
-            return L("preferences.readiness.status.permission")
-        }
-        if !usesCleanTimelineDefaults {
-            return L("preferences.readiness.status.review")
-        }
-        return L("preferences.readiness.status.manual")
-    }
-
-    private var readinessTone: DesignSystem.StatusTone {
-        if isDailyUseReady {
-            return .success
-        }
-        if launchAtLoginStatus == .requiresApproval {
-            return .warning
-        }
-        if appState.windowTitleCaptureRequiresAccessibility && !appState.accessibilityAuthorized {
-            return .warning
-        }
-        if !usesCleanTimelineDefaults {
-            return .warning
-        }
-        return .info
-    }
-
-    private var readinessIconName: String {
-        if isDailyUseReady {
-            return "checkmark.seal.fill"
-        }
-        if launchAtLoginStatus == .requiresApproval {
-            return "exclamationmark.circle.fill"
-        }
-        if appState.windowTitleCaptureRequiresAccessibility && !appState.accessibilityAuthorized {
-            return "exclamationmark.triangle.fill"
-        }
-        if !usesCleanTimelineDefaults {
-            return "wand.and.stars"
-        }
-        return "power"
-    }
-
-    private var isDailyUseReady: Bool {
-        appState.launchAtLoginEnabled &&
-        usesCleanTimelineDefaults &&
-        (!appState.windowTitleCaptureRequiresAccessibility || appState.accessibilityAuthorized)
-    }
-
-    private var startupSummaryText: String {
-        switch launchAtLoginStatus {
-        case .enabled:
-            return L("preferences.status.automatic")
-        case .requiresApproval:
-            return L("preferences.status.login_items")
-        case .disabled:
-            return L("preferences.status.manual")
-        }
-    }
-
-    private var startupTone: DesignSystem.StatusTone {
-        switch launchAtLoginStatus {
-        case .enabled: .success
-        case .requiresApproval: .warning
-        case .disabled: .neutral
-        }
-    }
-
-    private var startupIconName: String {
-        switch launchAtLoginStatus {
-        case .enabled: "checkmark.circle.fill"
-        case .requiresApproval: "exclamationmark.circle.fill"
-        case .disabled: "power"
-        }
-    }
-
-    private var selfTrackingSummaryText: String {
-        appState.ignoreChronicleSelf
-            ? L("preferences.status.ignored")
-            : L("preferences.status.recorded")
-    }
-
-    private var selfTrackingTone: DesignSystem.StatusTone {
-        appState.ignoreChronicleSelf ? .success : .warning
-    }
-
-    private var selfTrackingIconName: String {
-        appState.ignoreChronicleSelf ? "checkmark.circle.fill" : "record.circle"
     }
 
     private var windowTitleStatusText: String {
@@ -1430,12 +1072,6 @@ struct GeneralPreferencesView: View {
         case .detailedReview:
             return .warning
         }
-    }
-
-    private var currentLanguageText: String {
-        languageManager.currentLanguage == "zh-Hans"
-            ? L("language.zh_hans")
-            : L("language.english")
     }
 
     private var launchAtLoginBinding: Binding<Bool> {

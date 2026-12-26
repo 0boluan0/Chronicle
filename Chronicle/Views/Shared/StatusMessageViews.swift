@@ -173,7 +173,7 @@ struct ArchiveRecoveryNoticeView: View {
                             .fixedSize(horizontal: false, vertical: true)
 
                         Text("archive.recovery_notice.retained")
-                            .font(.caption2)
+                            .font(DesignSystem.Typography.caption)
                             .foregroundColor(DesignSystem.Colors.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -352,10 +352,31 @@ struct WindowTitleAllowlistEditorView: View {
     var body: some View {
         RowSurface(tone: allowedItems.isEmpty ? .neutral : .success) {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                editorHeader
-                searchField
+                AdaptiveRow(leadingWidth: 164) {
+                    Text("preferences.window_titles.allowlist")
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(DesignSystem.Colors.primaryText)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(allowedCountText)
+                        .font(DesignSystem.Typography.caption.monospacedDigit())
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
+                }
+                AdaptiveRow(leadingWidth: 146) {
+                    PageSearchField(title: "preferences.window_titles.allowlist.search", query: $search,
+                                    fieldID: "privacy.windowTitles.search", clearID: "privacy.windowTitles.clearSearch")
+                    Button { addAllowedApp() } label: {
+                        Label("preferences.window_titles.allowlist.add", systemImage: "plus")
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("privacy.windowTitles.add")
+                }
                 allowedAppsList
-                editorFooter
+                if !allowedItems.isEmpty {
+                    Text("privacy.window_titles.allowlist.add_detail")
+                        .font(DesignSystem.Typography.caption)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 StatusBannerView(
                     status: status,
                     accessibilityIdentifier: "privacy.windowTitles.status"
@@ -376,111 +397,26 @@ struct WindowTitleAllowlistEditorView: View {
         }
     }
 
-    private var editorHeader: some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 220), spacing: DesignSystem.Spacing.md, alignment: .top)],
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.sm
-        ) {
-            HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-                IconWell(
-                    systemImage: "checkmark.shield",
-                    tone: allowedItems.isEmpty ? .neutral : .success,
-                    accessibilityLabel: L("preferences.window_titles.allowlist")
-                )
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("preferences.window_titles.allowlist")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundColor(DesignSystem.Colors.primaryText)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Text("preferences.window_titles.allowlist.note")
-                        .font(DesignSystem.Typography.caption)
-                        .foregroundColor(DesignSystem.Colors.secondaryText)
-                        .lineLimit(3)
-                        .fixedSize(horizontal: false, vertical: true)
+    @ViewBuilder
+    private var allowedAppsList: some View {
+        if allowedItems.isEmpty {
+            PreferenceLabel(icon: "app.badge", title: "preferences.window_titles.allowlist.empty",
+                            detail: "preferences.window_titles.allowlist.empty_detail", tone: .neutral)
+                .accessibilityIdentifier("privacy.windowTitles.empty")
+        } else if filteredItems.isEmpty {
+            PreferenceLabel(icon: "magnifyingglass", title: "preferences.window_titles.allowlist.no_results",
+                            detail: "preferences.window_titles.allowlist.no_results_detail", tone: .neutral)
+                .accessibilityIdentifier("privacy.windowTitles.noResults")
+        } else {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(filteredItems) { item in allowedAppRow(item) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 2)
             }
-
-            StatusPill(
-                allowedCountText,
-                systemImage: allowedItems.isEmpty ? "eye.slash" : "checkmark.shield.fill",
-                tone: allowedItems.isEmpty ? .neutral : .success
-            )
-            .frame(maxWidth: .infinity, alignment: .trailing)
+            .frame(maxHeight: 180)
         }
-    }
-
-    private var searchField: some View {
-        HStack(spacing: DesignSystem.Spacing.sm) {
-            Image(systemName: "magnifyingglass")
-                .font(.caption.weight(.semibold))
-                .foregroundColor(DesignSystem.Colors.secondaryText)
-                .frame(width: 18)
-
-            TextField("preferences.window_titles.allowlist.search", text: $search)
-                .textFieldStyle(.plain)
-                .accessibilityIdentifier("privacy.windowTitles.search")
-
-            if !normalizedSearch.isEmpty {
-                Button {
-                    search = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(DesignSystem.Colors.secondaryText)
-                }
-                .buttonStyle(.plain)
-                .help(L("actions.clear_search"))
-                .accessibilityLabel(L("actions.clear_search"))
-                .accessibilityIdentifier("privacy.windowTitles.clearSearch")
-            }
-        }
-        .padding(.horizontal, DesignSystem.Spacing.md)
-        .padding(.vertical, 7)
-        .frame(minWidth: 220)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .fill(Color(nsColor: .textBackgroundColor))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .stroke(DesignSystem.Colors.separator.opacity(0.45), lineWidth: 1)
-        )
-    }
-
-    private var allowedAppsList: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                if allowedItems.isEmpty {
-                    emptyState(
-                        titleKey: "preferences.window_titles.allowlist.empty",
-                        detailKey: "preferences.window_titles.allowlist.empty_detail",
-                        systemImage: "app.badge",
-                        tone: .info,
-                        accessibilityIdentifier: "privacy.windowTitles.empty"
-                    )
-                } else if filteredItems.isEmpty {
-                    emptyState(
-                        titleKey: "preferences.window_titles.allowlist.no_results",
-                        detailKey: "preferences.window_titles.allowlist.no_results_detail",
-                        systemImage: "magnifyingglass",
-                        tone: .neutral,
-                        accessibilityIdentifier: "privacy.windowTitles.noResults"
-                    )
-                } else {
-                    ForEach(filteredItems) { item in
-                        allowedAppRow(item)
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 2)
-        }
-        .frame(maxHeight: 180)
     }
 
     private func allowedAppRow(_ item: WindowTitleAllowlistItem) -> some View {
@@ -497,7 +433,7 @@ struct WindowTitleAllowlistEditorView: View {
                     .fixedSize(horizontal: false, vertical: true)
 
                 Text("preferences.window_titles.allowlist.row_detail")
-                    .font(.caption2)
+                    .font(DesignSystem.Typography.caption)
                     .foregroundColor(DesignSystem.Colors.secondaryText)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -531,63 +467,6 @@ struct WindowTitleAllowlistEditorView: View {
                 .stroke(DesignSystem.Colors.separator.opacity(0.35), lineWidth: 1)
         )
         .help(item.bundleId)
-    }
-
-    private var editorFooter: some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 220), spacing: DesignSystem.Spacing.sm, alignment: .top)],
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.sm
-        ) {
-            Button {
-                addAllowedApp()
-            } label: {
-                ActionButtonLabel(
-                    L("preferences.window_titles.allowlist.add"),
-                    systemImage: "plus",
-                    fillsWidth: false
-                )
-            }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("privacy.windowTitles.add")
-
-            Text("privacy.window_titles.allowlist.add_detail")
-                .font(DesignSystem.Typography.caption)
-                .foregroundColor(DesignSystem.Colors.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func emptyState(
-        titleKey: String,
-        detailKey: String,
-        systemImage: String,
-        tone: DesignSystem.StatusTone,
-        accessibilityIdentifier: String
-    ) -> some View {
-        RowSurface(tone: tone) {
-            HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
-                IconWell(systemImage: systemImage, tone: tone, accessibilityLabel: L(titleKey))
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(LocalizedStringKey(titleKey))
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundColor(DesignSystem.Colors.primaryText)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Text(LocalizedStringKey(detailKey))
-                        .font(DesignSystem.Typography.caption)
-                        .foregroundColor(DesignSystem.Colors.secondaryText)
-                        .lineLimit(3)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                Spacer(minLength: 0)
-            }
-        }
-        .accessibilityIdentifier(accessibilityIdentifier)
     }
 
     private var normalizedSearch: String {

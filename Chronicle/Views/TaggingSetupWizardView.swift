@@ -88,8 +88,8 @@ struct TaggingSetupWizardView: View {
         SectionCard(title: "wizard.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
                 wizardIntro
-                wizardSummaryStrip
                 wizardControls
+                if !suggestions.isEmpty { wizardSummaryStrip }
                 statusView
 
                 if suggestions.isEmpty {
@@ -146,115 +146,10 @@ struct TaggingSetupWizardView: View {
                 onRetry: loadSuggestions
             )
             .frame(maxWidth: .infinity, minHeight: 180)
-        } else if isLoading {
-            wizardQueueState(
-                titleKey: "wizard.loading",
-                detailKey: "wizard.loading_detail",
-                systemImage: "arrow.triangle.2.circlepath",
-                tone: .info,
-                accessibilityIdentifier: "wizard.loadingState"
-            ) {
-                EmptyView()
-            }
-        } else {
-            wizardQueueState(
-                titleKey: "wizard.empty",
-                detailKey: "wizard.empty_hint",
-                systemImage: "rectangle.split.3x1",
-                tone: .neutral,
-                accessibilityIdentifier: "wizard.emptyState"
-            ) {
-                EmptyView()
-            }
+        } else if !isLoading {
+            PreferenceLabel(icon: "app", title: "wizard.empty", detail: "wizard.empty_hint", tone: .neutral)
+                .accessibilityIdentifier("wizard.emptyState")
         }
-    }
-
-    private func wizardQueueState<Content: View>(
-        titleKey: String,
-        detailKey: String,
-        systemImage: String,
-        tone: DesignSystem.StatusTone,
-        accessibilityIdentifier: String,
-        @ViewBuilder pathContent: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-            EmptyStateView(
-                title: L(titleKey),
-                subtitle: L(detailKey),
-                systemImage: systemImage,
-                tone: tone
-            )
-
-            pathContent()
-        }
-        .padding(DesignSystem.Spacing.md)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .fill(tone.color.opacity(0.05))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .stroke(tone.color.opacity(0.12), lineWidth: 1)
-        )
-        .accessibilityIdentifier(accessibilityIdentifier)
-    }
-
-    private func wizardQueuePath<Content: View>(
-        accessibilityIdentifier: String,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        LazyVGrid(
-            columns: adaptiveColumns(minimum: 170, spacing: DesignSystem.Spacing.sm),
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.sm
-        ) {
-            content()
-        }
-        .accessibilityIdentifier(accessibilityIdentifier)
-    }
-
-    private func wizardQueuePathItem(
-        titleKey: String,
-        detailKey: String,
-        systemImage: String,
-        tone: DesignSystem.StatusTone,
-        accessibilityIdentifier: String
-    ) -> some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
-            Image(systemName: systemImage)
-                .font(.caption.weight(.semibold))
-                .foregroundColor(tone.color)
-                .frame(width: 16)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(LocalizedStringKey(titleKey))
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Text(LocalizedStringKey(detailKey))
-                    .font(.caption2)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, DesignSystem.Spacing.sm)
-        .padding(.vertical, 7)
-        .frame(maxWidth: .infinity, minHeight: 58, alignment: .topLeading)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
-                .fill(tone.color.opacity(0.06))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
-                .stroke(tone.color.opacity(0.14), lineWidth: 1)
-        )
-        .accessibilityIdentifier(accessibilityIdentifier)
     }
 
     @ViewBuilder
@@ -289,39 +184,20 @@ struct TaggingSetupWizardView: View {
     }
 
     private var wizardIntro: some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-            IconWell(systemImage: "checklist.checked", tone: .info, accessibilityLabel: L("wizard.title"))
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("wizard.subtitle")
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text("wizard.user_goal")
-                    .font(.caption2)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            Spacer(minLength: 0)
-
-            StatusPill(
-                hasPendingChanges ? String(format: L("wizard.pending_count"), pendingChangesCount) : L("wizard.no_pending"),
-                systemImage: hasPendingChanges ? "pencil.and.list.clipboard" : "checkmark.circle",
-                tone: hasPendingChanges ? .info : .neutral
-            )
+        AdaptiveRow(leadingWidth: 220) {
+            Text("wizard.subtitle")
+                .font(.body)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
+            Text(hasPendingChanges ? String(format: L("wizard.pending_count"), pendingChangesCount) : L("wizard.no_pending"))
+                .font(DesignSystem.Typography.smallLabel)
+                .foregroundStyle(hasPendingChanges ? DesignSystem.Colors.accentSkyBlue : DesignSystem.Colors.secondaryText)
         }
     }
 
     private var wizardSummaryStrip: some View {
-        LazyVGrid(
-            columns: adaptiveColumns(minimum: 140, spacing: DesignSystem.Spacing.md),
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.md
-        ) {
+        SummaryGrid(minimum: 108, spacing: 12) {
             MetricValueView(
                 title: "wizard.summary.apps",
                 value: "\(suggestions.count)",
@@ -351,38 +227,32 @@ struct TaggingSetupWizardView: View {
     }
 
     private var wizardControls: some View {
-        LazyVGrid(
-            columns: adaptiveColumns(minimum: 190, spacing: DesignSystem.Spacing.sm),
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.sm
-        ) {
-            wizardRangePicker
-            wizardRefreshButton
-            wizardApplyButton
-        }
-        .accessibilityIdentifier("wizard.controls")
-    }
+        VStack(alignment: .leading, spacing: 7) {
+            AdaptiveRow(leadingWidth: 190) {
+                Picker("wizard.range", selection: wizardRangeSelection) {
+                    ForEach(WizardRange.allCases) { range in
+                        Text(range.titleKey).tag(range)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(maxWidth: 246, alignment: .leading)
+                .disabled(!interactionGate.allowsOperationStart)
+                .accessibilityIdentifier("wizard.range")
 
-    private var wizardRangePicker: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Picker("wizard.range", selection: wizardRangeSelection) {
-                ForEach(WizardRange.allCases) { range in
-                    Text(range.titleKey).tag(range)
+                HStack(spacing: 8) {
+                    wizardRefreshButton
+                    wizardApplyButton
                 }
             }
-            .pickerStyle(.segmented)
-            .frame(minWidth: 190, maxWidth: 240, alignment: .leading)
-            .disabled(!interactionGate.allowsOperationStart)
-            .accessibilityIdentifier("wizard.range")
-
             Text(String(format: L("wizard.range.detail"), currentRangeDescription))
-                .font(.caption2)
-                .foregroundColor(DesignSystem.Colors.secondaryText)
-                .lineLimit(2)
+                .font(DesignSystem.Typography.caption.monospacedDigit())
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("wizard.rangeDetail")
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("wizard.controls")
     }
 
     private var wizardRefreshButton: some View {
@@ -393,7 +263,6 @@ struct TaggingSetupWizardView: View {
         }
         .buttonStyle(.bordered)
         .disabled(!interactionGate.allowsOperationStart)
-        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("wizard.refresh")
     }
 
@@ -406,7 +275,6 @@ struct TaggingSetupWizardView: View {
         .buttonStyle(.borderedProminent)
         .tint(wizardPrimaryActionTone.color)
         .disabled(wizardPrimaryActionIsDisabled)
-        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("wizard.apply")
     }
 
@@ -539,7 +407,7 @@ struct TaggingSetupWizardView: View {
                     .help(item.appName)
 
                 Text(String(format: L("wizard.row.activity_detail"), formatDuration(item.durationSeconds)))
-                    .font(.caption2)
+                    .font(DesignSystem.Typography.caption)
                     .foregroundColor(DesignSystem.Colors.secondaryText)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -576,7 +444,7 @@ struct TaggingSetupWizardView: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(titleKey)
-                .font(.caption2.weight(.semibold))
+                .font(DesignSystem.Typography.caption.weight(.semibold))
                 .foregroundColor(DesignSystem.Colors.secondaryText)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
