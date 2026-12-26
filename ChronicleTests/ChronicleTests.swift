@@ -950,15 +950,8 @@ final class ChronicleTests: XCTestCase {
         return dir.appendingPathComponent("chronicle-tests-\(name)-\(UUID().uuidString).sqlite")
     }
 
-    private func makeTestDatabase(
-        _ name: String,
-        rawEventWriteFailureCount: Int = 0
-    ) -> DatabaseService {
-        let url = makeTempDatabaseURL(name)
-        return DatabaseService.makeTestInstance(
-            databaseURL: url,
-            rawEventWriteFailureCount: rawEventWriteFailureCount
-        )
+    private func makeTestDatabase(_ name: String) -> DatabaseService {
+        DatabaseService.makeTestInstance(databaseURL: makeTempDatabaseURL(name))
     }
 
     private var telemetryCounterKeys: [String] {
@@ -5004,10 +4997,12 @@ final class ChronicleTests: XCTestCase {
     }
 
     func testRawEventInsertUpdatesCaptureDeliveryMetrics() {
-        let baseline = RuntimePerformanceMonitor.shared.currentSnapshot()
-        let db = makeTestDatabase(
-            "capture-delivery-metrics",
-            rawEventWriteFailureCount: 1
+        // A shared rolling window may already be full after a large replay.
+        let monitor = RuntimePerformanceMonitor.makeTestInstance()
+        let db = DatabaseService.makeTestInstance(
+            databaseURL: makeTempDatabaseURL("capture-delivery-metrics"),
+            rawEventWriteFailureCount: 1,
+            runtimePerformanceMonitor: monitor
         )
         let failedExpectation = XCTestExpectation(description: "one-shot raw event failure")
         let retryExpectation = XCTestExpectation(description: "raw event retry")
@@ -5049,17 +5044,11 @@ final class ChronicleTests: XCTestCase {
             retryExpectation.fulfill()
         }
         wait(for: [retryExpectation], timeout: 5)
-        let measured = RuntimePerformanceMonitor.shared.currentSnapshot()
+        let measured = monitor.currentSnapshot()
         XCTAssertTrue(firstWriteFailed)
         XCTAssertTrue(retryInserted, "The deterministic failure seam must be one-shot.")
-        XCTAssertGreaterThanOrEqual(
-            measured.captureWriteSampleCount,
-            baseline.captureWriteSampleCount + 2
-        )
-        XCTAssertGreaterThanOrEqual(
-            measured.captureWriteFailureCount,
-            baseline.captureWriteFailureCount + 1
-        )
+        XCTAssertEqual(measured.captureWriteSampleCount, 2)
+        XCTAssertEqual(measured.captureWriteFailureCount, 1)
         XCTAssertGreaterThanOrEqual(measured.captureWriteLastLatencyMs, 0)
         XCTAssertEqual(measured.captureWriteBacklog, 0)
     }

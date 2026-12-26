@@ -203,6 +203,7 @@ final class DatabaseService {
         injectedPortableArchiveReceiptStore ?? PortableArchiveBackupReceiptStore()
     /// Queue-confined, DEBUG-configurable one-shot fault used to prove the real capture failure
     /// path. Release builds and ordinary test instances always resolve this to zero.
+    private let runtimePerformanceMonitor: RuntimePerformanceMonitor
     private var remainingRawEventWriteFailures: Int
 
     private init(
@@ -225,7 +226,8 @@ final class DatabaseService {
         wipeBeforeFirstRemoval: (() throws -> Void)? = nil,
         wipeBusyTimeoutMillis: Int32 = 5_000,
         captureWriteBusyTimeoutMillis: Int32 = DatabaseService.defaultCaptureWriteBusyTimeoutMillis,
-        rawEventWriteFailureCount: Int? = nil
+        rawEventWriteFailureCount: Int? = nil,
+        runtimePerformanceMonitor: RuntimePerformanceMonitor = .shared
     ) {
         let resolvedAppSupportURL: URL
         let resolvedDatabaseURL: URL
@@ -412,6 +414,7 @@ final class DatabaseService {
         #else
         let configuredRawEventWriteFailureCount = 0
         #endif
+        self.runtimePerformanceMonitor = runtimePerformanceMonitor
         self.remainingRawEventWriteFailures = max(0, configuredRawEventWriteFailureCount)
     }
 
@@ -440,7 +443,8 @@ final class DatabaseService {
         wipeBeforeFirstRemoval: (() throws -> Void)? = nil,
         wipeBusyTimeoutMillis: Int32 = 5_000,
         captureWriteBusyTimeoutMillis: Int32 = DatabaseService.defaultCaptureWriteBusyTimeoutMillis,
-        rawEventWriteFailureCount: Int = 0
+        rawEventWriteFailureCount: Int = 0,
+        runtimePerformanceMonitor: RuntimePerformanceMonitor = .shared
     ) -> DatabaseService {
         DatabaseService(
             databaseURL: databaseURL,
@@ -463,7 +467,8 @@ final class DatabaseService {
             wipeBeforeFirstRemoval: wipeBeforeFirstRemoval,
             wipeBusyTimeoutMillis: wipeBusyTimeoutMillis,
             captureWriteBusyTimeoutMillis: captureWriteBusyTimeoutMillis,
-            rawEventWriteFailureCount: rawEventWriteFailureCount
+            rawEventWriteFailureCount: rawEventWriteFailureCount,
+            runtimePerformanceMonitor: runtimePerformanceMonitor
         )
     }
     #endif
@@ -512,10 +517,10 @@ final class DatabaseService {
     var databaseURL: URL { context.databaseURL }
 
     private func enqueueWrite(operation _: String, execute: @escaping () -> Void) {
-        let token = RuntimePerformanceMonitor.shared.beginDBWrite()
-        queue.async {
+        let token = runtimePerformanceMonitor.beginDBWrite()
+        queue.async { [runtimePerformanceMonitor] in
             defer {
-                RuntimePerformanceMonitor.shared.endDBWrite(token)
+                runtimePerformanceMonitor.endDBWrite(token)
             }
             execute()
         }
@@ -594,7 +599,7 @@ final class DatabaseService {
             AppLogger.log("Warning: insertRawEvent called on main thread", category: "db")
         }
 
-        let captureToken = RuntimePerformanceMonitor.shared.beginCaptureWrite()
+        let captureToken = runtimePerformanceMonitor.beginCaptureWrite()
         enqueueWrite(operation: "insert_raw_event") { [self] in
             do {
                 if self.remainingRawEventWriteFailures > 0 {
@@ -609,16 +614,16 @@ final class DatabaseService {
                 ) {
                     try self.insertRawEventInternal(event)
                 }
-                RuntimePerformanceMonitor.shared.endCaptureWrite(captureToken, succeeded: true)
+                runtimePerformanceMonitor.endCaptureWrite(captureToken, succeeded: true)
                 completion(.success(rowId))
             } catch let error as DatabaseError {
                 AppLogger.log("Insert raw event failed: \(error.logDescription)", category: "db")
-                RuntimePerformanceMonitor.shared.endCaptureWrite(captureToken, succeeded: false)
+                runtimePerformanceMonitor.endCaptureWrite(captureToken, succeeded: false)
                 TelemetryService.shared.increment("capture_write_failure")
                 completion(.failure(error))
             } catch {
                 AppLogger.log("Insert raw event failed: \(error.localizedDescription)", category: "db")
-                RuntimePerformanceMonitor.shared.endCaptureWrite(captureToken, succeeded: false)
+                runtimePerformanceMonitor.endCaptureWrite(captureToken, succeeded: false)
                 TelemetryService.shared.increment("capture_write_failure")
                 completion(.failure(error))
             }
