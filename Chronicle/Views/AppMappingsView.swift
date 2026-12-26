@@ -539,74 +539,23 @@ struct AppMappingsView: View {
     }
 
     private var mappingActiveFiltersStrip: some View {
-        RowSurface(tone: mappingFilterTone) {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 220), spacing: DesignSystem.Spacing.md, alignment: .topLeading)],
-                    alignment: .leading,
-                    spacing: DesignSystem.Spacing.sm
-                ) {
-                    mappingActiveFiltersSummary
-                    mappingActiveFiltersActions
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 112), spacing: DesignSystem.Spacing.xs, alignment: .leading)],
-                    alignment: .leading,
-                    spacing: DesignSystem.Spacing.xs
-                ) {
-                    ForEach(activeMappingFilterChips) { chip in
-                        StatusPill(chip.title, systemImage: chip.systemImage, tone: mappingFilterTone)
-                    }
+        // There is at most one query and one scope. Both should be readable
+        // immediately, even if the matching rows are still below the fold.
+        AdaptiveRow(leadingWidth: 260, spacing: 10) {
+            HStack(spacing: 8) {
+                Text("apps.filters.active_title")
+                    .font(DesignSystem.Typography.caption.weight(.medium))
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
+                    .fixedSize()
+                ForEach(activeMappingFilterChips) { chip in
+                    StatusPill(chip.title, systemImage: chip.systemImage, tone: mappingFilterTone)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            mappingClearFiltersButton
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("appMappings.activeFilters")
-    }
-
-    private var mappingActiveFiltersSummary: some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
-            Image(systemName: "line.3.horizontal.decrease.circle")
-                .font(DesignSystem.Typography.caption.weight(.semibold))
-                .foregroundColor(mappingFilterTone.color)
-                .frame(width: 18)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text("apps.filters.active_title")
-                    .font(DesignSystem.Typography.caption.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-
-                Text(activeFilterSummaryText)
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private var mappingActiveFiltersActions: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: DesignSystem.Spacing.sm) {
-                mappingVisibleCountPill
-                mappingClearFiltersButton
-            }
-
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                mappingVisibleCountPill
-                mappingClearFiltersButton
-            }
-        }
-    }
-
-    private var mappingVisibleCountPill: some View {
-        StatusPill(
-            String(format: L("apps.visible_count"), filteredMappings.count, appMappings.count),
-            systemImage: "eye",
-            tone: filteredMappings.isEmpty ? .warning : .info
-        )
     }
 
     private var mappingClearFiltersButton: some View {
@@ -655,14 +604,6 @@ struct AppMappingsView: View {
         }
 
         return chips
-    }
-
-    private var activeFilterSummaryText: String {
-        String(
-            format: L("apps.filters.active_detail"),
-            filteredMappings.count,
-            appMappings.count
-        )
     }
 
     private var mappingListSection: some View {
@@ -771,7 +712,9 @@ struct AppMappingsView: View {
     }
 
     private var mappingList: some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
+        // Defer whole rows, including the Workspace icon lookup, instead of
+        // creating a separate lazy grid for each pair of labels and controls.
+        LazyVStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
             if isLoadingMappings && appMappings.isEmpty {
                 mappingLoadingState
             } else if filteredMappings.isEmpty {
@@ -1446,48 +1389,19 @@ private struct AppMappingRowView: View {
     }
 
     private var mappingRowHeader: some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 240), spacing: DesignSystem.Spacing.md, alignment: .topLeading)],
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.sm
-        ) {
-            mappingIdentity
-            backfillMenu
-        }
-        .accessibilityIdentifier("appMappings.row.header")
-    }
-
-    private var mappingIdentity: some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-            IconWell(image: appIcon, tone: rowTone, accessibilityLabel: mapping.appName)
-
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 150), spacing: DesignSystem.Spacing.xs, alignment: .leading)],
-                    alignment: .leading,
-                    spacing: 3
-                ) {
-                    appNameText
-                    StatusPill(rowStatusText, systemImage: rowStatusIcon, tone: rowTone)
-                }
-
-                Text(reportLineText)
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .help(reportLineText)
-
-                Text(futureSessionLineText)
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .help(futureSessionLineText)
+        AdaptiveRow(leadingWidth: 204) {
+            HStack(spacing: 10) {
+                IconWell(image: appIcon, tone: .neutral, accessibilityLabel: mapping.appName)
+                    .accessibilityHidden(true)
+                appNameText
+                StatusPill(rowStatusText, systemImage: rowStatusIcon, tone: rowTone)
+                    .fixedSize()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            backfillMenu
         }
-        .layoutPriority(1)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("appMappings.row.header")
     }
 
     private var appNameText: some View {
@@ -1532,7 +1446,7 @@ private struct AppMappingRowView: View {
         }
         .menuStyle(.button)
         .disabled(isTagUpdatePending || isModeUpdatePending)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize()
         .accessibilityIdentifier("appMappings.row.backfill")
     }
 
@@ -1581,15 +1495,11 @@ private struct AppMappingRowView: View {
     }
 
     private var mappingRowControls: some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 190), spacing: DesignSystem.Spacing.md)],
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.sm
-        ) {
+        SummaryGrid(minimum: 204, spacing: 18) {
             categoryPickerControl
             futureBehaviorControl
-            rowBadges
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("appMappings.row.controls")
     }
 
@@ -1598,15 +1508,26 @@ private struct AppMappingRowView: View {
             Text("apps.row.category")
                 .font(DesignSystem.Typography.caption.weight(.semibold))
                 .foregroundColor(DesignSystem.Colors.secondaryText)
-            Picker(L("apps.row.category"), selection: selectedTagBinding) {
-                Text(L("Unassigned")).tag(unassignedTagId)
-                ForEach(tags) { tag in
-                    Text(tag.name).tag(tag.id)
+            HStack(spacing: 6) {
+                if let hex = selectedTag?.color, let color = Color(hex: hex) {
+                    Circle().fill(color).frame(width: 9, height: 9).accessibilityHidden(true)
                 }
+                Picker(L("apps.row.category"), selection: selectedTagBinding) {
+                    Text(L("Unassigned")).tag(unassignedTagId)
+                    ForEach(tags) { tag in
+                        Text(tag.name).tag(tag.id)
+                    }
+                }
+                .labelsHidden()
+                .disabled(isTagUpdatePending)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .labelsHidden()
-            .disabled(isTagUpdatePending)
-            .frame(minWidth: 190, maxWidth: 240, alignment: .leading)
+            if selectedTag == nil || isUncategorized {
+                Text(LocalizedStringKey(isUncategorized ? "apps.row.uncategorized_detail" : "apps.row.needs_category_detail"))
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -1622,7 +1543,7 @@ private struct AppMappingRowView: View {
             }
             .labelsHidden()
             .disabled(isModeUpdatePending)
-            .frame(minWidth: 170, maxWidth: 220, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             Text(modeDetailText)
                 .font(DesignSystem.Typography.caption)
@@ -1631,25 +1552,6 @@ private struct AppMappingRowView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .help(modeDetailText)
         }
-    }
-
-    private var rowBadges: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("apps.row.current_state")
-                .font(DesignSystem.Typography.caption.weight(.semibold))
-                .foregroundColor(DesignSystem.Colors.secondaryText)
-
-            HStack(spacing: DesignSystem.Spacing.xs) {
-                TagBadge(tag: selectedTag)
-                StatusPill(
-                    L(mapping.taggingMode.titleKey),
-                    systemImage: modeSystemImage,
-                    tone: modeTone
-                )
-            }
-            .frame(minHeight: 26, alignment: .leading)
-        }
-        .frame(minWidth: 190, maxWidth: .infinity, alignment: .leading)
     }
 
     private var selectedTagBinding: Binding<Int64> {
@@ -1704,16 +1606,6 @@ private struct AppMappingRowView: View {
         return "checkmark.circle"
     }
 
-    private var reportLineText: String {
-        if let selectedTag {
-            if isUncategorized {
-                return L("apps.row.uncategorized_detail")
-            }
-            return String(format: L("apps.row.report_line"), selectedTag.name)
-        }
-        return L("apps.row.needs_category_detail")
-    }
-
     private var modeDetailText: String {
         switch mapping.taggingMode {
         case .auto:
@@ -1725,10 +1617,6 @@ private struct AppMappingRowView: View {
         }
     }
 
-    private var futureSessionLineText: String {
-        String(format: L("apps.row.future_sessions_line"), modeDetailText)
-    }
-
     private var rowTone: DesignSystem.StatusTone {
         if mapping.tagId == nil || isUncategorized {
             return .warning
@@ -1737,17 +1625,6 @@ private struct AppMappingRowView: View {
             return .neutral
         }
         return .success
-    }
-
-    private var modeTone: DesignSystem.StatusTone {
-        switch mapping.taggingMode {
-        case .auto:
-            return .success
-        case .mappingOnly:
-            return .info
-        case .manualOnly:
-            return .warning
-        }
     }
 
     private var modeSystemImage: String {

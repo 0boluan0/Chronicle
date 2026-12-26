@@ -1954,8 +1954,6 @@ struct ReportsWorkspaceView: View {
                 .padding(.horizontal, 26)
                 .padding(.vertical, 22)
                 .frame(maxWidth: .infinity, alignment: .top)
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("reports.preview.document")
         }
 
         private var markdownBody: some View {

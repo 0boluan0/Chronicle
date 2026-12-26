@@ -222,10 +222,16 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["appMappings.activeFilters"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts[surfaceLabel(english: "Active filters", simplifiedChinese: "当前筛选")].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts[surfaceLabel(english: "Search: Safari", simplifiedChinese: "搜索：Safari")].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["appMappings.clearFilters"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Safari"].waitForExistence(timeout: 5))
+        let clearFilters = app.buttons["appMappings.clearFilters"]
+        XCTAssertTrue(clearFilters.waitForExistence(timeout: 5))
+        let appList = app.scrollViews["preferences.page.scroll"]
+        let result = app.staticTexts["Safari"]
+        XCTAssertTrue(scroll(appList, to: result, attempts: 10, deltaY: -180))
+        XCTAssertTrue(result.waitForExistence(timeout: 5))
+        XCTAssertTrue(revealControl(clearFilters, in: appList))
+        recordWindow(app, "45-app-filter")
         XCTAssertFalse(app.descendants(matching: .any)["appMappings.emptyState"].exists)
-        clickElement(app.buttons["appMappings.clearFilters"], in: app)
+        clickElement(clearFilters, in: app)
         XCTAssertTrue(waitUntil(timeout: 5) { !app.buttons["appMappings.clearSearchInput"].exists })
         XCTAssertTrue(waitUntil(timeout: 5) { !app.descendants(matching: .any)["appMappings.activeFilters"].exists })
         XCTAssertTrue(app.descendants(matching: .any)["appMappings.list.header"].waitForExistence(timeout: 5))
@@ -936,10 +942,9 @@ final class ChronicleUITests: XCTestCase {
             "selfCheck.actions.repair.title"
         ]
         XCTAssertTrue(repairGroupTitle.waitForExistence(timeout: 5))
-        XCTAssertEqual(
-            String(describing: repairGroupTitle.value ?? ""),
-            surfaceLabel(english: "Check and repair", simplifiedChinese: "检查与修复")
-        )
+        let repairTitle = surfaceLabel(english: "Check and repair", simplifiedChinese: "检查与修复")
+        // macOS exposes a heading as AXLabel and plain static text as AXValue.
+        XCTAssertTrue([repairGroupTitle.label, repairGroupTitle.value as? String].contains(repairTitle))
         XCTAssertFalse(
             firstLaunch.descendants(matching: .any)["archive.recoveryNotice"].exists
         )
