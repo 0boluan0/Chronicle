@@ -2618,13 +2618,13 @@
 "integrations.export.history_warning" = "已导出 %d 个 Markdown 文件，但未能把这次导出记入本机加密档案。%@";
 /* 笔记库 */
 "notes.library.title" = "笔记";
-"notes.library.subtitle" = "按关键词查找笔记、专注时段和补记的工作。";
+"notes.library.subtitle" = "按日期回看笔记、专注时段和补记的工作。";
 "notes.library.search" = "搜索笔记";
 "notes.library.interval" = "专注时段";
 "notes.library.capture.title" = "新笔记";
-"notes.library.capture.placeholder" = "写下刚想到的事…";
+"notes.library.capture.placeholder" = "有什么想记下来的？";
 "notes.library.capture.save" = "保存笔记";
-"notes.library.capture.detail" = "保存时会记下当前时间。";
+"notes.library.capture.detail" = "保存时自动记下时间";
 "notes.library.capture.saved" = "笔记已保存。";
 "notes.library.capture.failed" = "无法保存笔记。%@";
 "notes.library.navigation.unsaved.title" = "放弃未保存的笔记？";
@@ -2643,7 +2643,7 @@
 "notes.library.load.section.manual_blocks" = "补记时间";
 "notes.library.load.section.review_references" = "引用笔记的复盘";
 "notes.library.empty" = "还没有笔记";
-"notes.library.empty_detail" = "在上方写下第一条笔记。以后也可以从菜单栏随手记。";
+"notes.library.empty_detail" = "可以在上方写下第一条笔记，或从菜单栏随手记。";
 "notes.library.no_results" = "没找到这条笔记";
 "notes.library.no_results_detail" = "试试其他关键词，或清空搜索查看全部笔记。";
 "notes.library.kind.note" = "笔记";

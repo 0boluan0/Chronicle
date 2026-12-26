@@ -341,6 +341,10 @@ extension TimeEstimateTests {
         XCTAssertEqual(days.first?.id, day)
         XCTAssertEqual(days.flatMap(\.rows).map(\.start), sample.slices.reversed().map(\.start))
         XCTAssertEqual(TimeRecordDay.group(sample.slices.reversed().prefix(2), calendar: calendar).count, 1)
+        let notes = [start + 7_200, start + 3_600, start, start - 1, start - 24 * 3_600]
+        let journal = JournalDay.group(notes, by: \.self, calendar: calendar)
+        XCTAssertEqual(journal.map(\.rows), [Array(notes.prefix(3)), Array(notes.suffix(2))])
+        XCTAssertTrue(JournalDay.group([Int64](), by: \.self, calendar: calendar).isEmpty)
         let tiny = TimeText.sessionRange(from: start + 10, to: start + 17, calendar: calendar)
         XCTAssertTrue(tiny.contains("10") && tiny.contains("17"), tiny)
         let full = TimeText.sessionRange(from: start + 10, to: start + 17, calendar: calendar, includingDay: true)
@@ -349,6 +353,8 @@ extension TimeEstimateTests {
         XCTAssertTrue(differentDays.contains("24") && differentDays.contains("25"), differentDays)
         for identifier in ["en_GB", "en_US", "zh_Hans_CN"] {
             let clock = TimeRecordClock(locale: Locale(identifier: identifier), calendar: calendar)
+            XCTAssertNotEqual(clock.time(notes[0]), clock.time(notes[1]), "Repeated hour in a note list")
+            XCTAssertTrue(clock.time(start, includingDay: true).contains(clock.dayTitle(day)))
             let short = clock.stamps(for: sample.slices[1])
             XCTAssertNotEqual(short.start, short.end, identifier)
             XCTAssertTrue(short.end.contains("17"), short.end)

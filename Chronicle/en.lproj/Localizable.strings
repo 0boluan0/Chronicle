@@ -2619,13 +2619,13 @@
 "integrations.export.history_warning" = "Markdown files exported · %d. Couldn’t save this entry in the encrypted archive. %@";
 /* Notes library */
 "notes.library.title" = "Notes";
-"notes.library.subtitle" = "Search your notes, focus sessions and offline work.";
+"notes.library.subtitle" = "Notes, focus sessions and offline work, newest first.";
 "notes.library.search" = "Search notes";
 "notes.library.interval" = "Focus Session";
 "notes.library.capture.title" = "New note";
-"notes.library.capture.placeholder" = "What’s on your mind?";
+"notes.library.capture.placeholder" = "What would you like to remember?";
 "notes.library.capture.save" = "Save Note";
-"notes.library.capture.detail" = "Chronicle adds the time when you save.";
+"notes.library.capture.detail" = "Timestamp added on save";
 "notes.library.capture.saved" = "Note saved.";
 "notes.library.capture.failed" = "The note could not be saved. %@";
 "notes.library.navigation.unsaved.title" = "Discard your draft?";
@@ -2644,7 +2644,7 @@
 "notes.library.load.section.manual_blocks" = "Offline time";
 "notes.library.load.section.review_references" = "Reviews with notes";
 "notes.library.empty" = "No notes yet";
-"notes.library.empty_detail" = "Write your first note above. You can also add one from the menu bar.";
+"notes.library.empty_detail" = "Add your first note above or open Quick Capture from the menu bar.";
 "notes.library.no_results" = "No matching notes";
 "notes.library.no_results_detail" = "Try another keyword or clear the search to see all notes.";
 "notes.library.kind.note" = "Note";

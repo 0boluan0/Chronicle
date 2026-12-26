@@ -34,7 +34,11 @@ struct WorkBlockTimelineView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-                .padding(DesignSystem.Spacing.xl)
+                .frame(maxWidth: 980, alignment: .leading)
+                .padding(.horizontal, 28)
+                .padding(.top, 18)
+                .padding(.bottom, 16)
+                .frame(maxWidth: .infinity)
 
             Divider()
 
@@ -124,8 +128,9 @@ struct WorkBlockTimelineView: View {
                                 }
                             }
                         }
-                        .padding(DesignSystem.Spacing.xl)
                         .frame(maxWidth: 980, alignment: .leading)
+                        .padding(.horizontal, 28)
+                        .padding(.vertical, 18)
                         .frame(maxWidth: .infinity)
                     }
                     .onChange(of: focusedRowID) { _, rowID in
@@ -258,9 +263,10 @@ struct WorkBlockTimelineView: View {
                 Button {
                     load()
                 } label: {
-                    Image(systemName: "arrow.clockwise")
+                    Image(systemName: "arrow.clockwise").frame(width: 24, height: 24)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(SubtleButtonStyle())
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
                 .disabled(isLoading)
                 .help(L("actions.refresh"))
                 .accessibilityLabel(L("actions.refresh"))

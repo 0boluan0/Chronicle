@@ -377,6 +377,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["notes.page"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.descendants(matching: .any)["timeline.workBlocks.page"].exists)
         XCTAssertTrue(app.staticTexts[relabeledStarterText].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "notes.dayHeading").count, 1)
         recordWindow(app, "33-note-in-library")
 
         app.terminate()
