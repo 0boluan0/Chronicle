@@ -2,6 +2,12 @@
 
 Chronicle turns local activity evidence into a personal, reviewable history of work. Its language separates what the computer observed from what the user has confirmed.
 
+## Automatic estimates
+
+**Time overview** is the default destination. It answers how much observed Mac time went to each activity, course or project. A *time slice* is one non-overlapping interval with one category, one subject and the reason for that choice. A *subject* is a named course or project, a topic, or an app when the evidence is less specific.
+
+**Learning** includes study, research and practice. **Deep work** includes study, research and projects. **Invested time** is their union. These estimates can be recomputed from retained activity without a review. Manual work belongs to the journal. See [How Chronicle counts time](docs/time-estimates.md).
+
 ## Evidence and work
 
 **Activity Evidence**:

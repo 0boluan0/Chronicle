@@ -1,6 +1,6 @@
 # Chronicle UI Architecture
 
-This document describes the implemented Chronicle 1.1 UI shape. The earlier dashboard-and-reports redesign plan is retired; product boundaries are defined by [docs/product-constitution.md](docs/product-constitution.md), domain terms by [CONTEXT.md](CONTEXT.md), and durable product decisions by [docs/adr](docs/adr).
+Chronicle 1.2 opens on the time overview. Product boundaries are defined by [docs/product-constitution.md](docs/product-constitution.md), domain terms by [CONTEXT.md](CONTEXT.md), and durable product decisions by [docs/adr](docs/adr).
 
 ## Application shell
 
@@ -12,19 +12,20 @@ Chronicle is a native macOS SwiftUI application with AppKit integration where th
 - `AppActivationCoordinator` changes the activation policy dynamically: Chronicle behaves as a menu-bar accessory when no standard window is visible and presents a Dock presence while a standard window is open.
 - Window sizes, restoration, and localized titles are centralized in `AppWindowScenes.swift`.
 
-The menu-bar popover is deliberately a light controller. It shows archive/tracking state, pending-review status, quick actions, and navigation into full windows; it is not a miniature analytics dashboard.
+The menu-bar popover is deliberately a light controller. It shows today’s learning total, archive/tracking state, pending-review status, quick actions, and navigation into full windows; it is not a miniature analytics dashboard.
 
 ## Primary information architecture
 
-The main window uses a `NavigationSplitView` with five user-facing destinations:
+The main window uses a `NavigationSplitView` with six destinations. Keyboard shortcuts run from ⌘0 to ⌘5.
 
-1. **Pending Review** — the default view for proposed work blocks after the latest checkpoint. Users may correct titles, tags, boundaries, splits, and merges before completing an immutable review snapshot.
-2. **Timeline** — searchable reviewed work-block history. Raw activity is subordinate, expandable evidence.
-3. **Notes** — point notes, interval notes, manual work blocks, and note history.
-4. **Insights** — descriptive time, distribution, switching, and trend views. It does not score or judge the user.
-5. **Export & Integrations** — one-way Markdown/CSV export, managed-block settings, destinations, and export history.
+1. **[Time overview](docs/time-estimates.md)** — the default view with daily learning, deep work, activity categories, subjects, time by period, source intervals, corrections and report notes.
+2. **Pending Review** — optional review of proposed work blocks after the latest checkpoint. Users may correct titles, tags, boundaries, splits, and merges before completing an immutable review snapshot.
+3. **Timeline** — searchable reviewed work-block history. Raw activity is subordinate, expandable evidence.
+4. **Notes** — point notes, interval notes, manual work blocks, and note history.
+5. **Insights** — descriptive time, distribution, switching, and trend views. It does not score or judge the user.
+6. **Export & Integrations** — one-way Markdown/CSV export, managed-block settings, destinations, and export history.
 
-The corresponding view boundaries are `PendingReviewView`, `WorkBlockTimelineView`, `NotesLibraryView`, `WorkBlockInsightsView`, and `ExportIntegrationsView`. `DashboardView` is the main-window container retained for code continuity; “Dashboard” is not a separate product destination.
+The corresponding view boundaries are `TimeOverviewView`, `PendingReviewView`, `WorkBlockTimelineView`, `NotesLibraryView`, `WorkBlockInsightsView`, and `ExportIntegrationsView`. `DashboardView` is the main-window container retained for code continuity; “Dashboard” is not a separate product destination.
 
 ## Secondary surfaces
 
@@ -38,7 +39,7 @@ The corresponding view boundaries are `PendingReviewView`, `WorkBlockTimelineVie
 
 ### Onboarding
 
-`OnboardingView` explains local ownership, tracking, window-title permission, and the review workflow. Permission requests must remain contextual: Accessibility is needed only when allowlist-based window-title capture is active.
+`OnboardingView` explains local ownership, tracking, optional login launch, window-title permission and the automatic overview. Permission requests must remain contextual: Accessibility is needed only when allowlist-based window-title capture is active.
 
 ## Interaction and content rules
 
@@ -62,6 +63,7 @@ All release surfaces support English and Simplified Chinese. Interactive element
 
 - `AppState` exposes user-visible runtime and preference state.
 - `DatabaseService` and its domain extensions own SQLCipher-backed persistence; views do not bypass that boundary.
+- `TimeEstimate`, `TimeClassifier` and `TimeContext` classify retained activity independently of the optional review workflow.
 - `WorkBlockBuilder`, `WorkBlockProjectionService`, and `ReviewCompletionService` implement the evidence → work-block → review-snapshot flow.
 - `ReportService`, `ReviewMarkdownExportService`, and `CoordinatedFileWriter` implement ordinary and reviewed exports.
 - Notifications refresh UI after tracking, projection, review, or archive-recovery events.

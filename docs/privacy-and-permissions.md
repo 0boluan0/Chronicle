@@ -28,6 +28,12 @@ Restore verifies the selected encrypted archive's password, format, known schema
 
 The portable archive does not contain Keychain items, and restore preserves current settings and files already exported outside Chronicle. A healthy old database is retained under receipt-owned recovery names until the restored database completes a full normal launch and encrypted identity check; only then are those exact old files removed under an exclusive maintenance lock. Lock contention defers that cleanup without making the validated archive unavailable. When recovery replaces an unreadable local archive, Chronicle retains the prior database and side files for support or rollback until Wipe Data removes them.
 
+## Automatic estimates and report notes
+
+Chronicle computes the [time overview](time-estimates.md) locally from retained records. A correction stores a tag and an override in the encrypted archive. Remembering an exact match adds a rule that includes that title. Changing the capture mode does not erase old data or remove rules. The weekly report preview omits raw titles and personal notes, but can include names derived from titles. Copying the preview puts that text on the system clipboard, which may be available to other apps or devices.
+
+Starting at login is optional. Chronicle continues to record while the menu bar app is running. Quit or pause to stop recording. Locking the session or putting the Mac to sleep ends the current observation.
+
 ## Startup recovery and diagnostics
 
 If the encrypted archive fails startup validation, Chronicle presents a dedicated recovery window before Chronicle local defaults, AppState, activity capture, or background services are initialized. It offers Retry, Export Startup Diagnostics, Quit, and—only after fresh wipe-intent and lifecycle-lock checks—portable-archive recovery. Startup recovery keeps the portable passphrase only in memory, performs the same read-only inspection and source binding as Privacy restore, requires explicit acknowledgement before replacement, and quits Chronicle after a successful install.
@@ -55,6 +61,8 @@ Used for:
 If you do not enable window-title capture, Chronicle should work without Accessibility permission.
 
 ### Idle detection
+
+The time overview can treat short idle intervals between observations of the same study document as likely reading. Turn off **Include likely reading** to keep all recorded idle time separate. Existing keep-active preferences are preserved on upgrade.
 
 Idle detection uses local macOS activity timing and does not require an additional permission. Chronicle can temporarily keep a session active while media playback is detected, while the foreground app is on your explicit keep-active list, or briefly after you return from an away period. These heuristics can make active time look higher when playback is passive. The menu-bar panel explains every current cause, retains a same-day receipt after the suppression ends or the app relaunches, and links directly to the expanded idle settings so you can review or change the rule. That receipt stores only which of the three reason types occurred, never an application name, bundle ID, window title, or duration, and resets when the local calendar day changes.
 
