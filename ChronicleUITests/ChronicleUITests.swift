@@ -876,10 +876,14 @@ final class ChronicleUITests: XCTestCase {
                 "Archive recovery must not instantiate data page \(pageIdentifier)."
             )
         }
-        XCTAssertFalse(dashboardApp.buttons["dashboard.toolbar.quickCapture"].isEnabled)
-        XCTAssertFalse(dashboardApp.buttons["dashboard.toolbar.pendingReview"].isEnabled)
-        XCTAssertFalse(dashboardApp.buttons["dashboard.sidebar.quickNote"].isEnabled)
-        XCTAssertFalse(dashboardApp.buttons["dashboard.sidebar.manualWork"].isEnabled)
+        for identifier in ["dashboard.toolbar.quickCapture", "dashboard.toolbar.manualWork",
+                           "dashboard.section.pendingReview", "dashboard.section.notes",
+                           "dashboard.section.timeline", "dashboard.section.time"] {
+            let destination = dashboardApp.buttons[identifier]
+            XCTAssertTrue(destination.waitForExistence(timeout: 4), identifier)
+            XCTAssertFalse(destination.isEnabled, identifier)
+        }
+        XCTAssertTrue(dashboardApp.buttons["dashboard.openPreferences"].isEnabled)
         assertPortableArchiveRecoveryRoute(
             in: dashboardApp,
             entry: dashboardApp.buttons["dashboard.restorePortableArchive"]
@@ -1021,12 +1025,16 @@ final class ChronicleUITests: XCTestCase {
         let pendingReviewSection = app.descendants(matching: .any)["dashboard.section.pendingReview"]
         XCTAssertTrue(pendingReviewSection.waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["dashboard.toolbar.quickCapture"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["dashboard.toolbar.pendingReview"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["dashboard.openPreferences"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["dashboard.sidebar.pendingReview"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.descendants(matching: .any)["dashboard.sidebar.quickActions"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["dashboard.sidebar.quickNote"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["dashboard.sidebar.manualWork"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["dashboard.destinations"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["dashboard.toolbar.manualWork"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["dashboard.toolbar.manualWork"].isHittable)
+        XCTAssertTrue(app.buttons["dashboard.toolbar.quickCapture"].isHittable)
+        XCTAssertEqual(app.buttons.matching(identifier: "dashboard.section.pendingReview").count, 1)
+        XCTAssertFalse(app.buttons["dashboard.toolbar.pendingReview"].exists)
+        XCTAssertFalse(app.buttons["dashboard.sidebar.pendingReview"].exists)
+        XCTAssertFalse(app.buttons["dashboard.sidebar.quickNote"].exists)
+        XCTAssertFalse(app.buttons["dashboard.sidebar.manualWork"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["dashboard.sidebar.todayControl"].exists)
         XCTAssertFalse(app.buttons["dashboard.sidebar.quickLog"].exists)
 

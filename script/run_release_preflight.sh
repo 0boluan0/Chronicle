@@ -2647,10 +2647,10 @@ required_present_identifiers = {
   "archive recovery health action" => "archive.recoveryNotice.openHealth",
   "archive recovery timeline action" => "archive.recoveryNotice.reviewHistory",
   "archive recovery acknowledgement" => "archive.recoveryNotice.dismiss",
-  "dashboard pending review shortcut" => "dashboard.sidebar.pendingReview",
-  "dashboard quick actions" => "dashboard.sidebar.quickActions",
-  "dashboard quick note shortcut" => "dashboard.sidebar.quickNote",
-  "dashboard manual work shortcut" => "dashboard.sidebar.manualWork",
+  "dashboard navigation" => "dashboard.destinations",
+  "dashboard settings shortcut" => "dashboard.openPreferences",
+  "dashboard quick note shortcut" => "dashboard.toolbar.quickCapture",
+  "dashboard manual work shortcut" => "dashboard.toolbar.manualWork",
   "dashboard portable-archive recovery" => "dashboard.restorePortableArchive",
   "popover portable-archive recovery" => "popover.restorePortableArchive",
   "onboarding value page" => "onboarding.page.value",
@@ -2682,6 +2682,9 @@ required_present_identifiers = {
 }
 
 required_absent_identifiers = {
+  "redundant review link" => "dashboard.sidebar.pendingReview",
+  "redundant note link" => "dashboard.sidebar.quickNote",
+  "redundant manual work link" => "dashboard.sidebar.manualWork",
   "retired popover command center" => "popover.commandCenter",
   "retired support release-safety card" => "support.releaseSafety",
   "retired support update-channel card" => "support.updateChannel",

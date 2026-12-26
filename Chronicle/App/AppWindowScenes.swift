@@ -15,7 +15,7 @@ enum AppWindowSceneID {
 }
 
 enum AppWindowMetrics {
-    static let dashboardDefault = CGSize(width: 980, height: 720)
+    static let dashboardDefault = CGSize(width: 1_068, height: 756)
     static let dashboardMinimum = CGSize(width: 680, height: 500)
     static let preferencesDefault = CGSize(width: 860, height: 640)
     static let preferencesMinimum = CGSize(width: 640, height: 500)

@@ -196,6 +196,7 @@ struct DashboardView: View {
 
     @EnvironmentObject private var appState: AppState
     @AppStorage("dashboard.selectedSection") private var selectedSectionRaw = Section.defaultSelection.rawValue
+    @State private var columns: NavigationSplitViewVisibility = .all
     @State private var archiveRecoveryGeneration = 0
     @State private var pendingReviewEditSessionGeneration = 0
     @State private var notesEditSessionGeneration = 0
@@ -214,28 +215,20 @@ struct DashboardView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columns) {
             VStack(alignment: .leading, spacing: 0) {
-                sidebarHeader
-
-                List(selection: Binding<Section?>(
-                    get: { selectedSection },
-                    set: { selection in
-                        if let selection {
-                            requestNavigation(to: selection)
-                        }
-                    }
-                )) {
-                    ForEach(Section.allCases) { section in
-                        sidebarRow(for: section)
-                            .tag(section)
-                            .accessibilityIdentifier("dashboard.section.\(section.accessibilityIdentifier)")
-                    }
+                JournalSidebar(items: Section.allCases, selected: selectedSection,
+                               navigate: { requestNavigation(to: $0) },
+                               identifier: { "dashboard.section.\($0.accessibilityIdentifier)" },
+                               startsGroup: { $0 == .pendingReview || $0 == .insights }) { section in
+                    sidebarRow(for: section)
                 }
-                .listStyle(.sidebar)
                 .disabled(!appState.archiveReady)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("dashboard.destinations")
 
-                sidebarQuickActions
+                Divider().padding(.horizontal, 18)
+                sidebarHeader
             }
             .navigationSplitViewColumnWidth(min: 178, ideal: 204, max: 254)
         } detail: {
@@ -249,27 +242,33 @@ struct DashboardView: View {
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                Button {
-                    openQuickNote()
-                } label: {
-                    Label("menu.quick_marker", systemImage: "square.and.pencil")
+                Button { openQuickNote() } label: {
+                    Label("popover.controller.quick_note", systemImage: "square.and.pencil")
+                        .labelStyle(.titleAndIcon)
                 }
                 .help(L("menu.quick_marker"))
                 .accessibilityIdentifier("dashboard.toolbar.quickCapture")
                 .disabled(!appState.archiveReady)
 
-                Button {
-                    requestNavigation(to: .pendingReview)
-                } label: {
-                    Label("menu.review_pending", systemImage: "tray.full")
+                Button { AppWindowRouter.shared.openManualWorkBlock() } label: {
+                    Label("popover.controller.manual_work", systemImage: "calendar.badge.plus")
+                        .labelStyle(.titleAndIcon)
                 }
-                .help(L("menu.review_pending"))
-                .accessibilityIdentifier("dashboard.toolbar.pendingReview")
+                .help(L("popover.controller.manual_work"))
+                .accessibilityIdentifier("dashboard.toolbar.manualWork")
                 .disabled(!appState.archiveReady)
 
-                Button {
-                    AppWindowRouter.shared.open(.settings())
-                } label: {
+                if columns == .detailOnly {
+                    Button { requestNavigation(to: .pendingReview) } label: {
+                        Label("menu.review_pending", systemImage: "tray.full")
+                    }
+                    .help(L("menu.review_pending"))
+                    .accessibilityIdentifier("dashboard.toolbar.pendingReview")
+                    .disabled(!appState.archiveReady)
+                }
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Button { AppWindowRouter.shared.open(.settings()) } label: {
                     Label("preferences.title", systemImage: "gearshape")
                 }
                 .help(L("preferences.title"))
@@ -386,52 +385,23 @@ struct DashboardView: View {
     }
 
     private func sidebarRow(for section: Section) -> some View {
-        let isSelected = selectedSection == section
-        return HStack(spacing: 10) {
+        let selected = selectedSection == section
+        return HStack(spacing: 11) {
             Image(systemName: section.systemImage)
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                .font(.system(size: 16, weight: .medium))
+                .symbolVariant(selected ? .fill : .none)
+                .foregroundStyle(selected ? DesignSystem.Colors.accentSkyBlue : DesignSystem.Colors.secondaryText)
                 .frame(width: 20)
+                .accessibilityHidden(true)
             Text(section.titleKey)
-                .font(.system(size: 13.5, weight: isSelected ? .semibold : .regular))
-                .lineLimit(2)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .font(.system(size: 14, weight: selected ? .semibold : .medium))
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.vertical, 7)
-        .contentShape(Rectangle())
+        .frame(minHeight: 20)
         .help(L(section.subtitleStringKey))
         .accessibilityElement(children: .combine)
         .accessibilityLabel(L(section.titleStringKey))
         .accessibilityHint(L(section.subtitleStringKey))
-    }
-
-    private var sidebarQuickActions: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Divider().padding(.bottom, 10)
-            Text("dashboard.sidebar.actions")
-                .font(DesignSystem.Typography.smallLabel)
-                .foregroundStyle(.secondary)
-                .padding(.bottom, 3)
-            Button { openQuickNote() } label: {
-                Label("popover.controller.quick_note", systemImage: "square.and.pencil")
-            }
-            .accessibilityIdentifier("dashboard.sidebar.quickNote")
-            Button { AppWindowRouter.shared.openManualWorkBlock() } label: {
-                Label("popover.controller.manual_work", systemImage: "calendar.badge.plus")
-            }
-            .accessibilityIdentifier("dashboard.sidebar.manualWork")
-            Button { requestNavigation(to: .pendingReview) } label: {
-                Label("menu.open_dashboard", systemImage: "tray.full")
-            }
-            .accessibilityIdentifier("dashboard.sidebar.pendingReview")
-        }
-        .labelStyle(.titleAndIcon)
-        .buttonStyle(SidebarActionStyle())
-        .disabled(!appState.archiveReady)
-        .padding(.horizontal, 18)
-        .padding(.bottom, 18)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("dashboard.sidebar.quickActions")
     }
 
     private func openQuickNote() {
@@ -858,17 +828,6 @@ struct DashboardView: View {
             DashboardDebugView()
 #endif
         }
-    }
-}
-
-private struct SidebarActionStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        SubtleButtonStyle(tint: DesignSystem.Colors.secondaryText)
-            .makeBody(configuration: configuration)
-            .font(.system(size: 13))
-            .foregroundStyle(.primary)
-            .frame(maxWidth: .infinity, minHeight: 25, alignment: .leading)
-            .contentShape(Rectangle())
     }
 }
 

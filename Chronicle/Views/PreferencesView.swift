@@ -196,21 +196,11 @@ struct PreferencesView: View {
             VStack(alignment: .leading, spacing: 0) {
                 sidebarHeader
 
-                List(selection: Binding<Section?>(
-                    get: { selectedSection },
-                    set: { newValue in
-                        if let newValue {
-                            requestNavigation(to: newValue)
-                        }
-                    }
-                )) {
-                    ForEach(Section.allCases) { section in
-                        sidebarRow(for: section)
-                            .tag(section)
-                            .accessibilityIdentifier("preferences.section.\(section.rawValue)")
-                    }
+                JournalSidebar(items: Section.allCases, selected: selectedSection,
+                               navigate: { requestNavigation(to: $0) },
+                               identifier: { "preferences.section.\($0.rawValue)" }) { section in
+                    sidebarRow(for: section)
                 }
-                .listStyle(.sidebar)
             }
             .navigationSplitViewColumnWidth(min: 176, ideal: 206, max: 266)
         } detail: {
@@ -299,7 +289,6 @@ struct PreferencesView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.vertical, 5)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(L(section.titleStringKey)): \(L(section.subtitleStringKey))")
     }
