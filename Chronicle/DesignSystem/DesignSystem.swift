@@ -11,19 +11,49 @@ import UniformTypeIdentifiers
 
 enum DesignSystem {
     enum Colors {
-        static let background = Color(nsColor: .windowBackgroundColor)
-        static let cardBackground = Color(nsColor: .controlBackgroundColor)
-        static let separator = Color(nsColor: .separatorColor)
-        static let primaryText = Color.primary
-        static let secondaryText = Color.secondary
-        static let accentSkyBlue = Color(nsColor: .systemBlue)
+        // Use an appearance-aware NSColor so secondary windows, popovers and
+        // off-screen hosts all resolve the same sRGB values at draw time.
+        static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
+            Color(nsColor: NSColor(name: nil) { appearance in
+                let value = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+                return NSColor(
+                    srgbRed: CGFloat((value >> 16) & 255) / 255,
+                    green: CGFloat((value >> 8) & 255) / 255,
+                    blue: CGFloat(value & 255) / 255,
+                    alpha: 1
+                )
+            })
+        }
+
+        static let horizon = LinearGradient(
+            colors: [Color(red: 0.062, green: 0.108, blue: 0.218),
+                     Color(red: 0.162, green: 0.288, blue: 0.515)],
+            startPoint: .leading, endPoint: .trailing
+        )
+
+        static let background = adaptive(0xF5F6F9, 0x17191F)
+        static let paper = adaptive(0xFFFFFF, 0x1C1F26)
+        static let cardBackground = adaptive(0xFFFFFF, 0x22252E)
+        static let inset = adaptive(0xF4F6FA, 0x2B303B)
+        static let separator = adaptive(0xD5DAE4, 0x454C59)
+        static let hairline = adaptive(0xE4E7EF, 0x343A46)
+        static let primaryText = adaptive(0x192237, 0xF1F4FB)
+        static let secondaryText = adaptive(0x566178, 0xB6BECE)
+        static let mutedText = adaptive(0x636E82, 0xA2AEC2)
+        static let accentSkyBlue = adaptive(0x335CC8, 0x90B2FF)
+        static let accentWash = adaptive(0xEBF1FF, 0x263554)
+        static let positive = adaptive(0x146F54, 0x78DAB4)
+        static let caution = adaptive(0x91500D, 0xFFC372)
+        static let danger = adaptive(0xB22B3A, 0xFF979B)
     }
 
     enum Typography {
-        static let title = Font.title2.weight(.semibold)
-        static let sectionHeader = Font.headline
+        static let title = Font.system(size: 21, weight: .semibold)
+        static let sectionHeader = Font.system(size: 14, weight: .semibold)
         static let body = Font.body
-        static let caption = Font.caption
+        static let caption = Font.system(size: 12)
+        static let smallLabel = Font.system(size: 12, weight: .medium)
+        static let panelTitle = Font.system(size: 16, weight: .semibold)
     }
 
     enum Spacing {
@@ -59,15 +89,15 @@ enum DesignSystem {
         var color: Color {
             switch self {
             case .neutral:
-                return Color.secondary
+                return Colors.secondaryText
             case .info:
-                return Color(nsColor: .systemBlue)
+                return Colors.accentSkyBlue
             case .success:
-                return Color(nsColor: .systemGreen)
+                return Colors.positive
             case .warning:
-                return Color(nsColor: .systemOrange)
+                return Colors.caution
             case .critical:
-                return Color(nsColor: .systemRed)
+                return Colors.danger
             }
         }
     }
@@ -94,41 +124,41 @@ struct IconWell: View {
     }
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .fill(iconBackgroundColor)
-                .overlay(
-                    RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                        .stroke(iconBorderColor, lineWidth: 1)
-                )
-
+        Group {
             if let image {
                 Image(nsImage: image)
                     .resizable()
                     .scaledToFit()
-                    .frame(width: 24, height: 24)
-                    .cornerRadius(5)
+                    .frame(width: 31, height: 31)
             } else if let systemImage {
                 Image(systemName: systemImage)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(tone.color)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(tone.color)
+                    .frame(width: 34, height: 34)
+                    .background(tone == .neutral ? DesignSystem.Colors.inset : tone.color.opacity(0.09),
+                                in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
         }
-        .frame(width: 38, height: 38)
+        .frame(width: 36, height: 36)
         .accessibilityLabel(accessibilityLabel ?? "")
         .accessibilityHidden(accessibilityLabel == nil)
     }
+}
 
-    private var iconBackgroundColor: Color {
-        tone == .neutral ? DesignSystem.Colors.background.opacity(0.72) : tone.color.opacity(0.08)
-    }
+private struct InsideSectionKey: EnvironmentKey {
+    static let defaultValue = false
+}
 
-    private var iconBorderColor: Color {
-        tone == .neutral ? DesignSystem.Colors.separator.opacity(0.36) : tone.color.opacity(0.16)
+private extension EnvironmentValues {
+    var insideSection: Bool {
+        get { self[InsideSectionKey.self] }
+        set { self[InsideSectionKey.self] = newValue }
     }
 }
 
 struct RowSurface<Content: View>: View {
+    @Environment(\.insideSection) private var insideSection
+    @Environment(\.colorSchemeContrast) private var contrast
     let tone: DesignSystem.StatusTone
     let isHovering: Bool
     let isSelected: Bool
@@ -147,41 +177,27 @@ struct RowSurface<Content: View>: View {
     }
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let accent = tone == .neutral ? DesignSystem.Colors.accentSkyBlue : tone.color
         content
-            .padding(DesignSystem.Spacing.md)
-            .background(
-                RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                    .fill(backgroundColor)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                    .stroke(borderColor, lineWidth: 1)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: DesignSystem.Radius.md))
-    }
-
-    private var backgroundColor: Color {
-        if isSelected {
-            return tone.color.opacity(0.06)
-        }
-        if isHovering {
-            return tone.color.opacity(0.04)
-        }
-        return DesignSystem.Colors.cardBackground
-    }
-
-    private var borderColor: Color {
-        if isSelected {
-            return tone.color.opacity(0.26)
-        }
-        if isHovering {
-            return tone.color.opacity(0.20)
-        }
-        return DesignSystem.Colors.separator.opacity(0.24)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(insideSection ? DesignSystem.Colors.inset : DesignSystem.Colors.cardBackground, in: shape)
+            .overlay {
+                shape.fill(accent.opacity(isSelected ? 0.1 : isHovering ? 0.055 : 0))
+                    .allowsHitTesting(false)
+                if isSelected || contrast == .increased {
+                    shape.strokeBorder(isSelected ? accent : DesignSystem.Colors.mutedText, lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
+            }
+            .contentShape(shape)
     }
 }
 
 struct SectionCard<Content: View>: View {
+    @Environment(\.insideSection) private var insideSection
+    @Environment(\.colorSchemeContrast) private var contrast
     private let title: LocalizedStringKey?
     private let content: Content
 
@@ -191,27 +207,28 @@ struct SectionCard<Content: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        VStack(alignment: .leading, spacing: 12) {
             if let title {
                 Text(title)
-                    .font(DesignSystem.Typography.sectionHeader.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .lineLimit(2)
+                    .font(DesignSystem.Typography.sectionHeader)
+                    .foregroundStyle(DesignSystem.Colors.primaryText)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
             }
             content
+                .environment(\.insideSection, true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(DesignSystem.Spacing.lg)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .fill(DesignSystem.Colors.cardBackground.opacity(0.92))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .stroke(DesignSystem.Colors.separator.opacity(0.30), lineWidth: 1)
-        )
+        .padding(insideSection ? 0 : DesignSystem.Spacing.lg)
+        .background(insideSection ? Color.clear : DesignSystem.Colors.cardBackground, in: shape)
+        .overlay {
+            if !insideSection {
+                shape.strokeBorder(contrast == .increased ? DesignSystem.Colors.mutedText : DesignSystem.Colors.hairline,
+                                   lineWidth: contrast == .increased ? 1 : 0.7)
+                    .allowsHitTesting(false)
+            }
+        }
     }
 }
 
@@ -246,7 +263,7 @@ struct EmptyStateView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.body.weight(.semibold))
                     .foregroundColor(DesignSystem.Colors.primaryText)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -278,7 +295,7 @@ struct ErrorStateView: View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
             HStack(spacing: DesignSystem.Spacing.sm) {
                 Image(systemName: "xmark.octagon.fill")
-                    .foregroundColor(Color(nsColor: .systemRed))
+                    .foregroundStyle(DesignSystem.Colors.danger)
                     .frame(width: 18, height: 18)
 
                 Text(title)
@@ -449,7 +466,6 @@ struct ActionButtonStack<Content: View>: View {
 }
 
 struct StatusPill: View {
-    private static let maxTextWidth: CGFloat = 180
 
     let text: String
     let systemImage: String?
@@ -465,27 +481,18 @@ struct StatusPill: View {
         HStack(spacing: 5) {
             if let systemImage {
                 Image(systemName: systemImage)
-                    .font(.caption2.weight(.semibold))
+                    .font(.system(size: 10, weight: .semibold))
+                    .accessibilityHidden(true)
             }
-
             Text(text)
-                .font(.caption.weight(.medium))
+                .font(.system(size: 11.5, weight: .medium))
                 .lineLimit(1)
-                .truncationMode(.tail)
-                .minimumScaleFactor(0.82)
-                .frame(maxWidth: Self.maxTextWidth, alignment: .leading)
+                .minimumScaleFactor(0.88)
         }
-        .foregroundColor(tone.color)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(
-            Capsule()
-                .fill(tone.color.opacity(0.08))
-        )
-        .overlay(
-            Capsule()
-                .stroke(tone.color.opacity(0.16), lineWidth: 1)
-        )
+        .foregroundStyle(tone.color)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(tone.color.opacity(0.09), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         .fixedSize(horizontal: false, vertical: true)
         .help(text)
         .accessibilityLabel(text)
@@ -529,7 +536,6 @@ struct MetricValueView: View {
 }
 
 struct TagBadge: View {
-    private static let maxLabelWidth: CGFloat = 150
 
     @Environment(\.locale) private var locale
 
@@ -569,31 +575,24 @@ struct TagBadge: View {
 
     private var badgeContent: some View {
         HStack(spacing: 4) {
-            if tag == nil {
+            if let tagColor {
+                Circle().fill(tagColor).frame(width: 8, height: 8)
+            } else if tag == nil {
                 Image(systemName: "tag.slash")
-                    .font(.caption2)
             }
             Text(label)
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .frame(maxWidth: Self.maxLabelWidth, alignment: .leading)
             if isManualOverride {
                 Image(systemName: "hand.point.left.fill")
                     .font(.caption2)
             }
         }
-        .font(.caption2)
-        .foregroundColor(textColor)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
-                .fill(backgroundColor)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
-                .stroke(borderColor, lineWidth: 1)
-        )
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(tag == nil ? DesignSystem.Colors.caution : DesignSystem.Colors.primaryText)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(backgroundColor, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         .help(label)
         .accessibilityLabel(accessibilityLabelText)
     }
@@ -617,26 +616,6 @@ struct TagBadge: View {
             return DesignSystem.StatusTone.warning.color.opacity(0.12)
         }
         return DesignSystem.Colors.separator.opacity(0.35)
-    }
-
-    private var borderColor: Color {
-        if let color = tagColor {
-            return color.opacity(0.35)
-        }
-        if tag == nil {
-            return DesignSystem.StatusTone.warning.color.opacity(0.35)
-        }
-        return DesignSystem.Colors.separator.opacity(0.6)
-    }
-
-    private var textColor: Color {
-        if let color = tagColor {
-            return color
-        }
-        if tag == nil {
-            return DesignSystem.StatusTone.warning.color
-        }
-        return DesignSystem.Colors.secondaryText
     }
 
     private var tagColor: Color? {

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="Chronicle/Assets.xcassets/AppIcon.appiconset/appicon_128.png" width="72" height="72" alt="">
+  <img src="Chronicle/Assets.xcassets/Journal.appiconset/Journal-128.png" width="72" height="72" alt="">
 </p>
 <h1 align="center">Chronicle</h1>
 <p align="center"><strong>今天学了多久？这周的时间花在哪些课程和项目上？</strong></p>

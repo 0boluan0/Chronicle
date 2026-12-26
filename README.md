@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="Chronicle/Assets.xcassets/AppIcon.appiconset/appicon_128.png" width="72" height="72" alt="">
+  <img src="Chronicle/Assets.xcassets/Journal.appiconset/Journal-128.png" width="72" height="72" alt="">
 </p>
 <h1 align="center">Chronicle</h1>
 <p align="center"><strong>How much time did I spend studying today? Which projects took up my week?</strong></p>
