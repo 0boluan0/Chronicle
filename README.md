@@ -26,7 +26,7 @@
 3. **Choose the detail.** App names work immediately. To distinguish a lecture from another tab in the same browser, add that browser or reader in **Settings → Privacy**, enable title capture, choose **Full title**, and grant Accessibility access. Full titles can contain private text.
 4. **Check your time.** Click the menu bar for today's learning total. Open **Time overview** with ⌘0 from Chronicle. Switch between day, week, month and year. Select a total, bar or subject to see its underlying intervals.
 
-Chronicle runs on macOS 14 or later, on Apple silicon and Intel. To check a download, place both files in the same folder and run `shasum -a 256 -c Chronicle-v1.2.0.dmg.sha256` there, substituting the version you downloaded.
+Chronicle runs on macOS 14 or later, on Apple silicon and Intel. To check a download, place both files in the same folder and run `shasum -a 256 -c Chronicle-v1.2.1.dmg.sha256` there, substituting the version you downloaded.
 
 ## What the numbers mean
 
@@ -53,7 +53,7 @@ The SQLCipher database lives in `~/Library/Application Support/Chronicle`. Its k
 
 ## Build and contribute
 
-Current source version: `1.2.0` (build `9`).
+Current source version: `1.2.1` (build `10`).
 
 Open `Chronicle.xcodeproj` in Xcode and run the **Chronicle** scheme. CI uses Xcode 26.2 and the checked-in Swift package resolution. The script below runs the unit suite using isolated preferences.
 
