@@ -2682,6 +2682,7 @@
 "notes.library.delete.title" = "Delete this note?";
 "notes.library.delete.message" = "“%@” will be removed from Notes Library. Frozen copies in saved reviews will remain unchanged.";
 "notes.library.delete.message_fallback" = "This note will be removed from Notes Library. Frozen copies in saved reviews will remain unchanged.";
+"notes.library.delete.message_reviewed_once" = "“%@” will be removed from Notes Library. The copy in your saved review will stay unchanged.";
 "notes.library.delete.message_reviewed" = "“%@” will be removed from Notes Library. Frozen copies in %d saved reviews will remain unchanged.";
 "notes.library.delete.confirm" = "Delete Note";
 "notes.library.delete.deleting" = "Deleting note…";

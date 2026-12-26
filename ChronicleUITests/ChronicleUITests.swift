@@ -465,11 +465,12 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(app.buttons["popover.openSettings"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["popover.idleSuppression"].waitForExistence(timeout: 5))
         XCTAssertTrue(
-            app.descendants(matching: .any)["popover.idleSuppression.reason.media"]
+            app.descendants(matching: .any)["popover.idleSuppression.reason.mediaPlaying"]
                 .waitForExistence(timeout: 5)
         )
         let reviewIdleSettings = app.buttons["popover.idleSuppression.review"]
         XCTAssertTrue(reviewIdleSettings.waitForExistence(timeout: 5))
+        XCTAssertTrue(scroll(app.scrollViews["popover.controller"], to: reviewIdleSettings, deltaY: -160))
         XCTAssertEqual(
             reviewIdleSettings.label,
             surfaceLabel(english: "Review Idle Settings", simplifiedChinese: "检查空闲设置")
@@ -1659,8 +1660,8 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(deleteReviewedNote.waitForExistence(timeout: 10))
         clickElement(deleteReviewedNote, in: app)
         let reviewedDeletionMessage = surfaceLabel(
-            english: "“\(editedLiveNoteText)” will be removed from Notes Library. Frozen copies in 1 saved reviews will remain unchanged.",
-            simplifiedChinese: "“\(editedLiveNoteText)”将只从“笔记”中删除；1 个已保存复盘中的冻结副本会保留。"
+            english: "“\(editedLiveNoteText)” will be removed from Notes Library. The copy in your saved review will stay unchanged.",
+            simplifiedChinese: "将从“笔记”中删除“\(editedLiveNoteText)”。已保存的 1 份复盘仍会保留原文。"
         )
         XCTAssertTrue(app.staticTexts[reviewedDeletionMessage].waitForExistence(timeout: 5))
         let confirmDelete = app.windows.buttons[

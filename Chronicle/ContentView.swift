@@ -507,6 +507,7 @@ struct ContentView: View {
                                     )
                                     .fixedSize()
                                 }
+                                .accessibilityElement(children: .combine)
                                 .accessibilityIdentifier(
                                     "popover.idleSuppression.reason.\(reason.rawValue)"
                                 )

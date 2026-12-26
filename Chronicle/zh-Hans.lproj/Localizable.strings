@@ -2681,6 +2681,7 @@
 "notes.library.delete.title" = "删除这条笔记？";
 "notes.library.delete.message" = "“%@”将只从“笔记”中删除；已保存复盘中的冻结副本会保留。";
 "notes.library.delete.message_fallback" = "这条笔记将只从“笔记”中删除；已保存复盘中的冻结副本会保留。";
+"notes.library.delete.message_reviewed_once" = "将从“笔记”中删除“%@”。已保存的 1 份复盘仍会保留原文。";
 "notes.library.delete.message_reviewed" = "“%@”将只从“笔记”中删除；%d 个已保存复盘中的冻结副本会保留。";
 "notes.library.delete.confirm" = "删除笔记";
 "notes.library.delete.deleting" = "正在删除笔记…";

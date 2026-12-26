@@ -324,7 +324,10 @@ struct NotesLibraryView: View {
 
     private var deletionConfirmationMessage: String {
         guard let deletionRequest else { return L("notes.library.delete.message_fallback") }
-        if deletionRequest.savedReviewCount > 0 {
+        if deletionRequest.savedReviewCount == 1 {
+            return String(format: L("notes.library.delete.message_reviewed_once"), deletionRequest.text)
+        }
+        if deletionRequest.savedReviewCount > 1 {
             return String(
                 format: L("notes.library.delete.message_reviewed"),
                 deletionRequest.text,
