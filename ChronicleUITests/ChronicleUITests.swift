@@ -284,7 +284,7 @@ final class ChronicleUITests: XCTestCase {
         clickElement(quickMarkerTextField, in: app)
         ensureForeground(app)
         app.typeKey(.rightArrow, modifierFlags: .command)
-        pasteFocusedText("ship fix", app: app)
+        enterFocusedText("ship fix", app: app)
         let expectedDecisionText = surfaceLabel(
             english: "Decision: ship fix",
             simplifiedChinese: "决策：ship fix"
@@ -345,6 +345,7 @@ final class ChronicleUITests: XCTestCase {
         app.launch()
 
         XCTAssertTrue(app.descendants(matching: .any)["popover.controller"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["popover.time"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["popover.tracking"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["popover.currentApp"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["popover.todaySummary"].waitForExistence(timeout: 5))
@@ -387,7 +388,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(controllerQuickMarkerField.waitForExistence(timeout: 5))
         XCTAssertTrue(controllerQuickMarkerField.isHittable)
         XCTAssertTrue(waitUntil(timeout: 5) { hasKeyboardFocus(controllerQuickMarkerField) })
-        pasteFocusedText("First focus probe", app: app)
+        enterFocusedText("First focus probe", app: app)
         XCTAssertTrue(
             waitUntil(timeout: 5) {
                 String(describing: controllerQuickMarkerField.value ?? "") == "First focus probe"
@@ -412,7 +413,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(controllerQuickMarkerField.waitForExistence(timeout: 5))
         XCTAssertTrue(controllerQuickMarkerField.isHittable)
         XCTAssertTrue(waitUntil(timeout: 5) { hasKeyboardFocus(controllerQuickMarkerField) })
-        pasteFocusedText("Reopen focus probe", app: app)
+        enterFocusedText("Reopen focus probe", app: app)
         XCTAssertTrue(
             waitUntil(timeout: 5) {
                 String(describing: controllerQuickMarkerField.value ?? "") == "Reopen focus probe"
@@ -686,7 +687,7 @@ final class ChronicleUITests: XCTestCase {
         let passphrase = recoveryApp.secureTextFields["startupRecovery.passphrase"]
         XCTAssertTrue(passphrase.waitForExistence(timeout: 5))
         clickElement(passphrase, in: recoveryApp)
-        pasteFocusedText("correct horse battery staple", app: recoveryApp)
+        enterFocusedText("correct horse battery staple", app: recoveryApp)
         let inspectArchive = recoveryApp.buttons["startupRecovery.inspectPortableArchive"]
         XCTAssertTrue(waitUntil(timeout: 5) { inspectArchive.exists && inspectArchive.isEnabled })
         clickElement(inspectArchive, in: recoveryApp)
@@ -1815,6 +1816,109 @@ final class ChronicleUITests: XCTestCase {
         app.terminate()
     }
 
+    func testTimeOverviewSmoke() throws {
+        let workspace = try makeWorkspace(language: surfaceLanguage)
+        let first = makeApp(route: "dashboard", language: surfaceLanguage, workspace: workspace, resetState: true)
+        first.launch()
+        clickElement(first.descendants(matching: .any)["dashboard.section.time"], in: first)
+        XCTAssertTrue(first.descendants(matching: .any)["time.empty"].waitForExistence(timeout: 8))
+        first.terminate()
+        XCTAssertTrue(first.wait(for: .notRunning, timeout: 5))
+
+        let database = workspace.appSupportRoot.appendingPathComponent("activity.sqlite")
+        try insertTimeExample(into: database)
+        let app = makeApp(route: "dashboard", language: surfaceLanguage, workspace: workspace, resetState: false)
+        app.launch()
+        clickElement(app.descendants(matching: .any)["dashboard.section.time"], in: app)
+        clickElement(app.buttons["time.previous"], in: app)
+        let study = app.staticTexts["time.learning"]
+        XCTAssertTrue(study.waitForExistence(timeout: 8))
+        XCTAssertEqual(study.value as? String, surfaceLabel(english: "3h 40m", simplifiedChinese: "3小时40分"))
+        XCTAssertEqual(app.staticTexts["time.invested"].value as? String,
+                       surfaceLabel(english: "5h 50m", simplifiedChinese: "5 小时 50 分"))
+        let main = app.windows.firstMatch
+        XCTAssertEqual(app.windows.matching(NSPredicate(format: "title BEGINSWITH %@", "Chronicle")).count, 1)
+        if main.frame.width < 960 || main.frame.height < 720 {
+            let corner = main.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+                .withOffset(CGVector(dx: -2, dy: -2))
+            let target = corner.withOffset(CGVector(dx: max(0, 1020 - main.frame.width),
+                                                   dy: max(0, 764 - main.frame.height)))
+            corner.click(forDuration: 0.15, thenDragTo: target)
+        }
+        let screenshot = XCTAttachment(screenshot: main.screenshot())
+        screenshot.name = "Chronicle-Time-\(surfaceLanguage)"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+
+        clickElement(app.buttons["time.kind.study"], in: app)
+        XCTAssertTrue(app.staticTexts["ST447"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Atlas"].exists)
+        clickElement(app.descendants(matching: .any)["time.records.correct"].firstMatch, in: app)
+        let subject = app.textFields["time.correction.subject"]
+        replaceText("Study lab", in: subject, app: app)
+        clickElement(app.buttons["time.correction.save"], in: app)
+        XCTAssertTrue(waitUntil(timeout: 8) {
+            !app.descendants(matching: .any)["time.records.page"].exists &&
+            app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Study lab")).firstMatch.exists
+        }, "The corrected subject should appear on the overview.")
+        let week = app.radioGroups["time.range"].radioButtons[surfaceLabel(english: "Week", simplifiedChinese: "周")]
+        clickElement(week, in: app)
+        clickElement(app.buttons["time.report"], in: app)
+        let report = app.staticTexts["time.report.body"]
+        XCTAssertTrue(report.waitForExistence(timeout: 5))
+        let text = try XCTUnwrap(report.value as? String)
+        XCTAssertTrue(text.contains("Study lab"), text)
+        XCTAssertFalse(text.contains("Lecture notes"))
+        clickElement(app.buttons["time.report.done"], in: app)
+        clickElement(app.buttons["time.today"], in: app)
+        XCTAssertTrue(app.descendants(matching: .any)["time.empty"].waitForExistence(timeout: 5))
+
+        // The reviewed-work views must still resolve the same retained activity.
+        clickElement(app.descendants(matching: .any)["dashboard.section.insights"], in: app)
+        clickElement(app.buttons["insights.workBlocks.previous"], in: app)
+        XCTAssertTrue(app.descendants(matching: .any)["insights.workBlocks.focus.card"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any)["insights.workBlocks.switching.card"].waitForExistence(timeout: 5))
+        let range = app.radioGroups["insights.workBlocks.range"]
+        clickElement(range.radioButtons[surfaceLabel(english: "Week", simplifiedChinese: "周")], in: app)
+        XCTAssertTrue(app.descendants(matching: .any)["insights.workBlocks.weeklyStructure.card"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts[
+            surfaceLabel(english: "Daily work structure", simplifiedChinese: "每日工作结构")
+        ].waitForExistence(timeout: 5))
+        clickElement(range.radioButtons[surfaceLabel(english: "Year", simplifiedChinese: "年")], in: app)
+        XCTAssertTrue(app.staticTexts[
+            surfaceLabel(english: "Time by month", simplifiedChinese: "每月时长")
+        ].waitForExistence(timeout: 5))
+    }
+
+    /// Only synthetic observations, in the same fresh encrypted workspace the test just created.
+    private func insertTimeExample(into database: URL) throws {
+        let calendar = Calendar.current
+        let yesterday = try XCTUnwrap(calendar.date(byAdding: .day, value: -1, to: Date()))
+        let morning = try XCTUnwrap(calendar.date(bySettingHour: 9, minute: 0, second: 0, of: yesterday))
+        let start = Int64(morning.timeIntervalSince1970)
+        var connection: OpaquePointer?
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX
+        let result = sqlite3_open_v2(database.path, &connection, flags, nil)
+        defer { sqlite3_close(connection) }
+        XCTAssertEqual(result, SQLITE_OK)
+        let db = try XCTUnwrap(connection)
+        let key = Array(("x'" + String(repeating: "a5", count: 32) + "'").utf8)
+        XCTAssertEqual(key.withUnsafeBytes { sqlite3_key(db, $0.baseAddress, Int32($0.count)) }, SQLITE_OK)
+        let sql = """
+        INSERT INTO Activities(start_time, end_time, app_name, bundle_id, window_title, is_idle) VALUES
+        (\(start), \(start + 90 * 60), 'Safari', 'com.apple.Safari', 'ST447 • Lecture notes', 0),
+        (\(start + 90 * 60), \(start + 110 * 60), 'Mail', 'com.apple.mail', NULL, 0),
+        (\(start + 120 * 60), \(start + 180 * 60), 'Preview', 'com.apple.Preview', 'Machine learning', 0),
+        (\(start + 180 * 60), \(start + 205 * 60), 'Safari', 'com.apple.Safari', 'Concert - YouTube', 0),
+        (\(start + 205 * 60), \(start + 215 * 60), 'Idle', NULL, NULL, 1),
+        (\(start + 240 * 60), \(start + 370 * 60), 'Xcode', 'com.apple.dt.Xcode', 'Atlas — AtlasApp.swift', 0),
+        (\(start + 380 * 60), \(start + 420 * 60), 'Safari', 'com.apple.Safari', 'Quantum mechanics', 0),
+        (\(start + 420 * 60), \(start + 450 * 60), 'Anki', 'net.ankiweb.dtop', NULL, 0),
+        (\(start + 460 * 60), \(start + 480 * 60), 'Safari', 'com.apple.Safari', NULL, 0);
+        """
+        XCTAssertEqual(sqlite3_exec(db, sql, nil, nil, nil), SQLITE_OK, String(cString: sqlite3_errmsg(db)))
+    }
+
     func testDashboardWorkBlockInsightsSmoke() throws {
         let workspace = try makeWorkspace(language: surfaceLanguage)
         let app = makeApp(
@@ -2748,7 +2852,6 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(app.buttons["onboarding.step.privacy"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["onboarding.step.ready"].waitForExistence(timeout: 5))
         let valueStep = app.buttons["onboarding.step.value"]
-        let privacyStep = app.buttons["onboarding.step.privacy"]
         let readyStep = app.buttons["onboarding.step.ready"]
         XCTAssertTrue(waitForOnboardingStepState(
             in: app,
@@ -2812,7 +2915,7 @@ final class ChronicleUITests: XCTestCase {
         clickElement(app.buttons["onboarding.next.privacy"], in: app)
         XCTAssertTrue(app.descendants(matching: .any)["onboarding.page.ready"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["onboarding.ready.menuBar"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.descendants(matching: .any)["onboarding.ready.pendingReview"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["onboarding.ready.time"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["onboarding.ready.capture"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["onboarding.ready.reminders"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["onboarding.ready.health"].waitForExistence(timeout: 5))
@@ -2858,7 +2961,7 @@ final class ChronicleUITests: XCTestCase {
         ))
 
         clickElement(app.buttons["onboarding.finish"], in: app)
-        XCTAssertTrue(app.descendants(matching: .any)["dashboard.section.pendingReview"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["time.page"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["onboarding.next.value"].waitForExistence(timeout: 1.5))
 
         app.activate()
@@ -2902,8 +3005,8 @@ final class ChronicleUITests: XCTestCase {
             headerChinese: "Chronicle 已就绪",
             statusEnglish: "Ready",
             statusChinese: "已就绪",
-            primaryEnglish: "Open Pending Review",
-            primaryChinese: "打开待复盘",
+            primaryEnglish: "Open Time Overview",
+            primaryChinese: "打开时间概览",
             verifiesPendingLoginItem: true
         )
         try assertGeneralLoginItemApprovalFixture()
@@ -2928,18 +3031,18 @@ final class ChronicleUITests: XCTestCase {
             app.descendants(matching: .any)["onboarding.page.ready"]
                 .waitForExistence(timeout: 5)
         )
-        XCTAssertFalse(app.descendants(matching: .any)["dashboard.section.pendingReview"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["time.page"].exists)
 
         let finish = app.buttons["onboarding.finish"]
         XCTAssertTrue(finish.waitForExistence(timeout: 5))
         XCTAssertEqual(
             finish.label,
-            surfaceLabel(english: "Open Pending Review", simplifiedChinese: "打开待复盘")
+            surfaceLabel(english: "Open Time Overview", simplifiedChinese: "打开时间概览")
         )
 
         clickElement(finish, in: app)
         XCTAssertTrue(
-            app.descendants(matching: .any)["dashboard.section.pendingReview"]
+            app.descendants(matching: .any)["time.page"]
                 .waitForExistence(timeout: 5)
         )
         app.terminate()
@@ -3016,7 +3119,7 @@ final class ChronicleUITests: XCTestCase {
 
         clickElement(finish, in: app)
         XCTAssertTrue(
-            app.descendants(matching: .any)["dashboard.section.pendingReview"]
+            app.descendants(matching: .any)["time.page"]
                 .waitForExistence(timeout: 5)
         )
         app.terminate()
@@ -3118,7 +3221,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(finishButton.waitForExistence(timeout: 5))
         XCTAssertEqual(finishButton.label, finishLabel)
         clickElement(finishButton, in: onboardingApp)
-        XCTAssertTrue(onboardingApp.descendants(matching: .any)["dashboard.section.pendingReview"].waitForExistence(timeout: 5))
+        XCTAssertTrue(onboardingApp.descendants(matching: .any)["time.page"].waitForExistence(timeout: 5))
         onboardingApp.terminate()
         XCTAssertTrue(onboardingApp.wait(for: .notRunning, timeout: 5))
 
@@ -3604,10 +3707,7 @@ final class ChronicleUITests: XCTestCase {
         clickElement(element, in: app)
         ensureForeground(app)
         app.typeKey("a", modifierFlags: .command)
-        // A real paste delivers the same native edit event as a user action,
-        // while avoiding both XCUI bulk-injection binding gaps and active input
-        // methods interpreting ASCII key sequences as candidate text.
-        pasteFocusedText(text, app: app)
+        enterFocusedText(text, app: app)
         let settled = waitUntil(timeout: 5) {
             String(describing: element.value ?? "") == text
         }
@@ -3618,47 +3718,10 @@ final class ChronicleUITests: XCTestCase {
         )
     }
 
-    private func pasteFocusedText(_ text: String, app: XCUIApplication) {
-        let pasteboard = NSPasteboard.general
-        let snapshotChangeCount = pasteboard.changeCount
-        guard let previousItems = copyPasteboardItems(pasteboard.pasteboardItems ?? []) else {
-            XCTFail("Could not snapshot the general pasteboard before text entry.")
-            return
-        }
-        guard pasteboard.changeCount == snapshotChangeCount else {
-            XCTFail("The general pasteboard changed while it was being snapshotted; refusing to overwrite it.")
-            return
-        }
-        let stagedItem = NSPasteboardItem()
-        guard stagedItem.setString(text, forType: .string) else {
-            XCTFail("Could not stage text for native text entry.")
-            return
-        }
-
-        let ownedChangeCount = pasteboard.clearContents()
-        defer {
-            // Do not overwrite clipboard content published by another process
-            // while the paste was in flight. Otherwise restore the deep copy.
-            if pasteboard.changeCount == ownedChangeCount {
-                _ = pasteboard.clearContents()
-                if !previousItems.isEmpty {
-                    XCTAssertTrue(
-                        pasteboard.writeObjects(previousItems.map { $0 as NSPasteboardWriting }),
-                        "Could not restore the general pasteboard after text entry."
-                    )
-                }
-            }
-        }
-
-        guard pasteboard.writeObjects([stagedItem]),
-              pasteboard.changeCount == ownedChangeCount else {
-            XCTFail("The general pasteboard changed while staging text for native text entry.")
-            return
-        }
-
+    // Exercise the responder chain without touching a developer's general pasteboard.
+    private func enterFocusedText(_ text: String, app: XCUIApplication) {
         ensureForeground(app)
-        app.typeKey("v", modifierFlags: .command)
-        ensureForeground(app)
+        app.typeText(text)
         app.typeKey(.tab, modifierFlags: [])
     }
 
@@ -3683,24 +3746,6 @@ final class ChronicleUITests: XCTestCase {
         [element.label, element.value as? String]
             .compactMap { $0 }
             .joined(separator: " ")
-    }
-
-    private func copyPasteboardItems(_ sourceItems: [NSPasteboardItem]) -> [NSPasteboardItem]? {
-        var copies: [NSPasteboardItem] = []
-        copies.reserveCapacity(sourceItems.count)
-
-        for sourceItem in sourceItems {
-            let copy = NSPasteboardItem()
-            for type in sourceItem.types {
-                guard let data = sourceItem.data(forType: type),
-                      copy.setData(data, forType: type) else {
-                    return nil
-                }
-            }
-            copies.append(copy)
-        }
-
-        return copies
     }
 
     private func waitForSQLiteCount(

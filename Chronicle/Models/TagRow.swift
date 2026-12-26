@@ -7,7 +7,7 @@
 
 import Foundation
 
-struct TagRow: Identifiable {
+nonisolated struct TagRow: Identifiable, Sendable {
     let id: Int64
     let name: String
     let color: String?

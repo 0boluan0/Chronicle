@@ -2912,6 +2912,33 @@ final class ChronicleTests: XCTestCase {
         XCTAssertEqual(rows.map(\.endTime), [9_760, 9_820])
     }
 
+    func testUnattendedRecorderDoesNotRebuildAnUnreadReviewHistory() throws {
+        let db = makeTestDatabase("unattended-recorder")
+        let projection = WorkBlockProjectionService.makeTestInstance(database: db)
+        let reader = UUID()
+        let unwanted = expectation(forNotification: WorkBlockProjectionService.didRefreshNotification, object: nil)
+        unwanted.isInverted = true
+        projection.start()
+        defer { projection.stop() }
+        NotificationCenter.default.post(name: ActivityTracker.didRecordSessionNotification, object: nil)
+        wait(for: [unwanted], timeout: 1.25)
+
+        // Subscribers still get the persisted review projection after each recording.
+        let expected = expectation(forNotification: WorkBlockProjectionService.didRefreshNotification, object: nil)
+        projection.setLiveReader(reader, active: true)
+        NotificationCenter.default.post(name: ActivityTracker.didRecordSessionNotification, object: nil)
+        wait(for: [expected], timeout: 5)
+        projection.setLiveReader(reader, active: false)
+
+        // An explicit review or export always requests a fresh projection, even when hidden.
+        let refreshed = expectation(description: "explicit read")
+        projection.refreshNow { result in
+            if case .failure(let error) = result { XCTFail("Projection failed: \(error)") }
+            refreshed.fulfill()
+        }
+        wait(for: [refreshed], timeout: 5)
+    }
+
     func testWorkBlockProjectionStopInvalidatesDelayedPipeline() {
         let openStarted = expectation(description: "projection database open started")
         let releaseOpen = DispatchSemaphore(value: 0)
@@ -11730,11 +11757,12 @@ final class ChronicleTests: XCTestCase {
         XCTAssertTrue(reloaded.trackingPaused)
     }
 
-    func testDashboardDefaultsToPendingReviewForFirstUse() {
-        XCTAssertEqual(DashboardView.Section.defaultSelection, .pendingReview)
-        XCTAssertEqual(DashboardView.Section.allCases.first, .pendingReview)
+    func testDashboardOpensTimeBeforeOptionalReview() {
+        XCTAssertEqual(DashboardView.Section.defaultSelection.rawValue, "time")
+        XCTAssertEqual(DashboardView.Section.allCases.first?.rawValue, "time")
         XCTAssertEqual(DashboardView.Section.validated(rawValue: "reports"), .integrations)
-        XCTAssertEqual(DashboardView.Section.validated(rawValue: "unknown"), .pendingReview)
+        XCTAssertEqual(DashboardView.Section.validated(rawValue: "unknown").rawValue, "time")
+        XCTAssertEqual(DashboardView.Section.validated(rawValue: "overview"), .pendingReview)
 
         XCTAssertEqual(
             OnboardingStepProgressState.resolve(isCurrent: true, hasBeenVisited: true),

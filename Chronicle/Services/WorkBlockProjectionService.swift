@@ -31,12 +31,16 @@ struct WorkBlockProjectionRefreshResult {
 
 @MainActor
 final class WorkBlockProjectionService {
-    static let shared = WorkBlockProjectionService(database: .shared)
+    static let shared = WorkBlockProjectionService(database: .shared) {
+        AppState.shared.isPopoverShown || AppState.shared.dailyReviewReminderEnabled
+    }
     nonisolated static let didRefreshNotification = Notification.Name("ChronicleWorkBlocksDidRefresh")
     nonisolated static let completedCutoffUserInfoKey = "completedCutoff"
     nonisolated static let completedRevisionUserInfoKey = "completedRevision"
 
     private let database: DatabaseService
+    private let needsBackgroundProjection: () -> Bool
+    private var liveReaders = Set<UUID>()
     private var activityObserver: NSObjectProtocol?
     private var refreshWorkItem: DispatchWorkItem?
     private var isRefreshing = false
@@ -48,8 +52,20 @@ final class WorkBlockProjectionService {
     private var queuedRefreshCutoff: Int64?
     private var queuedRefreshCompletions: [((Result<WorkBlockProjectionRefreshResult, Error>) -> Void)] = []
 
-    private init(database: DatabaseService) {
+    private init(database: DatabaseService, needsBackgroundProjection: @escaping () -> Bool = { false }) {
         self.database = database
+        self.needsBackgroundProjection = needsBackgroundProjection
+    }
+
+    // A projection replaces *all* unreviewed work blocks. Do not rebuild months of
+    // drafts on each checkpoint for someone who only uses the time overview.
+    // Consumers prepare their initial snapshot using the existing read barrier.
+    func setLiveReader(_ reader: UUID, active: Bool) {
+        if active { liveReaders.insert(reader) } else { liveReaders.remove(reader) }
+    }
+
+    private var hasAutomaticConsumer: Bool {
+        !liveReaders.isEmpty || needsBackgroundProjection()
     }
 
     #if DEBUG
@@ -68,10 +84,11 @@ final class WorkBlockProjectionService {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.scheduleRefresh()
+                guard let self, self.hasAutomaticConsumer else { return }
+                self.scheduleRefresh()
             }
         }
-        scheduleRefresh(delay: 0)
+        if hasAutomaticConsumer { scheduleRefresh(delay: 0) }
     }
 
     func stop() {
@@ -95,12 +112,14 @@ final class WorkBlockProjectionService {
         }
     }
 
-    func scheduleRefresh(delay: TimeInterval = 1) {
+    private func scheduleRefresh(delay: TimeInterval = 1) {
         guard acceptsRefreshes else { return }
         refreshWorkItem?.cancel()
         let workItem = DispatchWorkItem { [weak self] in
-            self?.refreshWorkItem = nil
-            self?.refreshNow()
+            guard let self else { return }
+            self.refreshWorkItem = nil
+            guard self.hasAutomaticConsumer else { return }
+            self.refreshNow()
         }
         refreshWorkItem = workItem
         DispatchQueue.main.asyncAfter(deadline: .now() + max(0, delay), execute: workItem)
@@ -224,19 +243,24 @@ final class WorkBlockProjectionService {
                                         case .failure(let error):
                                             self.finish(.failure(error), token: token)
                                         case .success(let boundaries):
-                                            let drafts = WorkBlockBuilder.build(
-                                                activities: activities,
-                                                tags: tags,
-                                                rangeStart: rangeStart,
-                                                rangeEnd: rangeEnd,
-                                                hardSplitBoundaries: boundaries
-                                            )
-                                            self.replace(
-                                                drafts: drafts,
-                                                rangeStart: rangeStart,
-                                                rangeEnd: rangeEnd,
-                                                token: token
-                                            )
+                                            DispatchQueue.global(qos: .userInitiated).async {
+                                                let drafts = WorkBlockBuilder.build(
+                                                    activities: activities,
+                                                    tags: tags,
+                                                    rangeStart: rangeStart,
+                                                    rangeEnd: rangeEnd,
+                                                    hardSplitBoundaries: boundaries
+                                                )
+                                                DispatchQueue.main.async {
+                                                    guard self.activeRefreshToken == token else { return }
+                                                    self.replace(
+                                                        drafts: drafts,
+                                                        rangeStart: rangeStart,
+                                                        rangeEnd: rangeEnd,
+                                                        token: token
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }

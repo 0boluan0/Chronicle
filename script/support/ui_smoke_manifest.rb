@@ -350,7 +350,7 @@ module ChronicleUISmokeManifest
       "context[\"attempt\"] as? Int",
       "context[\"portableRecoveryOffered\"] as? Bool",
       "diagnosticsText.contains(forbiddenValue)",
-      "pasteFocusedText(\"correct horse battery staple\", app: recoveryApp)",
+      "enterFocusedText(\"correct horse battery staple\", app: recoveryApp)",
       "startupRecovery.inspectPortableArchive",
       "retryRemainedBlocked",
       "recoveryApp.state == .notRunning"

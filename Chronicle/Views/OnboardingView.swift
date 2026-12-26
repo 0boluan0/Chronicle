@@ -647,11 +647,13 @@ struct OnboardingView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                StatusPill(
-                    L(appState.windowTitlePrivacyMode.titleKey),
-                    systemImage: windowTitleStorageIconName,
-                    tone: windowTitleStorageTone
-                )
+                Picker("preferences.window_titles.privacy_mode", selection: $appState.windowTitlePrivacyMode) {
+                    ForEach(WindowTitlePrivacyMode.allCases) { mode in
+                        Text(LocalizedStringKey(mode.titleKey)).tag(mode)
+                    }
+                }
+                .labelsHidden().fixedSize()
+                .accessibilityIdentifier("onboarding.windowTitleMode")
             }
         }
         .accessibilityIdentifier("onboarding.privacy.storageMode")
@@ -754,8 +756,8 @@ struct OnboardingView: View {
                 readyCard(
                     titleKey: "onboarding.v2.ready.review.title",
                     detailKey: "onboarding.v2.ready.review.detail",
-                    systemImage: "tray.full",
-                    id: "onboarding.ready.pendingReview"
+                    systemImage: "chart.bar",
+                    id: "onboarding.ready.time"
                 )
                 readyCard(
                     titleKey: "onboarding.v2.ready.capture.title",
@@ -1149,7 +1151,7 @@ struct OnboardingView: View {
             TelemetryService.shared.increment("onboarding_completed")
         }
         onClose()
-        AppWindowRouter.shared.openDashboard(destination: .pendingReview)
+        AppWindowRouter.shared.openDashboard(destination: .time)
     }
 
     private func useRecommendedDefaultsAndReviewReadiness() {

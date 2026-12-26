@@ -5,7 +5,7 @@
 
 import Foundation
 
-enum WorkBlockBuilder {
+nonisolated enum WorkBlockBuilder {
     static let algorithmVersion = "work-blocks-v1"
     static let defaultMergeGapSeconds: Int64 = 2 * 60
 
@@ -119,7 +119,7 @@ enum WorkBlockBuilder {
 }
 
 private extension WorkBlockBuilder {
-    struct Seed {
+    nonisolated struct Seed {
         let activityID: Int64?
         let start: Int64
         let end: Int64
@@ -147,7 +147,7 @@ private extension WorkBlockBuilder {
         }
     }
 
-    struct Accumulator {
+    nonisolated struct Accumulator {
         let start: Int64
         var end: Int64
         var lastBundleID: String?

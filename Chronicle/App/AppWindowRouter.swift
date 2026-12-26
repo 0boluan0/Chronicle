@@ -139,6 +139,7 @@ final class AppActivationCoordinator {
 }
 
 enum DashboardNavigationDestination {
+    case time
     case pendingReview
     case timeline
     case notes
@@ -162,6 +163,8 @@ enum DashboardNavigationDestination {
 
     var persistedSectionRawValue: String {
         switch self {
+        case .time:
+            return "time"
         case .pendingReview:
             return "overview"
         case .timeline:

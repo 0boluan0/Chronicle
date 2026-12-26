@@ -80,6 +80,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         AppRuntime.isRunningUnitTests
     }
 
+    // All windows, including setup and recovery, are explicitly routed after
+    // the startup election. A login item should stay in the menu bar.
+    func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { false }
+
     func applicationWillFinishLaunching(_ notification: Notification) {
         guard AppRuntime.enforcesSingleApplicationInstance,
               let bundleIdentifier = Bundle.main.bundleIdentifier else {
@@ -481,7 +485,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         trackingStatusMenuItem.target = self
         trackingStatusMenuItem.isEnabled = captureRuntimeState == .captureSaveFailed
         trackingStatusMenuItem.image = trackingStatusMenuImage
-        let dashboardItem = NSMenuItem(title: L("menu.open_dashboard"), action: #selector(openDashboard), keyEquivalent: "r")
+        let dashboardItem = NSMenuItem(title: L("time.open"), action: #selector(openDashboard), keyEquivalent: "0")
         dashboardItem.target = self
         let quickMarkerItem = NSMenuItem(title: L("menu.quick_marker"), action: #selector(openQuickMarker), keyEquivalent: "")
         quickMarkerItem.target = self
@@ -635,7 +639,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func updateLocalizedStrings() {
         updateTrackingStatusMenuItem()
-        dashboardItem?.title = L("menu.open_dashboard")
+        dashboardItem?.title = L("time.open")
         quickMarkerItem?.title = L("menu.quick_marker")
         manualWorkItem?.title = L("menu.manual_work")
         integrationsItem?.title = L("menu.open_integrations")
@@ -702,7 +706,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func updateStatusMenuItemImages() {
-        dashboardItem?.image = menuImage(systemSymbolName: "tray.full", accessibilityKey: "menu.open_dashboard")
+        dashboardItem?.image = menuImage(systemSymbolName: "chart.bar.fill", accessibilityKey: "time.open")
         quickMarkerItem?.image = menuImage(systemSymbolName: "square.and.pencil", accessibilityKey: "menu.quick_marker")
         manualWorkItem?.image = menuImage(systemSymbolName: "plus.rectangle.on.rectangle", accessibilityKey: "menu.manual_work")
         integrationsItem?.image = menuImage(systemSymbolName: "square.and.arrow.up", accessibilityKey: "menu.open_integrations")
@@ -1125,7 +1129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     @objc private func openDashboard() {
         TelemetryService.shared.increment("dashboard_opened")
-        AppWindowRouter.shared.open(.dashboard)
+        AppWindowRouter.shared.openDashboard(destination: .time)
     }
 
     @objc private func openQuickMarker() {

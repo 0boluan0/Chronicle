@@ -42,6 +42,7 @@ nonisolated enum DashboardDepartureGate {
 
 struct DashboardView: View {
     enum Section: String, Identifiable {
+        case time
         case pendingReview = "overview"
         case timeline
         case notes = "markers"
@@ -55,6 +56,7 @@ struct DashboardView: View {
 
         var accessibilityIdentifier: String {
             switch self {
+            case .time: return "time"
             case .pendingReview: return "pendingReview"
             case .timeline: return "timeline"
             case .notes: return "notes"
@@ -72,6 +74,7 @@ struct DashboardView: View {
 
         var titleStringKey: String {
             switch self {
+            case .time: return "time.title"
             case .pendingReview: return "dashboard.pending_review"
             case .timeline: return "dashboard.timeline"
             case .notes: return "dashboard.notes"
@@ -85,6 +88,7 @@ struct DashboardView: View {
 
         var systemImage: String {
             switch self {
+            case .time: return "chart.bar.fill"
             case .pendingReview: return "tray.full"
             case .timeline: return "clock"
             case .notes: return "note.text"
@@ -98,6 +102,7 @@ struct DashboardView: View {
 
         var subtitleStringKey: String {
             switch self {
+            case .time: return "time.sidebar"
             case .pendingReview: return "dashboard.sidebar.pending_review"
             case .timeline: return "dashboard.sidebar.timeline"
             case .notes: return "dashboard.sidebar.notes"
@@ -110,7 +115,7 @@ struct DashboardView: View {
         }
 
         static var allCases: [Section] {
-            var sections: [Section] = [.pendingReview, .timeline, .notes, .insights, .integrations]
+            var sections: [Section] = [.time, .pendingReview, .timeline, .notes, .insights, .integrations]
 #if DEBUG
             if DeveloperDiagnostics.showNavigationItems {
                 sections.append(.debug)
@@ -119,7 +124,7 @@ struct DashboardView: View {
             return sections
         }
 
-        static let defaultSelection: Section = .pendingReview
+        static let defaultSelection: Section = .time
 
         static func validated(rawValue: String) -> Section {
             let candidate = Section(rawValue: rawValue) ?? defaultSelection
@@ -316,7 +321,14 @@ struct DashboardView: View {
                 }
             )
         }
+        .onChange(of: selectedSection, initial: true) { _, section in
+            WorkBlockProjectionService.shared.setLiveReader(
+                navigationRegistrationID,
+                active: [.pendingReview, .timeline, .insights, .notes].contains(section)
+            )
+        }
         .onDisappear {
+            WorkBlockProjectionService.shared.setLiveReader(navigationRegistrationID, active: false)
             DashboardNavigationRequestCenter.shared.unregister(id: navigationRegistrationID)
         }
         .confirmationDialog(
@@ -678,7 +690,7 @@ struct DashboardView: View {
             return notesDepartureProtection
         case .integrations:
             return integrationsDepartureProtection
-        case .timeline, .insights:
+        case .time, .timeline, .insights:
             return .clean
 #if DEBUG
         case .debug:
@@ -698,7 +710,7 @@ struct DashboardView: View {
         case .integrations:
             integrationsDepartureProtection = .clean
             integrationsEditSessionGeneration &+= 1
-        case .timeline, .insights:
+        case .time, .timeline, .insights:
             break
 #if DEBUG
         case .debug:
@@ -716,7 +728,7 @@ struct DashboardView: View {
             notesDepartureProtection = .clean
         case .integrations:
             integrationsDepartureProtection = .clean
-        case .timeline, .insights:
+        case .time, .timeline, .insights:
             break
 #if DEBUG
         case .debug:
@@ -826,6 +838,8 @@ struct DashboardView: View {
     @ViewBuilder
     private var contentView: some View {
         switch selectedSection {
+        case .time:
+            TimeOverviewView()
         case .pendingReview:
             PendingReviewView { protection in
                 guard selectedSection == .pendingReview else { return }

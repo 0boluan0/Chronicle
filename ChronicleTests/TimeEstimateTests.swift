@@ -175,3 +175,25 @@ extension TimeEstimateTests {
         XCTAssertTrue(empty.buckets(by: .day, calendar: calendar).allSatisfy { $0.observed == 0 })
     }
 }
+
+extension TimeEstimateTests {
+    @MainActor
+    func testReportContainsTimeAndSubjectsButOmitsPrivateEvidence() {
+        let time = TimeEstimate.calculate(activities: [
+            row(1, 0, 3_600, "Safari", "ST447 - lecture - PRIVATE WINDOW"),
+            row(2, 3_600, 3_615, "Mail", "PRIVATE SUBJECT"),
+            row(3, 3_615, 3_700, "Safari", "https://hidden.example/PRIVATE"),
+            row(4, 3_700, 3_760, "PersonalApp", "PRIVATE WINDOW", tag: 3)
+        ], tags: [TagRow(id: 3, name: "Project / Atlas\n- Injected heading", color: nil)],
+           start: 0, end: 86_400)
+        let report = TimeText.report(time, dateLabel: "Selected week", mode: .week)
+        XCTAssertTrue(report.contains("Selected week"))
+        XCTAssertTrue(report.contains("ST447"))
+        XCTAssertTrue(report.contains("1h 00m"))
+        XCTAssertFalse(report.contains("PRIVATE"))
+        XCTAssertFalse(report.contains("hidden.example"))
+        XCTAssertFalse(report.contains("\n- Injected heading"))
+        XCTAssertFalse(report.contains("PersonalApp"))
+        XCTAssertNotEqual(TimeText.duration(15), TimeText.duration(0))
+    }
+}

@@ -59,20 +59,22 @@ struct AppWindowRouterCommands: Commands {
     }
 
     var body: some Commands {
-        if appState != nil {
-            AppWindowRouter.shared.registerSceneHandlers(
-                openScene: { id in
-                    openWindow(id: id)
-                },
-                dismissScene: { id in
-                    dismissWindow(id: id)
-                }
-            )
-        }
+        // Command actions exist before the encrypted archive is ready. Register the
+        // presentation handles now so initial routing cannot race the AppKit fallback.
+        // All actions that read defaults or use the archive remain gated below.
+        let _ = AppWindowRouter.shared.registerSceneHandlers(
+            openScene: { id in openWindow(id: id) },
+            dismissScene: { id in dismissWindow(id: id) }
+        )
 
         return CommandMenu("Chronicle") {
             Group {
-                Button(title("menu.open_dashboard", fallback: "Open Dashboard")) {
+                Button(title("time.open", fallback: "Open Time Overview")) {
+                    AppWindowRouter.shared.openDashboard(destination: .time)
+                }
+                .keyboardShortcut("0", modifiers: [.command])
+
+                Button(title("menu.open_dashboard", fallback: "Open Pending Review")) {
                     TelemetryService.shared.increment("dashboard_opened")
                     AppWindowRouter.shared.openDashboard()
                 }
@@ -154,6 +156,7 @@ private struct SceneWindowConfiguration {
     let titleKey: String?
     let autosaveName: String?
     let minSize: CGSize?
+    let initialSize: CGSize
     let resizable: Bool
     let restorable: Bool
 }
@@ -202,8 +205,12 @@ private struct WindowConfigurationBridge: NSViewRepresentable {
             }
             window.isRestorable = configuration.restorable
             if let autosaveName = configuration.autosaveName,
-               coordinator.shouldRestoreFrame(for: autosaveName) {
-                _ = window.setFrameUsingName(autosaveName)
+               coordinator.shouldRestoreFrame(for: autosaveName),
+               !window.setFrameUsingName(autosaveName) {
+                // The protected startup placeholder can have a zero ideal size. Use
+                // the scene's intended size when no frame was saved by the user.
+                window.setContentSize(configuration.initialSize)
+                window.center()
             }
         }
     }
@@ -223,6 +230,7 @@ struct DashboardWindowSceneRoot: View {
                             titleKey: nil,
                             autosaveName: "ChronicleDashboardWindow",
                             minSize: AppWindowMetrics.dashboardMinimum,
+                            initialSize: AppWindowMetrics.dashboardDefault,
                             resizable: true,
                             restorable: true
                         )
@@ -242,6 +250,7 @@ struct PreferencesWindowSceneRoot: View {
                             titleKey: "preferences.title",
                             autosaveName: "ChroniclePreferencesWindow",
                             minSize: AppWindowMetrics.preferencesMinimum,
+                            initialSize: AppWindowMetrics.preferencesDefault,
                             resizable: true,
                             restorable: true
                         )
@@ -269,6 +278,7 @@ struct WelcomeWindowSceneRoot: View {
                         titleKey: "onboarding.title",
                         autosaveName: "ChronicleOnboardingWindow",
                         minSize: AppWindowMetrics.welcomeMinimum,
+                        initialSize: AppWindowMetrics.welcomeDefault,
                         resizable: true,
                         restorable: false
                     )

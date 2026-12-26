@@ -236,7 +236,7 @@ mutated = script.sub(
 abort "runtime manifest mutation did not change the script" if mutated == script
 mutated_plan = ChronicleUISmokeManifest.release_plan(mutated)
 abort "a commented runtime journey was still counted as active" if mutated_plan.fetch(:surfaces).include?(journey)
-abort "commented runtime journey did not reduce active surfaces" unless mutated_plan.fetch(:surfaces).length == 22
+abort "commented runtime journey did not reduce active surfaces" unless mutated_plan.fetch(:surfaces).length == plan.fetch(:surfaces).length - 1
 
 ChronicleUISmokeManifest::REQUIRED_BILINGUAL_COMMANDS.each do |command|
   abort "required bilingual command is not uniquely active: #{command}" unless \

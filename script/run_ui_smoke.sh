@@ -24,6 +24,7 @@ PUBLIC_TESTS_ZH_HANS=(
 )
 
 SURFACE_TESTS=(
+  "ChronicleUITests/ChronicleUITests/testTimeOverviewSmoke"
   "ChronicleUITests/ChronicleUITests/testTagsPreferencesClassificationSurfaceSmoke"
   "ChronicleUITests/ChronicleUITests/testTagWizardReviewSurfaceSmoke"
   "ChronicleUITests/ChronicleUITests/testAppMappingsReviewWorkspaceSmoke"
@@ -301,7 +302,7 @@ cleanup_on_exit() {
 }
 
 usage() {
-  echo "usage: $0 [all|public|full|surface|en|zh-Hans]" >&2
+  echo "usage: $0 [all|public|full|full-en|full-zh-Hans|surface|overview|en|zh-Hans]" >&2
   echo "env: UI_SMOKE_TIMEOUT_SECONDS=<seconds> (default: 1800, 0 disables)" >&2
   echo "env: UI_SMOKE_CLONED_SOURCE_PACKAGES_DIR=<path> (optional verified SwiftPM cache)" >&2
 }
@@ -319,6 +320,12 @@ selected_result_bundles() {
   case "$LANGUAGE" in
     all|public)
       printf '%s\n' "${RESULTS_DIR}/public-en.xcresult" "${RESULTS_DIR}/public-zh-Hans.xcresult"
+      ;;
+    full-en|full-zh-Hans)
+      printf '%s\n' "${RESULTS_DIR}/${LANGUAGE}.xcresult"
+      ;;
+    overview)
+      printf '%s\n' "${RESULTS_DIR}/overview-en.xcresult" "${RESULTS_DIR}/overview-zh-Hans.xcresult"
       ;;
     full)
       printf '%s\n' "${RESULTS_DIR}/full-en.xcresult" "${RESULTS_DIR}/full-zh-Hans.xcresult"
@@ -658,7 +665,7 @@ run_case() {
 
 main() {
   case "$LANGUAGE" in
-    all|public|full|surface|en|zh-Hans)
+    all|public|full|full-en|full-zh-Hans|surface|overview|en|zh-Hans)
       ;;
     *)
       usage
@@ -676,6 +683,16 @@ main() {
     all|public)
       run_case en public "${PUBLIC_TESTS_EN[@]}"
       run_case zh-Hans public "${PUBLIC_TESTS_ZH_HANS[@]}"
+      ;;
+    full-en)
+      run_case "en" full "${PUBLIC_TESTS_EN[@]}" "${SURFACE_TESTS[@]}"
+      ;;
+    full-zh-Hans)
+      run_case "zh-Hans" full "${PUBLIC_TESTS_ZH_HANS[@]}" "${SURFACE_TESTS[@]}"
+      ;;
+    overview)
+      run_case en overview "ChronicleUITests/ChronicleUITests/testTimeOverviewSmoke"
+      run_case zh-Hans overview "ChronicleUITests/ChronicleUITests/testTimeOverviewSmoke"
       ;;
     full)
       run_case en full "${PUBLIC_TESTS_EN[@]}" "${SURFACE_TESTS[@]}"

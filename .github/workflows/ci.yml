@@ -7,12 +7,12 @@ on:
   workflow_dispatch:
     inputs:
       run_ui_smoke:
-        description: "Run self-hosted UI smoke tests"
+        description: "Run UI tests on fresh GitHub-hosted Macs"
         required: false
         type: boolean
         default: false
       ui_smoke_scope:
-        description: "UI smoke scope for self-hosted runs"
+        description: "UI smoke scope"
         required: false
         type: choice
         default: all
@@ -20,6 +20,7 @@ on:
           - all
           - full
           - surface
+          - overview
           - en
           - zh-Hans
 
@@ -28,6 +29,7 @@ permissions:
 
 jobs:
   build-and-unit-tests:
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.run_ui_smoke }}
     runs-on: macos-26
     env:
       CHRONICLE_UNIT_TEST_MODE: "1"
@@ -141,13 +143,17 @@ jobs:
           done
 
   ui-smoke:
-    # Never execute untrusted pull-request or arbitrary push code on the persistent Mac runner.
-    # Release tags have their own gated smoke job; this CI path is explicit manual dispatch from main only.
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.run_ui_smoke }}
-    runs-on: [self-hosted, macOS, chronicle-ui]
-    timeout-minutes: 70
+    # Isolated, disposable desktops keep mouse and keyboard events off the developer's Mac.
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_ui_smoke }}
+    runs-on: macos-26
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        plan: ${{ fromJSON(inputs.ui_smoke_scope == 'full' && '["full-en","full-zh-Hans"]' || '["selected"]') }}
     env:
-      UI_SMOKE_SCOPE: ${{ github.event_name == 'workflow_dispatch' && inputs.ui_smoke_scope || 'all' }}
+      UI_SMOKE_SCOPE: ${{ matrix.plan == 'selected' && inputs.ui_smoke_scope || matrix.plan }}
+      UI_SMOKE_TIMEOUT_SECONDS: "3600"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -157,7 +163,13 @@ jobs:
       - name: Set up Xcode
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
         with:
-          xcode-version: latest-stable
+          xcode-version: "26.2"
+
+      - name: Prepare the disposable runner for UI testing
+        run: |
+          if automationmodetool | grep -q '^This device requires user authentication'; then
+            sudo -n automationmodetool enable-automationmode-without-authentication
+          fi
 
       - name: Run UI Smoke
         id: ui_smoke
@@ -174,8 +186,11 @@ jobs:
             all|public)
               paths=(build/ui-smoke-results/public-en.xcresult build/ui-smoke-results/public-zh-Hans.xcresult)
               ;;
-            full)
-              paths=(build/ui-smoke-results/full-en.xcresult build/ui-smoke-results/full-zh-Hans.xcresult)
+            full-en|full-zh-Hans)
+              paths=("build/ui-smoke-results/$UI_SMOKE_SCOPE.xcresult")
+              ;;
+            overview)
+              paths=(build/ui-smoke-results/overview-en.xcresult build/ui-smoke-results/overview-zh-Hans.xcresult)
               ;;
             surface)
               paths=(build/ui-smoke-results/surface-en.xcresult build/ui-smoke-results/surface-zh-Hans.xcresult)

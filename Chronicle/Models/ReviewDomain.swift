@@ -20,14 +20,14 @@ enum WorkBlockTagOverrideMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-struct WorkBlockEvidenceInput: Equatable {
+nonisolated struct WorkBlockEvidenceInput: Equatable, Sendable {
     let activityId: Int64?
     let contributionStart: Int64
     let contributionEnd: Int64
     let ordinal: Int
 }
 
-struct InferredWorkBlockDraft: Equatable {
+nonisolated struct InferredWorkBlockDraft: Equatable, Sendable {
     let startTime: Int64
     let endTime: Int64
     let source: WorkBlockSource

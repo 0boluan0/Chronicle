@@ -846,8 +846,8 @@ first_day_trust_markers = {
   "compact Quick Capture top reset" => [quick_marker_panel_source, "scrollToComposer(using: proxy)"],
   "Quick Capture reopen signal" => [quick_marker_controller_source, ".chronicleQuickMarkerPanelDidPresent"],
   "Quick Capture reopen autofocus" => [quick_marker_entry_source, "requestAutoFocus()"],
-  "production Quick Capture reopen smoke" => [ui_smoke_source, 'pasteFocusedText("Reopen focus probe"'],
-  "production Quick Capture focus assertion" => [ui_smoke_source, "controllerQuickMarkerField.hasFocus"],
+  "production Quick Capture reopen smoke" => [ui_smoke_source, 'enterFocusedText("Reopen focus probe"'],
+  "production Quick Capture focus assertion" => [ui_smoke_source, "hasKeyboardFocus(controllerQuickMarkerField)"],
   "production Quick Capture scroll reset" => [ui_smoke_source, 'controllerQuickMarkerScroll.scroll(byDeltaX: 0, deltaY: deltaY)'],
   "Quick Capture scroll semantics" => [quick_marker_panel_source, 'accessibilityIdentifier("quickMarker.scroll")'],
   "compact Quick Capture smoke" => [ui_smoke_source, "quickMarkerUsesMinimumSize: true"],
@@ -1065,7 +1065,7 @@ production_activation_body = extract_swift_function.call(
 unless production_activation_body.include?("ingestForegroundObservations(")
   abort "The NSWorkspace activation path must share the deterministic foreground-observation ingest."
 end
-pause_guard_offset = production_activation_body.index("guard !appState.trackingPaused else { return }")
+pause_guard_offset = production_activation_body.index("guard canObserveDesktop, !appState.trackingPaused else { return }")
 window_title_offset = production_activation_body.index("capturedWindowTitle(bundleId: bundleId)")
 unless pause_guard_offset && window_title_offset && pause_guard_offset < window_title_offset
   abort "Paused tracking must reject an activation before reading any Accessibility window title."
@@ -2514,9 +2514,9 @@ end
 
 unless public_en.length == 1 && public_en.uniq.length == 1 &&
        public_zh.length == 1 && public_zh.uniq.length == 1 &&
-       surfaces.length == 23 && surfaces.uniq.length == 23 &&
-       manifest_tests.length == 25
-  abort "UI release plan must remain 1 English public + 1 Chinese public + 23 unique shared surfaces = 25 unique references."
+       surfaces.length == 24 && surfaces.uniq.length == 24 &&
+       manifest_tests.length == 26
+  abort "UI release plan must remain 1 English public + 1 Chinese public + 24 unique shared surfaces = 26 unique references."
 end
 
 project = File.read("Chronicle.xcodeproj/project.pbxproj")
@@ -2526,10 +2526,10 @@ release_tag = ENV.fetch("RELEASE_TAG", "").strip
 documented_tag = release_tag.empty? ? "v#{versions.fetch(0)}" : release_tag
 release_notes = File.read("docs/releases/#{documented_tag}.md")
 required_inventory_claims = [
-  "The UI manifest contains 25 unique test references.",
-  "Each full-language plan contains 24 tests, for 48 intended executions",
-  "23 shared bilingual surface tests",
-  "`24 + 24` UI smoke suite"
+  "The UI manifest contains 26 unique test references.",
+  "Each full-language plan contains 25 tests, for 50 intended executions",
+  "24 shared bilingual surface tests",
+  "`25 + 25` UI smoke suite"
 ]
 missing_inventory_claims = required_inventory_claims.reject { |claim| release_notes.include?(claim) }
 unless missing_inventory_claims.empty?
@@ -2538,7 +2538,7 @@ end
 
 puts "ok: #{manifest_tests.length} UI smoke test references are defined"
 puts "ok: only #{reviewed_non_release_tests.length} reviewed Debug-only UI tests remain outside the release manifest"
-puts "ok: release notes bind the 25-reference, 24+24 bilingual UI plan"
+puts "ok: release notes bind the 26-reference, 25+25 bilingual UI plan"
 RUBY
 
 section "REC-001 pre-Defaults startup recovery"
@@ -2565,6 +2565,10 @@ test_source = File.read(test_path)
 smoke_script = File.read("script/run_ui_smoke.sh")
 
 required_present_identifiers = {
+  "time overview navigation" => "dashboard.section.time",
+  "time evidence and correction" => "time.correction.save",
+  "time report preview" => "time.report.body",
+  "menu bar time link" => "popover.time",
   "pending review navigation" => "dashboard.section.pendingReview",
   "timeline navigation" => "dashboard.section.timeline",
   "notes navigation" => "dashboard.section.notes",
@@ -2612,7 +2616,7 @@ required_present_identifiers = {
   "general capture settings" => "preferences.general.captureHeader",
   "general privacy status link" => "preferences.general.privacySummary",
   "general open-privacy action" => "preferences.general.openPrivacy",
-  "general quick-capture shortcut" => "preferences.quickCaptureShortcut",
+  "general quick-capture shortcut" => "preferences.quickCaptureShortcut.header",
   "general quick-capture shortcut toggle" => "preferences.quickCaptureShortcut.enabled.toggle",
   "general quick-capture shortcut recorder" => "preferences.quickCaptureShortcut.recorder",
   "general quick-capture shortcut reset" => "preferences.quickCaptureShortcut.restoreDefault",
@@ -2643,7 +2647,7 @@ required_present_identifiers = {
   "onboarding safety privacy" => "onboarding.privacy.safety",
   "onboarding ready page" => "onboarding.page.ready",
   "onboarding menu bar readiness" => "onboarding.ready.menuBar",
-  "onboarding pending review readiness" => "onboarding.ready.pendingReview",
+  "onboarding time overview readiness" => "onboarding.ready.time",
   "onboarding capture readiness" => "onboarding.ready.capture",
   "onboarding reminder readiness" => "onboarding.ready.reminders",
   "onboarding deferred exports" => "onboarding.ready.exportsLater",

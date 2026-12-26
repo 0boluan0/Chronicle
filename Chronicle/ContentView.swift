@@ -102,6 +102,8 @@ struct ContentView: View {
     @ObservedObject private var reportSettings = ReportSettings.shared
     @ObservedObject private var dailyExportState = DailyLogExportAction.state
 
+    @StateObject private var timeLoader = TimeOverviewLoader()
+    @AppStorage("time.includeLikelyReading") private var includeReading = true
     @State private var reviewInbox: ReviewInbox?
     @State private var isLoadingReviewInbox = false
     @State private var reviewInboxError: String?
@@ -136,6 +138,7 @@ struct ContentView: View {
                         }
                     )
                 }
+                timeOverviewButton
                 trackingCard
                 idleSuppressionCard
                 todaySummaryCard
@@ -177,19 +180,29 @@ struct ContentView: View {
                 refreshForPresentationIfNeeded()
             } else {
                 hasLoadedCurrentPopoverPresentation = false
+                timeLoader.clear()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: ActivityTracker.didRecordSessionNotification)) { _ in
+            guard hasLoadedCurrentPopoverPresentation else { return }
             refreshTodaySnapshot()
+            refreshTime()
         }
         .onReceive(NotificationCenter.default.publisher(for: WorkBlockProjectionService.didRefreshNotification)) { notification in
-            guard !isPreparingReviewInbox else { return }
+            guard hasLoadedCurrentPopoverPresentation, !isPreparingReviewInbox else { return }
             loadPersistedReviewInbox(
                 through: WorkBlockProjectionService.completedCutoff(from: notification)
             )
         }
         .onReceive(NotificationCenter.default.publisher(for: .chronicleTaggingSetupDidChange)) { _ in
+            guard hasLoadedCurrentPopoverPresentation else { return }
             refreshTodaySnapshot()
+            refreshTime()
+        }
+        .onChange(of: includeReading) { _, _ in refreshTime() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+            guard hasLoadedCurrentPopoverPresentation else { return }
+            refreshPopoverData()
         }
         .onChange(of: appState.archiveReady) { _, _ in
             refreshPopoverData()
@@ -291,6 +304,32 @@ struct ContentView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("popover.archiveUnavailable")
+    }
+
+    private var timeOverviewButton: some View {
+        Button {
+            AppWindowRouter.shared.openDashboard(destination: .time)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "chart.bar.fill").font(.title3).foregroundStyle(.indigo)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("time.popover").font(.callout).foregroundStyle(.secondary)
+                    if let value = timeLoader.value {
+                        Text(TimeText.duration(value.learning)).font(.title3.bold()).monospacedDigit()
+                    } else {
+                        Text("time.open").fontWeight(.medium)
+                    }
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+            }
+            .padding(12)
+            .background(Color.indigo.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("time.open")
+        .accessibilityIdentifier("popover.time")
     }
 
     private var trackingCard: some View {
@@ -1074,7 +1113,15 @@ struct ContentView: View {
         }
     }
 
+    private func refreshTime() {
+        guard hasLoadedCurrentPopoverPresentation, appState.archiveReady else { timeLoader.clear(); return }
+        let today = DateRangeMode.day.bounds(for: Date())
+        timeLoader.load(start: today.start, end: today.end, includeReading: includeReading, checkpoint: false)
+    }
+
     private func refreshPopoverData() {
+        guard hasLoadedCurrentPopoverPresentation else { return }
+        refreshTime()
         _ = appState.idleSuppressionReasonsSeen()
         refreshReviewInbox(refreshTodayAfterProjection: true)
     }
