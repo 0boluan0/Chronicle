@@ -29,26 +29,29 @@ struct HealthCheckDetailsView: View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.lg) {
             header
 
-            StatusBannerView(status: actionStatus, accessibilityIdentifier: "selfCheck.statusMessage")
+            if let actionStatus {
+                StatusBannerView(status: actionStatus, accessibilityIdentifier: "selfCheck.statusMessage")
+                    .padding(.horizontal, DesignSystem.Spacing.lg)
+            }
 
             Divider()
 
             ScrollView {
                 VStack(alignment: .leading, spacing: DesignSystem.Spacing.lg) {
                     readinessSummarySection
-                    actions
                     issuesSection
-                    supportBriefSection
+                    actions
                     evidenceSection
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, DesignSystem.Spacing.lg)
                 .padding(.bottom, DesignSystem.Spacing.lg)
             }
             .accessibilityIdentifier("selfCheck.scroll")
         }
-        .padding(DesignSystem.Spacing.xl)
+        .padding(.top, DesignSystem.Spacing.lg)
         .frame(
-            minWidth: 420,
+            minWidth: 440,
             idealWidth: 720,
             maxWidth: .infinity,
             minHeight: 480,
@@ -71,19 +74,24 @@ struct HealthCheckDetailsView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 260), spacing: DesignSystem.Spacing.md, alignment: .topLeading)],
-                alignment: .leading,
-                spacing: DesignSystem.Spacing.sm
-            ) {
-                healthHeaderCopy
-                healthHeaderStatus
-                    .frame(maxWidth: .infinity, alignment: .leading)
+        HStack(alignment: .top, spacing: 12) {
+            IconWell(systemImage: readinessIconName, tone: readinessTone)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("self_check.details.title")
+                    .font(DesignSystem.Typography.title)
+                    .foregroundStyle(DesignSystem.Colors.primaryText)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("selfCheck.header.title")
+                Text(subtitleText)
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-
+            .frame(maxWidth: .infinity, alignment: .leading)
             headerCloseButton
         }
+        .padding(.horizontal, DesignSystem.Spacing.lg)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("selfCheck.header")
     }
@@ -113,57 +121,6 @@ struct HealthCheckDetailsView: View {
         .accessibilityIdentifier("selfCheck.headerClose")
     }
 
-    private var healthHeaderCopy: some View {
-        HStack(alignment: .center, spacing: DesignSystem.Spacing.md) {
-            IconWell(
-                systemImage: readinessIconName,
-                tone: readinessTone,
-                accessibilityLabel: nil
-            )
-
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
-                Text(L("self_check.details.title"))
-                    .font(DesignSystem.Typography.title)
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("selfCheck.header.title")
-
-                Text(subtitleText)
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private var healthHeaderStatus: some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
-            StatusPill(readinessStatusText, systemImage: readinessStatusIconName, tone: readinessTone)
-
-            Text(LocalizedStringKey(readinessHeadlineKey))
-                .font(.caption2.weight(.medium))
-                .foregroundColor(DesignSystem.Colors.secondaryText)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("selfCheck.header.headline")
-        }
-        .padding(.horizontal, DesignSystem.Spacing.sm)
-        .padding(.vertical, 7)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .fill(readinessTone.color.opacity(0.07))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .stroke(readinessTone.color.opacity(0.18), lineWidth: 1)
-        )
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("selfCheck.header.status")
-    }
-
     private var subtitleText: String {
         if healthCheckService.isRunning {
             return L("popover.self_check.running")
@@ -185,19 +142,13 @@ struct HealthCheckDetailsView: View {
     }
 
     private var actions: some View {
-        SectionCard(title: "self_check.details.actions") {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 280), spacing: DesignSystem.Spacing.md, alignment: .topLeading)],
-                    alignment: .leading,
-                    spacing: DesignSystem.Spacing.md
-                ) {
-                    checkAndRepairActions
-                    shareEvidenceActions
-                }
-            }
-            .accessibilityIdentifier("selfCheck.actions")
+        SectionCard {
+            checkAndRepairActions
+            Divider()
+            shareEvidenceActions
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("selfCheck.actions")
     }
 
     private var checkAndRepairActions: some View {
@@ -205,7 +156,7 @@ struct HealthCheckDetailsView: View {
             titleKey: "self_check.details.actions_repair_title",
             detailKey: "self_check.details.actions_repair_detail",
             systemImage: "stethoscope",
-            tone: readinessTone,
+            tone: .info,
             accessibilityIdentifier: "selfCheck.actions.repair"
         ) {
             healthActionButtons {
@@ -261,7 +212,8 @@ struct HealthCheckDetailsView: View {
             detailKey: "self_check.details.actions_evidence_detail",
             systemImage: "square.and.arrow.up",
             tone: .info,
-            accessibilityIdentifier: "selfCheck.actions.evidence"
+            accessibilityIdentifier: "selfCheck.actions.evidence",
+            showsCopy: true
         ) {
             healthActionButtons {
                 Button {
@@ -282,15 +234,6 @@ struct HealthCheckDetailsView: View {
                 .disabled(isCreatingFeedbackBundle && !ownsFeedbackBundleCreation)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("selfCheck.actions.createBundle")
-
-                Button {
-                    copySummaryToClipboard()
-                } label: {
-                    healthActionLabel(L("self_check.details.copy"), systemImage: "doc.on.doc")
-                }
-                .buttonStyle(.bordered)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityIdentifier("selfCheck.actions.copy")
             }
         }
     }
@@ -301,20 +244,36 @@ struct HealthCheckDetailsView: View {
         systemImage: String,
         tone: DesignSystem.StatusTone,
         accessibilityIdentifier: String,
+        showsCopy: Bool = false,
         @ViewBuilder content: () -> Content
     ) -> some View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
             HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
                 Image(systemName: systemImage)
-                    .font(.caption.weight(.semibold))
+                    .font(.body.weight(.semibold))
                     .foregroundColor(tone.color)
                     .frame(width: 16, height: 18)
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(titleKey)
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(DesignSystem.Colors.primaryText)
-                        .accessibilityIdentifier("\(accessibilityIdentifier).title")
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(titleKey)
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(DesignSystem.Colors.primaryText)
+                            .accessibilityAddTraits(.isHeader)
+                            .accessibilityIdentifier("\(accessibilityIdentifier).title")
+                        Spacer(minLength: 0)
+                        if showsCopy {
+                            Button {
+                                copySummaryToClipboard()
+                            } label: {
+                                Label("self_check.details.copy", systemImage: "doc.on.doc")
+                            }
+                            .buttonStyle(SubtleButtonStyle())
+                            .foregroundStyle(DesignSystem.Colors.accentSkyBlue)
+                            .fixedSize()
+                            .accessibilityIdentifier("selfCheck.actions.copy")
+                        }
+                    }
 
                     Text(detailKey)
                         .font(DesignSystem.Typography.caption)
@@ -326,28 +285,19 @@ struct HealthCheckDetailsView: View {
 
             content()
         }
-        .padding(DesignSystem.Spacing.md)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .fill(tone.color.opacity(0.07))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .stroke(tone.color.opacity(0.18), lineWidth: 1)
-        )
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(accessibilityIdentifier)
     }
 
     private func healthActionButtons<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        ActionButtonGrid(minimumItemWidth: 136) {
+        ActionButtonGrid(minimumItemWidth: 162) {
             content()
         }
     }
 
     private func healthActionLabel(_ title: String, systemImage: String) -> some View {
-        ActionButtonLabel(title, systemImage: systemImage, minimumScaleFactor: 0.85)
+        ActionButtonLabel(title, systemImage: systemImage, minimumScaleFactor: 0.9, fillsWidth: false)
     }
 
     @ViewBuilder
@@ -362,91 +312,42 @@ struct HealthCheckDetailsView: View {
     }
 
     private func healthProgressActionLabel(_ title: String) -> some View {
-        ProgressActionButtonLabel(title, minimumScaleFactor: 0.85)
+        ProgressActionButtonLabel(title, minimumScaleFactor: 0.9, fillsWidth: false)
     }
 
     private var readinessSummarySection: some View {
-        SectionCard(title: "self_check.details.summary_title") {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 260), spacing: DesignSystem.Spacing.md, alignment: .topLeading)],
-                    alignment: .leading,
-                    spacing: DesignSystem.Spacing.sm
-                ) {
-                    readinessSummaryCopy
-                    StatusPill(readinessStatusText, systemImage: readinessStatusIconName, tone: readinessTone)
-                }
-
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 150), spacing: DesignSystem.Spacing.md)],
-                    alignment: .leading,
-                    spacing: DesignSystem.Spacing.md
-                ) {
-                    readinessMetric(
-                        title: "self_check.details.errors_metric",
-                        value: "\(issueCounts.errors)",
-                        systemImage: "xmark.octagon.fill",
-                        tone: issueCounts.errors > 0 ? .critical : .neutral,
-                        accessibilityIdentifier: "selfCheck.readiness.metric.errors"
-                    )
-                    readinessMetric(
-                        title: "self_check.details.warnings_metric",
-                        value: "\(issueCounts.warnings)",
-                        systemImage: "exclamationmark.triangle.fill",
-                        tone: issueCounts.warnings > 0 ? .warning : .neutral,
-                        accessibilityIdentifier: "selfCheck.readiness.metric.warnings"
-                    )
-                    readinessMetric(
-                        title: "self_check.details.evidence_metric",
-                        value: "\(evidenceItems.count)",
-                        systemImage: "checklist",
-                        tone: evidenceItems.isEmpty ? .neutral : .info,
-                        accessibilityIdentifier: "selfCheck.readiness.metric.evidence"
-                    )
-                }
-
-                Divider()
-
-                readinessNextActionButton
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private var readinessSummaryCopy: some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-            IconWell(
-                systemImage: readinessIconName,
-                tone: readinessTone,
-                accessibilityLabel: L("self_check.details.summary_title")
-            )
-
-            VStack(alignment: .leading, spacing: 4) {
+        SectionCard {
+            AdaptiveRow(leadingWidth: 202, spacing: 9, rowSpacing: 6) {
                 Text(LocalizedStringKey(readinessHeadlineKey))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-
-                Text(LocalizedStringKey(readinessDetailKey))
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
+                    .font(DesignSystem.Typography.sectionHeader)
+                    .foregroundStyle(DesignSystem.Colors.primaryText)
                     .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("selfCheck.header.headline")
+                StatusPill(readinessStatusText, systemImage: readinessStatusIconName, tone: readinessTone)
+                    .accessibilityIdentifier("selfCheck.header.status")
             }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    @ViewBuilder
-    private var readinessNextActionButton: some View {
-        if readinessState == .ready {
-            readinessNextActionBaseButton
-                .buttonStyle(.bordered)
-                .tint(readinessTone.color)
-        } else {
-            readinessNextActionBaseButton
-                .buttonStyle(.borderedProminent)
-                .tint(readinessTone.color)
+            Text(LocalizedStringKey(readinessDetailKey))
+                .font(DesignSystem.Typography.caption)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            if healthCheckService.lastReport != nil {
+                Divider()
+                SummaryGrid(minimum: 112, spacing: 8) {
+                    MetricValueView(title: "self_check.details.evidence_metric", value: "\(evidenceItems.count)",
+                                    systemImage: "checklist", tone: .info)
+                        .accessibilityIdentifier("selfCheck.readiness.metric.evidence")
+                    MetricValueView(title: "self_check.details.warnings_metric", value: "\(issueCounts.warnings)",
+                                    systemImage: "exclamationmark.triangle", tone: issueCounts.warnings > 0 ? .warning : .neutral)
+                        .accessibilityIdentifier("selfCheck.readiness.metric.warnings")
+                    MetricValueView(title: "self_check.details.errors_metric", value: "\(issueCounts.errors)",
+                                    systemImage: "xmark.octagon", tone: issueCounts.errors > 0 ? .critical : .neutral)
+                        .accessibilityIdentifier("selfCheck.readiness.metric.errors")
+                }
+            }
+            if readinessState == .blocked || readinessState == .attention {
+                readinessNextActionBaseButton
+                    .buttonStyle(.borderedProminent)
+            }
         }
     }
 
@@ -476,292 +377,23 @@ struct HealthCheckDetailsView: View {
         }
     }
 
-    private func readinessMetric(
-        title: LocalizedStringKey,
-        value: String,
-        systemImage: String,
-        tone: DesignSystem.StatusTone,
-        accessibilityIdentifier: String
-    ) -> some View {
-        HStack(alignment: .center, spacing: DesignSystem.Spacing.sm) {
-            ZStack {
-                RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
-                    .fill(tone.color.opacity(0.10))
-
-                Image(systemName: systemImage)
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(tone.color)
-            }
-            .frame(width: 30, height: 30)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Text(value)
-                    .font(.title3.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .monospacedDigit()
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(DesignSystem.Spacing.sm)
-        .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .fill(tone.color.opacity(0.055))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .stroke(tone.color.opacity(0.16), lineWidth: 1)
-        )
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier(accessibilityIdentifier)
-    }
-
-    private var supportBriefSection: some View {
-        SectionCard(title: "self_check.details.support_brief.title") {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                supportBriefHeader
-
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 158), spacing: DesignSystem.Spacing.sm, alignment: .topLeading)],
-                    alignment: .leading,
-                    spacing: DesignSystem.Spacing.sm
-                ) {
-                    supportBriefFact(
-                        titleKey: "self_check.details.support_brief.status",
-                        value: readinessStatusText,
-                        systemImage: readinessStatusIconName,
-                        tone: readinessTone
-                    )
-                    supportBriefFact(
-                        titleKey: "self_check.details.support_brief.checked",
-                        value: supportBriefCheckedAtText,
-                        systemImage: "clock",
-                        tone: .info
-                    )
-                    supportBriefFact(
-                        titleKey: "self_check.details.support_brief.share",
-                        value: supportBriefShareText,
-                        systemImage: supportBriefShareIconName,
-                        tone: supportBriefShareTone
-                    )
-                }
-            }
-            .accessibilityIdentifier("selfCheck.supportBrief")
-        }
-    }
-
-    private var supportBriefHeader: some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 260), spacing: DesignSystem.Spacing.md, alignment: .topLeading)],
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.md
-        ) {
-            HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-                IconWell(
-                    systemImage: "doc.text",
-                    tone: supportBriefShareTone,
-                    accessibilityLabel: L("self_check.details.support_brief.title")
-                )
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("self_check.details.support_brief.heading")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundColor(DesignSystem.Colors.primaryText)
-
-                    Text("self_check.details.support_brief.detail")
-                        .font(DesignSystem.Typography.caption)
-                        .foregroundColor(DesignSystem.Colors.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            Button {
-                copySummaryToClipboard()
-            } label: {
-                healthActionLabel(L("self_check.details.support_brief.copy"), systemImage: "doc.on.doc")
-            }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("selfCheck.supportBrief.copy")
-        }
-    }
-
-    private func supportBriefFact(
-        titleKey: LocalizedStringKey,
-        value: String,
-        systemImage: String,
-        tone: DesignSystem.StatusTone
-    ) -> some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
-            Image(systemName: systemImage)
-                .font(.caption.weight(.semibold))
-                .foregroundColor(tone.color)
-                .frame(width: 18, height: 18)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(titleKey)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Text(value)
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                    .help(value)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(DesignSystem.Spacing.sm)
-        .frame(maxWidth: .infinity, minHeight: 58, alignment: .topLeading)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
-                .fill(tone.color.opacity(0.07))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
-                .stroke(tone.color.opacity(0.18), lineWidth: 1)
-        )
-    }
-
+    @ViewBuilder
     private var issuesSection: some View {
-        SectionCard(title: "self_check.details.issues") {
-            if let error = healthCheckService.lastError, !error.isEmpty {
+        if let error = healthCheckService.lastError, !error.isEmpty {
+            SectionCard(title: "self_check.details.issues") {
                 healthCheckFailureRow(error)
-            } else if let report = healthCheckService.lastReport {
-                if report.issues.isEmpty {
-                    healthNoIssuesView
-                } else {
-                    VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                        healthIssueTriageHeader(report.issues)
-
-                        VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                            ForEach(sortedHealthIssues(report.issues)) { issue in
-                                healthIssueRow(issue)
-                            }
-                        }
-                        .accessibilityIdentifier("selfCheck.issue.list")
+            }
+        } else if let report = healthCheckService.lastReport, !report.issues.isEmpty {
+            SectionCard(title: "self_check.details.issues") {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(sortedHealthIssues(report.issues)) { issue in
+                        healthIssueRow(issue)
                     }
                 }
-            } else {
-                healthNotCheckedIssueView
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("selfCheck.issue.list")
             }
         }
-    }
-
-    private var healthNotCheckedIssueView: some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-            IconWell(
-                systemImage: "stethoscope",
-                tone: .neutral,
-                accessibilityLabel: L("popover.self_check.not_run")
-            )
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(L("popover.self_check.not_run"))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-
-                Text("self_check.details.issue.not_run_detail")
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: 0)
-        }
-        .padding(DesignSystem.Spacing.md)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .fill(DesignSystem.Colors.separator.opacity(0.06))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .stroke(DesignSystem.Colors.separator.opacity(0.22), lineWidth: 1)
-        )
-        .accessibilityIdentifier("selfCheck.issue.notRun")
-    }
-
-    private func healthIssueTriageHeader(_ issues: [HealthCheckIssue]) -> some View {
-        let sortedIssues = sortedHealthIssues(issues)
-        let topIssue = sortedIssues.first
-        let presentation = topIssue.map { issuePresentation(for: $0) }
-        let counts = issueCounts(in: issues)
-
-        return LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 260), spacing: DesignSystem.Spacing.md, alignment: .topLeading)],
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.md
-        ) {
-            HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-                IconWell(
-                    systemImage: presentation?.systemImage ?? "list.bullet.clipboard",
-                    tone: presentation?.tone ?? readinessTone,
-                    accessibilityLabel: L("self_check.details.issue_triage.title")
-                )
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("self_check.details.issue_triage.title")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundColor(DesignSystem.Colors.primaryText)
-
-                    Text(issueTriageDetailText(topIssue: topIssue))
-                        .font(DesignSystem.Typography.caption)
-                        .foregroundColor(DesignSystem.Colors.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                StatusPill(
-                    String(format: L("self_check.details.issue_triage.counts"), counts.errors, counts.warnings),
-                    systemImage: issueTriageStatusIconName(errors: counts.errors),
-                    tone: counts.errors > 0 ? .critical : .warning
-                )
-
-                if let action = presentation?.action {
-                    issueActionButton(action)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(DesignSystem.Spacing.md)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .fill((presentation?.tone ?? readinessTone).color.opacity(0.08))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .stroke((presentation?.tone ?? readinessTone).color.opacity(0.2), lineWidth: 1)
-        )
-        .accessibilityIdentifier("selfCheck.issue.triage")
-    }
-
-    private func issueTriageDetailText(topIssue: HealthCheckIssue?) -> String {
-        guard let topIssue else {
-            return L("self_check.details.issue_triage.ready_detail")
-        }
-
-        let presentation = issuePresentation(for: topIssue)
-        return String(
-            format: L("self_check.details.issue_triage.detail"),
-            L(presentation.titleKey)
-        )
-    }
-
-    private func issueTriageStatusIconName(errors: Int) -> String {
-        errors > 0 ? "xmark" : "exclamationmark"
     }
 
     private func sortedHealthIssues(_ issues: [HealthCheckIssue]) -> [HealthCheckIssue] {
@@ -795,51 +427,6 @@ struct HealthCheckDetailsView: View {
         case .none:
             return 4
         }
-    }
-
-    private func issueCounts(in issues: [HealthCheckIssue]) -> (errors: Int, warnings: Int) {
-        issues.reduce(into: (errors: 0, warnings: 0)) { result, issue in
-            switch issue.severity {
-            case .error:
-                result.errors += 1
-            case .warning:
-                result.warnings += 1
-            }
-        }
-    }
-
-    private var healthNoIssuesView: some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-            IconWell(
-                systemImage: "checkmark.seal.fill",
-                tone: .success,
-                accessibilityLabel: L("self_check.details.no_issues")
-            )
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(L("self_check.details.no_issues"))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-
-                Text(LocalizedStringKey(readinessDetailKey))
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: 0)
-        }
-        .padding(DesignSystem.Spacing.md)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .fill(DesignSystem.StatusTone.success.color.opacity(0.07))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .stroke(DesignSystem.StatusTone.success.color.opacity(0.18), lineWidth: 1)
-        )
-        .accessibilityIdentifier("selfCheck.issue.none")
     }
 
     private func healthCheckFailureRow(_ error: String) -> some View {
@@ -1303,14 +890,9 @@ struct HealthCheckDetailsView: View {
                 if evidenceItems.isEmpty {
                     healthNoEvidenceView
                 } else {
-                    LazyVGrid(
-                        columns: [GridItem(.adaptive(minimum: 280), spacing: DesignSystem.Spacing.md, alignment: .topLeading)],
-                        alignment: .leading,
-                        spacing: DesignSystem.Spacing.md
-                    ) {
-                        ForEach(evidenceItems) { item in
-                            evidenceRow(item)
-                        }
+                    ForEach(evidenceItems) { item in
+                        evidenceRow(item)
+                        Divider()
                     }
 
                     VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
@@ -1364,22 +946,11 @@ struct HealthCheckDetailsView: View {
     }
 
     private func evidenceRow(_ item: HealthEvidenceItem) -> some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
+        AdaptiveRow(leadingWidth: 220, spacing: 10, alignTop: true) {
             evidenceSummary(item)
-
             StatusPill(item.statusText, systemImage: item.statusIconName, tone: item.tone)
-                .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(DesignSystem.Spacing.md)
-        .frame(maxWidth: .infinity, minHeight: 124, alignment: .topLeading)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .fill(item.tone.color.opacity(0.06))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .stroke(item.tone.color.opacity(0.16), lineWidth: 1)
-        )
+        .accessibilityElement(children: .combine)
         .accessibilityIdentifier("selfCheck.evidence.\(item.accessibilitySuffix)")
     }
 
@@ -1801,32 +1372,6 @@ struct HealthCheckDetailsView: View {
         }
     }
 
-    private var readinessRunTone: DesignSystem.StatusTone {
-        switch readinessState {
-        case .notRun:
-            return .neutral
-        case .running:
-            return .info
-        case .failed:
-            return .warning
-        case .blocked, .attention, .ready:
-            return .success
-        }
-    }
-
-    private var readinessFixTone: DesignSystem.StatusTone {
-        switch readinessState {
-        case .blocked, .failed:
-            return .critical
-        case .attention:
-            return .warning
-        case .ready:
-            return .success
-        case .notRun, .running:
-            return .neutral
-        }
-    }
-
     private var issueCounts: (errors: Int, warnings: Int) {
         guard let report = healthCheckService.lastReport else {
             return (0, 0)
@@ -1838,58 +1383,6 @@ struct HealthCheckDetailsView: View {
             case .warning:
                 result.warnings += 1
             }
-        }
-    }
-
-    private var supportBriefCheckedAtText: String {
-        if healthCheckService.isRunning {
-            return L("self_check.details.support_brief.checking")
-        }
-        if healthCheckService.lastError?.isEmpty == false {
-            return L("self_check.details.support_brief.last_failed")
-        }
-        if let report = healthCheckService.lastReport {
-            return timeFormatter.string(from: report.checkedAt)
-        }
-        return L("self_check.details.support_brief.not_checked")
-    }
-
-    private var supportBriefShareText: String {
-        switch readinessState {
-        case .notRun:
-            return L("self_check.details.support_brief.share_run_first")
-        case .running:
-            return L("self_check.details.support_brief.share_checking")
-        case .failed, .blocked, .attention:
-            return L("self_check.details.support_brief.share_ready")
-        case .ready:
-            return L("self_check.details.support_brief.share_no_issue")
-        }
-    }
-
-    private var supportBriefShareIconName: String {
-        switch readinessState {
-        case .notRun:
-            return "play.circle"
-        case .running:
-            return "waveform.path.ecg"
-        case .failed, .blocked, .attention:
-            return "doc.on.doc"
-        case .ready:
-            return "checkmark.seal"
-        }
-    }
-
-    private var supportBriefShareTone: DesignSystem.StatusTone {
-        switch readinessState {
-        case .notRun:
-            return .neutral
-        case .running:
-            return .info
-        case .failed, .blocked, .attention:
-            return .warning
-        case .ready:
-            return .success
         }
     }
 

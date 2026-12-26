@@ -2817,6 +2817,8 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["support.readiness.header"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["support.openHealthReport"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["selfCheck.page"].waitForExistence(timeout: 5))
+        let closeHealth = app.buttons["selfCheck.headerClose"]
+        XCTAssertTrue(closeHealth.waitForExistence(timeout: 5) && closeHealth.isHittable)
         XCTAssertTrue(scroll(
             app.scrollViews["selfCheck.scroll"],
             to: app.buttons["selfCheck.actions.run"],
@@ -2840,6 +2842,9 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["selfCheck.readiness.path.fix"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["selfCheck.readiness.path.share"].exists)
         XCTAssertFalse(app.staticTexts["Start with the current state"].exists)
+        let healthScroll = app.scrollViews["selfCheck.scroll"]
+        XCTAssertTrue(revealControl(app.buttons["selfCheck.actions.copy"], in: healthScroll))
+        recordWindow(app, "40-diagnostics")
 
         app.terminate()
     }
