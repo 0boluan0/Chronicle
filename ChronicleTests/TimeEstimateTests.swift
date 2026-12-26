@@ -223,6 +223,31 @@ extension TimeEstimateTests {
         XCTAssertEqual(data.seconds(.other), 205)
     }
 
+    func testCourseMarkersAndProductNamesRespectWordAndSiteBoundaries() {
+        let samples: [(String, TimeKind, TimeSubject?)] = [
+            ("Discourse Meta", .other, nil),
+            ("Of course I will | YouTube", .leisure, nil),
+            ("TEDx Talks - YouTube", .leisure, nil),
+            ("Revision history — Google Docs", .project, nil),
+            ("Office slides - Google Slides", .project, nil),
+            ("PROJ-447: Update course selector · acme/Atlas · GitHub", .project, .named("acme/Atlas")),
+            ("Gmail - IC447 assignment", .light, .topic(.mail)),
+            ("ST447 | Outlook", .light, .topic(.mail)),
+            ("ST447 – WhatsApp", .light, .topic(.messaging)),
+            ("IC447 Lecture 03 - Google Slides", .study, .named("IC447")),
+            ("Coursework 1 – Moodle", .study, .topic(.course)),
+            ("Week 4 slides.pdf", .study, .topic(.course)),
+            ("edX | Introduction", .study, .topic(.course)),
+            ("机器学习课件", .study, .topic(.machineLearning)),
+            ("Quantum computing - YouTube", .study, .topic(.quantum))
+        ]
+        for (title, kind, subject) in samples {
+            let item = TimeClassifier.label(for: row(1, 0, 60, "Safari", title), tag: nil)
+            XCTAssertEqual(item.kind, kind, title)
+            if let subject { XCTAssertEqual(item.subject, subject, title) }
+        }
+    }
+
     func testCourseEvidenceDoesNotSwallowTicketsFilesFlightsOrPersonalMessages() {
         let distractions = ["PR-123 Fix sidebar — GitHub", "BUG-789 • Site migration", "BA123 flight tracker",
                             "IMG_2024.jpg", "SEC 404 error", "GET 502 Bad Gateway",

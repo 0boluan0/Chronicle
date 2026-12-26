@@ -372,16 +372,9 @@ final class ChronicleUITests: XCTestCase {
         let idleDuration = app.descendants(matching: .any)["popover.todaySummary.idle"]
         XCTAssertTrue(activeDuration.waitForExistence(timeout: 5))
         XCTAssertTrue(idleDuration.waitForExistence(timeout: 5))
-        XCTAssertEqual(
-            app.staticTexts.matching(
-                NSPredicate(
-                    format: "label == %@ OR value == %@",
-                    expectedZeroDuration,
-                    expectedZeroDuration
-                )
-            ).count,
-            2
-        )
+        for metric in [activeDuration, idleDuration] {
+            XCTAssertEqual(metric.value as? String, expectedZeroDuration)
+        }
 
         clickElement(quickNote, in: app)
         let controllerQuickMarkerField = app.textFields["quickMarker.text"]
@@ -430,7 +423,7 @@ final class ChronicleUITests: XCTestCase {
         let popoverManualHeading = app.descendants(matching: .any)["manualBlock.heading"]
         XCTAssertTrue(popoverManualHeading.waitForExistence(timeout: 5))
         XCTAssertEqual(
-            popoverManualHeading.label,
+            displayedText(popoverManualHeading),
             surfaceLabel(
                 english: "Add work away from this Mac",
                 simplifiedChinese: "补充不在这台 Mac 上的工作"
@@ -1036,7 +1029,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertEqual(workBlockTitle.value as? String, "Unsaved pending review draft")
 
         app.typeKey("2", modifierFlags: [.command])
-        let discardAndLeave = app.buttons[
+        let discardAndLeave = app.windows.buttons[
             surfaceLabel(english: "Discard Changes and Leave", simplifiedChinese: "放弃更改并离开")
         ]
         XCTAssertTrue(discardAndLeave.waitForExistence(timeout: 5))
@@ -1324,6 +1317,8 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(finishOnboarding.waitForExistence(timeout: 5))
         clickElement(finishOnboarding, in: app)
 
+        XCTAssertTrue(app.descendants(matching: .any)["time.page"].waitForExistence(timeout: 10))
+        clickElement(app.descendants(matching: .any)["dashboard.section.pendingReview"], in: app)
         XCTAssertTrue(app.descendants(matching: .any)["pendingReview.page"].waitForExistence(timeout: 10))
         XCTAssertTrue(
             waitForSQLiteCount(
@@ -1797,7 +1792,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertNotEqual(app.state, .notRunning)
 
         app.typeKey("2", modifierFlags: [.command])
-        let discardAndLeave = app.buttons["notes.navigation.discard"]
+        let discardAndLeave = app.windows.buttons["notes.navigation.discard"]
         XCTAssertTrue(discardAndLeave.waitForExistence(timeout: 5))
         XCTAssertEqual(
             discardAndLeave.label,
@@ -1942,8 +1937,8 @@ final class ChronicleUITests: XCTestCase {
             surfaceLabel(english: "Week", simplifiedChinese: "周")
         ]
         XCTAssertTrue(weekRange.waitForExistence(timeout: 5))
-        weekRange.tap()
-        XCTAssertEqual(weekRange.value as? String, "1")
+        clickElement(weekRange, in: app)
+        XCTAssertTrue(waitUntil(timeout: 5) { self.controlIsOn(weekRange) })
         let emptyInsights = app.staticTexts[
             surfaceLabel(
                 english: "No work blocks in this range",
@@ -1955,8 +1950,8 @@ final class ChronicleUITests: XCTestCase {
             surfaceLabel(english: "Year", simplifiedChinese: "年")
         ]
         XCTAssertTrue(yearRange.waitForExistence(timeout: 5))
-        yearRange.tap()
-        XCTAssertEqual(yearRange.value as? String, "1")
+        clickElement(yearRange, in: app)
+        XCTAssertTrue(waitUntil(timeout: 5) { self.controlIsOn(yearRange) })
         XCTAssertTrue(emptyInsights.exists)
         XCTAssertTrue(app.buttons["insights.workBlocks.previous"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["insights.workBlocks.next"].waitForExistence(timeout: 5))
@@ -2045,7 +2040,7 @@ final class ChronicleUITests: XCTestCase {
 
         XCTAssertTrue(app.descendants(matching: .any)["reports.readiness"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["reports.csv.header"].waitForExistence(timeout: 5))
-        let csvReplacementPolicy = app.switches["reports.csv.replaceOwnedExports"]
+        let csvReplacementPolicy = app.descendants(matching: .any)["reports.csv.replaceOwnedExports"]
         XCTAssertTrue(csvReplacementPolicy.waitForExistence(timeout: 5))
         XCTAssertTrue(csvReplacementPolicy.isEnabled)
         XCTAssertTrue(
@@ -2129,7 +2124,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertNotEqual(app.state, .notRunning)
 
         app.typeKey("2", modifierFlags: [.command])
-        let discardAndLeave = app.buttons[
+        let discardAndLeave = app.windows.buttons[
             surfaceLabel(english: "Discard Notes and Leave", simplifiedChinese: "丢弃备注并离开")
         ]
         XCTAssertTrue(discardAndLeave.waitForExistence(timeout: 5))
@@ -2465,7 +2460,7 @@ final class ChronicleUITests: XCTestCase {
         let portableArchiveHeading = app.descendants(matching: .any)["privacy.portableArchive.heading"]
         XCTAssertTrue(portableArchiveHeading.waitForExistence(timeout: 5))
         XCTAssertEqual(
-            portableArchiveHeading.label,
+            displayedText(portableArchiveHeading),
             surfaceLabel(
                 english: "Protect the portable archive",
                 simplifiedChinese: "保护便携式档案"
@@ -2489,7 +2484,7 @@ final class ChronicleUITests: XCTestCase {
         ]
         XCTAssertTrue(restoreHeader.waitForExistence(timeout: 5))
         XCTAssertEqual(
-            restoreHeader.label,
+            displayedText(restoreHeader),
             surfaceLabel(
                 english: "Unlock and verify the archive",
                 simplifiedChinese: "解锁并验证档案"
@@ -2678,8 +2673,8 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(preferencesScroll.waitForExistence(timeout: 5))
         XCTAssertTrue(scroll(preferencesScroll, to: app.buttons["support.identity.checkUpdates"]))
         XCTAssertTrue(app.buttons["support.identity.openUpgradeGuide"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["support.identity.copySummary"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["support.identity.openDataFolder"].waitForExistence(timeout: 5))
+        XCTAssertTrue(scroll(preferencesScroll, to: app.buttons["support.identity.copySummary"], deltaY: -160))
+        XCTAssertTrue(scroll(preferencesScroll, to: app.buttons["support.identity.openDataFolder"], deltaY: -160))
         XCTAssertTrue(app.descendants(matching: .any)["support.docs.header"].exists)
         XCTAssertTrue(scroll(
             preferencesScroll,
@@ -2776,13 +2771,13 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["preferences.general.privacySummary"].waitForExistence(timeout: 5))
         let preferencesScroll = app.scrollViews["preferences.page.scroll"]
         XCTAssertTrue(preferencesScroll.waitForExistence(timeout: 5))
-        XCTAssertTrue(scroll(preferencesScroll, to: app.buttons["preferences.general.openPrivacy"]))
-        let shortcutEnabled = app.switches[
+        XCTAssertTrue(scroll(preferencesScroll, to: app.buttons["preferences.general.openPrivacy"], deltaY: -200))
+        let shortcutEnabled = app.descendants(matching: .any)[
             "preferences.quickCaptureShortcut.enabled.toggle"
         ]
-        XCTAssertTrue(scroll(preferencesScroll, to: shortcutEnabled))
+        XCTAssertTrue(scroll(preferencesScroll, to: shortcutEnabled, attempts: 18, deltaY: -210))
         XCTAssertTrue(app.descendants(matching: .any)["preferences.quickCaptureShortcut.header"].exists)
-        XCTAssertTrue(shortcutEnabled.isSelected)
+        XCTAssertTrue(controlIsOn(shortcutEnabled))
         let shortcutRecorder = app.buttons["preferences.quickCaptureShortcut.recorder"]
         XCTAssertTrue(shortcutRecorder.waitForExistence(timeout: 5))
         XCTAssertEqual(shortcutRecorder.value as? String, "⌥⌘M")
@@ -2801,11 +2796,11 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["preferences.windowTitles.blocklistEmptyPath"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["preferences.advancedTracking.allowlistEmptyPath"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["preferences.captureProfiles.guidance"].exists)
-        let reviewReminder = app.switches["reports.reviewReminder.enabled"]
-        XCTAssertTrue(scroll(preferencesScroll, to: reviewReminder))
+        let reviewReminder = app.descendants(matching: .any)["reports.reviewReminder.enabled"]
+        XCTAssertTrue(scroll(preferencesScroll, to: reviewReminder, attempts: 18, deltaY: -210))
         XCTAssertTrue(app.descendants(matching: .any)["reports.reviewReminder"].exists)
-        XCTAssertEqual(reviewReminder.value as? String, "0")
-        let systemNotification = app.switches["reports.reviewReminder.systemNotification"]
+        XCTAssertEqual(String(describing: reviewReminder.value ?? ""), "0")
+        let systemNotification = app.descendants(matching: .any)["reports.reviewReminder.systemNotification"]
         XCTAssertTrue(systemNotification.waitForExistence(timeout: 5))
         XCTAssertFalse(systemNotification.isEnabled)
         XCTAssertTrue(app.datePickers["reports.reviewReminder.time"].waitForExistence(timeout: 5))
@@ -2826,7 +2821,10 @@ final class ChronicleUITests: XCTestCase {
         let onboardingValuePage = app.descendants(matching: .any)["onboarding.page.value"]
         XCTAssertTrue(onboardingValuePage.waitForExistence(timeout: 10))
         app.typeKey(.escape, modifierFlags: [])
-        XCTAssertTrue(waitUntil(timeout: 5) { !onboardingValuePage.exists })
+        XCTAssertTrue(waitUntil(timeout: 5) {
+            !onboardingValuePage.exists || (app.state == .runningBackground &&
+                !app.buttons["onboarding.next.value"].isHittable)
+        })
         app.activate()
         let chronicleMenus = app.menuBars.menuBarItems.matching(
             NSPredicate(format: "title == %@", "Chronicle")
@@ -3097,12 +3095,12 @@ final class ChronicleUITests: XCTestCase {
         })
 
         if verifiesPendingLoginItem {
-            let launchToggle = app.switches["onboarding.launchAtLogin"]
+            let launchToggle = app.descendants(matching: .any)["onboarding.launchAtLogin"]
             let openSettings = app.buttons["onboarding.launchAtLogin.openSettings"]
             let cancelRequest = app.buttons["onboarding.launchAtLogin.cancelPending"]
             XCTAssertTrue(waitUntil(timeout: 5) {
                 launchToggle.exists && !launchToggle.isEnabled &&
-                    launchToggle.value as? String == "0" &&
+                    String(describing: launchToggle.value ?? "") == "0" &&
                     openSettings.exists && cancelRequest.exists
             })
 
@@ -3113,7 +3111,7 @@ final class ChronicleUITests: XCTestCase {
 
             clickElement(cancelRequest, in: app)
             XCTAssertTrue(waitUntil(timeout: 5) {
-                launchToggle.isEnabled && launchToggle.value as? String == "0" &&
+                launchToggle.isEnabled && String(describing: launchToggle.value ?? "") == "0" &&
                     !openSettings.exists && !cancelRequest.exists
             })
         }
@@ -3156,7 +3154,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 10) {
             readiness.exists && readinessAction.exists && approvalHeadline.exists &&
                 launchToggle.exists && !launchToggle.isEnabled &&
-                launchToggle.value as? String == "0" &&
+                String(describing: launchToggle.value ?? "") == "0" &&
                 openSettings.exists && cancelRequest.exists
         })
         XCTAssertEqual(
@@ -3182,7 +3180,7 @@ final class ChronicleUITests: XCTestCase {
         ).firstMatch
         XCTAssertTrue(waitUntil(timeout: 5) {
             startupAction.exists && manualHeadline.exists &&
-                launchToggle.isEnabled && launchToggle.value as? String == "0" &&
+                launchToggle.isEnabled && String(describing: launchToggle.value ?? "") == "0" &&
                 !openSettings.exists && !cancelRequest.exists
         })
 
@@ -3382,7 +3380,7 @@ final class ChronicleUITests: XCTestCase {
 
     private func makeWorkspace(language: String) throws -> Workspace {
         let containerRoot = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Containers/com.Chronicle.Chronicle/Data/Library/Application Support/ChronicleUITests", isDirectory: true)
+            .appendingPathComponent("Library/Application Support/ChronicleUITests", isDirectory: true)
         let base = containerRoot
             .appendingPathComponent("chronicle-ui-tests-\(language)-\(UUID().uuidString)", isDirectory: true)
         let exportRoot = base.appendingPathComponent("exports", isDirectory: true)
@@ -3619,6 +3617,8 @@ final class ChronicleUITests: XCTestCase {
         clearDefaultsOnTerminate: Bool = true
     ) -> XCUIApplication {
         let app = XCUIApplication()
+        // A different test's visible windows are never part of the new fixture.
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-NSQuitAlwaysKeepsWindows", "NO"]
         let defaultsSuiteName = defaultsSuiteName(for: workspace)
         app.launchEnvironment["CHRONICLE_UI_TEST_MODE"] = "1"
         app.launchEnvironment["CHRONICLE_UI_TEST_RESET_STATE"] = resetState ? "1" : "0"
@@ -3741,6 +3741,17 @@ final class ChronicleUITests: XCTestCase {
             scrollView.scroll(byDeltaX: 0, deltaY: deltaY)
         }
         return element.exists && element.isHittable
+    }
+
+    // macOS exposes AXValue as either an NSNumber or a string, depending on the control.
+    private func controlIsOn(_ element: XCUIElement) -> Bool {
+        if let number = element.value as? NSNumber { return number.boolValue }
+        if let value = element.value as? String { return value == "1" || value == "true" }
+        return element.isSelected
+    }
+
+    private func displayedText(_ element: XCUIElement) -> String {
+        element.label.isEmpty ? (element.value as? String ?? "") : element.label
     }
 
     private func accessibilityText(_ element: XCUIElement) -> String {

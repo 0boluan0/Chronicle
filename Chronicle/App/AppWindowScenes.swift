@@ -192,7 +192,7 @@ private struct WindowConfigurationBridge: NSViewRepresentable {
             if let title {
                 window.title = title
             }
-            if let autosaveName = configuration.autosaveName, window.frameAutosaveName.isEmpty {
+            if !AppRuntime.isUITestMode, let autosaveName = configuration.autosaveName, window.frameAutosaveName.isEmpty {
                 window.setFrameAutosaveName(autosaveName)
             }
             if let minSize = configuration.minSize {
@@ -203,10 +203,10 @@ private struct WindowConfigurationBridge: NSViewRepresentable {
             } else {
                 window.styleMask.remove(.resizable)
             }
-            window.isRestorable = configuration.restorable
+            window.isRestorable = configuration.restorable && !AppRuntime.isUITestMode
             if let autosaveName = configuration.autosaveName,
                coordinator.shouldRestoreFrame(for: autosaveName),
-               !window.setFrameUsingName(autosaveName) {
+               AppRuntime.isUITestMode || !window.setFrameUsingName(autosaveName) {
                 // The protected startup placeholder can have a zero ideal size. Use
                 // the scene's intended size when no frame was saved by the user.
                 window.setContentSize(configuration.initialSize)

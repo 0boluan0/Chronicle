@@ -434,7 +434,8 @@ enum AppRuntime {
             environment: environment,
             nowEpoch: Int64(Date().timeIntervalSince1970),
             trustedWorkspaceContainer: uiTestRuntimeFixtureWorkspaceContainer(
-                homeDirectory: FileManager.default.homeDirectoryForCurrentUser
+                homeDirectory: FileManager.default.homeDirectoryForCurrentUser,
+                smokeBuild: Bundle.main.bundleIdentifier == "com.Chronicle.Chronicle.UISmoke"
             )
         )
     }()
@@ -710,13 +711,18 @@ enum AppRuntime {
     }
 
     #if DEBUG
+    // XCUITest creates its workspace inside the runner's container. The app is
+    // unsandboxed, so derive the same absolute location from the actual user home
+    // and the build's known runner identity, never from an environment-supplied root.
     nonisolated static func uiTestRuntimeFixtureWorkspaceContainer(
-        homeDirectory: URL
+        homeDirectory: URL, smokeBuild: Bool = true
     ) -> URL {
-        homeDirectory
+        let runner = smokeBuild ? "com.Chronicle.Chronicle.UISmoke.xctrunner"
+                                : "com.Chronicle.ChronicleUITests.xctrunner"
+        return homeDirectory
             .appendingPathComponent("Library", isDirectory: true)
             .appendingPathComponent("Containers", isDirectory: true)
-            .appendingPathComponent("com.Chronicle.Chronicle", isDirectory: true)
+            .appendingPathComponent(runner, isDirectory: true)
             .appendingPathComponent("Data", isDirectory: true)
             .appendingPathComponent("Library", isDirectory: true)
             .appendingPathComponent("Application Support", isDirectory: true)

@@ -242,35 +242,12 @@ struct DashboardView: View {
             }
             .navigationSplitViewColumnWidth(min: 178, ideal: 204, max: 254)
         } detail: {
-            VStack(spacing: 0) {
-                if appState.archiveReady,
-                   let notice = appState.archiveRecoveryNotice {
-                    ArchiveRecoveryNoticeView(
-                        notice: notice,
-                        isPresentationVisible: true,
-                        onReviewHistory: {
-                            requestNavigation(to: .timeline)
-                        },
-                        onOpenHealth: {
-                            AppWindowRouter.shared.open(.settings(.supportHealth))
-                        }
-                    )
-                    .padding(.horizontal, DesignSystem.Spacing.lg)
-                    .padding(.top, DesignSystem.Spacing.md)
-
-                    Divider()
-                        .padding(.top, DesignSystem.Spacing.md)
-                }
-
-                Group {
-                    if appState.archiveReady {
-                        contentView
-                            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
-                            .id(archiveRecoveryGeneration)
-                    } else {
-                        archiveCapabilityView
-                    }
-                }
+            // Do not let the ideal size of a long scroll view dictate the minimum
+            // height of the entire split view. On compact displays that pushed both
+            // the sidebar and the top actions thousands of points above the window.
+            GeometryReader { surface in
+                detailPane
+                    .frame(width: surface.size.width, height: surface.size.height, alignment: .top)
             }
         }
         .toolbar {
@@ -357,6 +334,39 @@ struct DashboardView: View {
             }
         } message: {
             Text(L(busyDepartureMessageKey))
+        }
+    }
+
+    private var detailPane: some View {
+        VStack(spacing: 0) {
+            if appState.archiveReady,
+               let notice = appState.archiveRecoveryNotice {
+                ArchiveRecoveryNoticeView(
+                    notice: notice,
+                    isPresentationVisible: true,
+                    onReviewHistory: {
+                        requestNavigation(to: .timeline)
+                    },
+                    onOpenHealth: {
+                        AppWindowRouter.shared.open(.settings(.supportHealth))
+                    }
+                )
+                .padding(.horizontal, DesignSystem.Spacing.lg)
+                .padding(.top, DesignSystem.Spacing.md)
+
+                Divider()
+                    .padding(.top, DesignSystem.Spacing.md)
+            }
+
+            Group {
+                if appState.archiveReady {
+                    contentView
+                        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                        .id(archiveRecoveryGeneration)
+                } else {
+                    archiveCapabilityView
+                }
+            }
         }
     }
 

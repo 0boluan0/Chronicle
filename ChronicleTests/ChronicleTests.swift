@@ -223,6 +223,34 @@ final class AppRuntimeUnitTestIsolationTests: XCTestCase {
         #endif
     }
 
+    func testRuntimeFixtureTrustsOnlyTheMatchingXCUIRunnerContainer() {
+        let home = URL(fileURLWithPath: "/Users/example", isDirectory: true)
+        let workspace = "chronicle-ui-tests-en-0"
+        let expectedRoot = home.appendingPathComponent(
+            "Library/Containers/com.Chronicle.Chronicle.UISmoke.xctrunner/Data/Library/Application Support/ChronicleUITests",
+            isDirectory: true
+        )
+        let trusted = AppRuntime.uiTestRuntimeFixtureWorkspaceContainer(homeDirectory: home)
+        XCTAssertEqual(trusted, expectedRoot)
+        let values = [
+            "CHRONICLE_UI_TEST_MODE": "1",
+            "CHRONICLE_UI_TEST_RUNTIME_FIXTURE": "no-events",
+            "CHRONICLE_UI_TEST_DEFAULTS_SUITE": "com.Chronicle.Chronicle.ui-tests.\(workspace)",
+            "CHRONICLE_UI_TEST_APP_SUPPORT_DIR": expectedRoot.appendingPathComponent("\(workspace)/app-support").path
+        ]
+        XCTAssertNotNil(AppRuntime.resolveUITestRuntimeFixture(
+            environment: values, nowEpoch: 1000, trustedWorkspaceContainer: trusted
+        ))
+        for other in ["com.Chronicle.Chronicle", "other.xctrunner", "com.Chronicle.Chronicle.UISmoke"] {
+            var bad = values
+            bad["CHRONICLE_UI_TEST_APP_SUPPORT_DIR"] = values["CHRONICLE_UI_TEST_APP_SUPPORT_DIR"]?
+                .replacingOccurrences(of: "com.Chronicle.Chronicle.UISmoke.xctrunner", with: other)
+            XCTAssertNil(AppRuntime.resolveUITestRuntimeFixture(
+                environment: bad, nowEpoch: 1000, trustedWorkspaceContainer: trusted
+            ))
+        }
+    }
+
     func testSharedDatabaseUsesTemporaryUnitTestStorageWithoutKeychain() throws {
         let fixtureRoot = URL(fileURLWithPath: "/tmp/chronicle-runtime-isolation-fixture", isDirectory: true)
         let fixture = try XCTUnwrap(AppRuntime.makeUnitTestHostStorage(

@@ -14,11 +14,16 @@ nonisolated enum TimeClassifier {
         "INT", "UTF", "SHA", "RGB", "PNG", "JPEG", "HEIC", "MOV", "RAW"
     ]
     private static let courseContext = [
-        "lecture", "moodle", "seminar", "slides", "course", "revision", "tutorial", "lesson ",
-        "syllabus", "problem set", "assignment", "lecture notes", "_notes.pdf", "past paper", "exam paper", "homework", "canvas lms", "blackboard learn",
-        "edx", "coursera", "khan academy", "mit opencourseware", "panopto", "echo360",
+        "lecture", "moodle", "seminar", "tutorial", "lesson ", "syllabus", "problem set",
+        "_notes.pdf", "past paper", "exam paper", "homework", "canvas lms", "blackboard learn",
+        "coursera", "khan academy", "mit opencourseware", "panopto", "echo360",
         "讲义", "课件", "网课", "公开课", "课程", "课堂", "教材", "期末复习", "作业", "慕课", "考研"
     ]
+    // Respect filename delimiters as well as word boundaries. Broad substring searches
+    // turn Discourse into a course, TEDx into edX, and every Google Slides deck into study.
+    private static let courseWords = try? NSRegularExpression(
+        pattern: #"(?<![a-z])(?:(?<!of )course(?:s|work)?|edx|revision(?! history)|assignments?|(?<!google )slides)(?![a-z])"#
+    )
     private static let learningTopics: [(TimeTopic, [String])] = [
         (.machineLearning, ["machine learning", "deep learning", "neural network", "reinforcement learning",
                             "机器学习", "深度学习", "神经网络", "强化学习"]),
@@ -98,11 +103,14 @@ nonisolated enum TimeClassifier {
         }
 
         if !text.isEmpty {
-            if has(text, [" - gmail", "inbox - outlook", " - outlook - ", " - outlook", "收件箱", "outlook.live.com"]) {
+            let site = text.replacingOccurrences(of: " — ", with: " - ")
+                .replacingOccurrences(of: " – ", with: " - ").replacingOccurrences(of: " | ", with: " - ")
+            if has(site, [" - gmail", " - outlook", "收件箱", "outlook.live.com"]) ||
+                site.hasPrefix("gmail - ") || site.hasPrefix("outlook - ") {
                 return result(.light, .topic(.mail), .title)
             }
-            if has(text, [" - whatsapp", " — whatsapp", " - slack", " — slack", " | slack", " - discord",
-                          " | microsoft teams", " - microsoft teams", "telegram web", "网页版微信"]) {
+            if has(site, [" - whatsapp", " - slack", " - discord", " - microsoft teams", "telegram web", "网页版微信"]) ||
+                ["whatsapp - ", "slack - ", "discord - ", "microsoft teams - "].contains(where: site.hasPrefix) {
                 return result(.light, .topic(.messaging), .title)
             }
             if has(text, ["google meet", "zoom meeting", "meet.google.com", "腾讯会议"]) {
@@ -111,7 +119,16 @@ nonisolated enum TimeClassifier {
             if has(text, ["netflix", "disney+", "prime video", "tiktok", " - 抖音"]) {
                 return result(.leisure, .topic(.video), .title)
             }
-            let coursePage = has(text, courseContext)
+            if has(text, ["github", "gitlab"]) {
+                if let match = repository?.firstMatch(in: title, range: NSRange(title.startIndex..., in: title)),
+                   let range = Range(match.range(at: 1), in: title) {
+                    return result(.project, .named(String(title[range])), .title)
+                }
+                return result(.project, .topic(.programming), .title)
+            }
+            // A presentation title alone is weak evidence, especially in a slide editor.
+            let coursePage = has(text, courseContext) || (!text.contains("google slides") &&
+                courseWords?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil)
             if let code = course(in: title, hasContext: coursePage) {
                 return result(.study, .named(code), .title)
             }
@@ -126,13 +143,6 @@ nonisolated enum TimeClassifier {
             if has(text, ["arxiv", "openreview", "google scholar", "学术搜索", "semantic scholar", "pubmed",
                           "proceedings of", "researchgate", "jstor", "springerlink"]) {
                 return result(.study, .topic(.research), .title)
-            }
-            if has(text, ["github", "gitlab"]) {
-                if let match = repository?.firstMatch(in: title, range: NSRange(title.startIndex..., in: title)),
-                   let range = Range(match.range(at: 1), in: title) {
-                    return result(.project, .named(String(title[range])), .title)
-                }
-                return result(.project, .topic(.programming), .title)
             }
             if has(text, ["jupyter", "google colab", "colaboratory", "stack overflow", "developer documentation"]) {
                 return result(.project, .topic(.programming), .title)
