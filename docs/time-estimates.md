@@ -52,6 +52,6 @@ The separate journal can include manual or offline work. Completing a review fre
 
 ## A reproducible month
 
-[An automated test](../ChronicleTests/ChronicleTests.swift) called `testMonthWithoutReviewUsesRecordedActivityInsteadOfDefaultBrowserTags` inserts 30 days of simulated activity without any reviews. The expected 30 recorded hours divide into 5 hours of ST447, 15 of projects, 5 of leisure and 5 without a known category. [The time tests](../ChronicleTests/TimeEstimateTests.swift) cover overlapping records, breaks, corrections, bilingual labels and privacy modes. These are known examples. Accuracy on your own titles depends on what they reveal.
+[An automated test](../ChronicleTests/ChronicleTests.swift) called `testMonthWithoutReviewUsesRecordedActivityInsteadOfDefaultBrowserTags` replays 30 days of simulated foreground and pause or screen-off events without any reviews. Three different tabs follow one another in Safari. The overnight gaps contribute zero seconds. The expected 30 recorded hours divide into 5 hours of ST447, 15 of projects, 5 of leisure and 5 without a known category. [The time tests](../ChronicleTests/TimeEstimateTests.swift) cover overlapping records, breaks, corrections, bilingual labels and privacy modes. These are known examples. Accuracy on your own titles depends on what they reveal.
 
 [Privacy and permissions](privacy-and-permissions.md) · [Backup and recovery](data-safety.md) · [Home](../README.md)

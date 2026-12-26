@@ -10534,16 +10534,26 @@ final class ChronicleTests: XCTestCase {
     func testMonthWithoutReviewUsesRecordedActivityInsteadOfDefaultBrowserTags() throws {
         let db = makeTestDatabase("automatic-month")
         let start: Int64 = 1_750_032_000
+        // Start at the capture boundary. A restored database must still distinguish
+        // three successive tabs of the same browser, and must not bill overnight gaps.
+        var events: [RawEvent] = []
         for day in 0..<30 {
             let t = start + Int64(day) * 86_400
             for (index, title) in ["ST447 Moodle", "Funny cats — YouTube", nil].enumerated() {
-                let offset = Int64(index) * 600
-                _ = try insertTestActivity(db: db, start: t + offset, end: t + offset + 600,
-                                           appName: "Safari", bundleId: "com.apple.Safari", windowTitle: title)
+                events.append(RawEvent(id: nil, timestamp: t + Int64(index) * 600, type: .appActivated,
+                                       bundleId: "com.apple.Safari", appName: "Safari", windowTitle: title, payload: nil))
             }
-            _ = try insertTestActivity(db: db, start: t + 1_800, end: t + 3_600,
-                                       appName: "Xcode", bundleId: "com.apple.dt.Xcode", windowTitle: "Atlas — Main.swift")
+            events.append(RawEvent(id: nil, timestamp: t + 1_800, type: .appActivated,
+                                   bundleId: "com.apple.dt.Xcode", appName: "Xcode",
+                                   windowTitle: "Atlas — Main.swift", payload: nil))
+            events.append(RawEvent(id: nil, timestamp: t + 3_600,
+                                   type: day.isMultiple(of: 2) ? .trackingPaused : .observationEnded,
+                                   bundleId: nil, appName: nil, windowTitle: nil, payload: nil))
         }
+        insertRawEvents(events, into: db)
+        let replay = rebuild(db: db, rangeStart: start, rangeEnd: start + 30 * 86_400)
+        XCTAssertEqual(replay.insertedCount, 30 * 4)
+        XCTAssertEqual(replay.droppedCount, 0)
 
         let time = try awaitResult("unattended month") { completion in
             db.fetchTimeEstimate(start: start, end: start + 30 * 86_400, includeReading: true,

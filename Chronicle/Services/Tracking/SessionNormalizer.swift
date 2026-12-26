@@ -1288,11 +1288,6 @@ final class SessionNormalizer {
                 return true
             }
         }
-        #if DEBUG
-        if bundleId == "com.apple.dt.Xcode" || appName == "Xcode" {
-            return true
-        }
-        #endif
         return false
     }
 
