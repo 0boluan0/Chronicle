@@ -1580,11 +1580,11 @@ struct ReportsWorkspaceView: View {
     }
 
     private func previewWeekly(date: Date) {
-        let day = Self.previewDateFormatter.string(from: date)
+        let week = ReportService.weekRangeText(for: date)
         let requestGeneration = beginPreview(
             kind: .weekly,
             date: date,
-            title: String(format: L("reports.preview.title.weekly"), day)
+            title: String(format: L("reports.preview.title.weekly"), week)
         )
         ReportService.shared.previewWeeklyReport(for: date, notes: weeklyNotes) { result in
             DispatchQueue.main.async {
@@ -1802,501 +1802,142 @@ struct ReportsWorkspaceView: View {
         @State private var showIssueDetails = false
 
         var body: some View {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                previewHeader
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .top, spacing: 12) {
+                    IconWell(systemImage: "doc.text", tone: .info)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(title)
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(DesignSystem.Colors.primaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityAddTraits(.isHeader)
+                            .accessibilityIdentifier("reports.preview.period")
+                        if previewIsReady {
+                            Text(previewDetail)
+                                .font(DesignSystem.Typography.caption.monospacedDigit())
+                                .foregroundStyle(DesignSystem.Colors.secondaryText)
+                                .accessibilityIdentifier("reports.preview.document.header")
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 16)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("reports.preview.header")
 
                 Divider()
-
-                if previewIsReady {
-                    previewCheckStrip
-                }
-
-                if let error {
-                    previewIssueCard(error: error)
-                } else if content.isEmpty && isLoading {
-                    previewPendingState(
-                        titleKey: "reports.preview.loading",
-                        detailKey: "reports.preview.loading_detail",
-                        systemImage: "doc.text.magnifyingglass",
-                        tone: .info,
-                        accessibilityIdentifier: "reports.preview.loadingState"
-                    )
-                } else if content.isEmpty {
-                    previewPendingState(
-                        titleKey: "reports.preview.empty",
-                        detailKey: "reports.preview.empty_detail",
-                        systemImage: "doc.text",
-                        tone: .neutral,
-                        accessibilityIdentifier: "reports.preview.emptyState"
-                    )
-                } else {
-                    ScrollView {
-                        ReportMarkdownPreviewView(markdown: content)
-                            .padding(.bottom, 8)
+                previewBody
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(DesignSystem.Colors.paper)
+                Divider()
+                VStack(alignment: .leading, spacing: 10) {
+                    if isExporting {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("reports.status.generating")
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("reports.preview.exportStatus")
                     }
+                    StatusBannerView(status: copyStatus, accessibilityIdentifier: "reports.preview.copyStatus")
+                    HStack(spacing: 10) {
+                        Button("actions.close") { dismiss() }
+                            .keyboardShortcut(.cancelAction)
+                            .accessibilityIdentifier("reports.preview.close")
+                        Spacer(minLength: 0)
+                        Button {
+                            let copied = onCopy()
+                            copyStatus = StatusMessage(
+                                text: L(copied ? "reports.preview.copied" : "status.clipboard_copy_failed"),
+                                isError: !copied
+                            )
+                        } label: {
+                            Label("reports.copy", systemImage: "doc.on.doc")
+                        }
+                        .disabled(content.isEmpty)
+                        .accessibilityIdentifier("reports.preview.copy")
+                        Button {
+                            if onExport() {
+                                dismiss()
+                            }
+                        } label: {
+                            Label(exportTitle, systemImage: "square.and.arrow.down")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!previewIsReady || isExporting)
+                        .accessibilityIdentifier("reports.preview.save")
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
                 }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 14)
             }
-            .padding(20)
-            .frame(
-                minWidth: 420,
-                idealWidth: 760,
-                maxWidth: .infinity,
-                minHeight: 420,
-                idealHeight: 560,
-                maxHeight: .infinity
-            )
+            .frame(minWidth: 420, idealWidth: 720, maxWidth: .infinity,
+                   minHeight: 420, idealHeight: 560, maxHeight: .infinity)
             .onChange(of: content) { _, _ in
                 copyStatus = nil
             }
         }
 
-        private func previewPendingState(
-            titleKey: String,
-            detailKey: String,
-            systemImage: String,
-            tone: DesignSystem.StatusTone,
-            accessibilityIdentifier: String
-        ) -> some View {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                EmptyStateView(
-                    title: L(titleKey),
-                    subtitle: L(detailKey),
-                    systemImage: systemImage,
-                    tone: tone
-                )
-            }
-            .padding(DesignSystem.Spacing.lg)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                    .fill(tone.color.opacity(0.06))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                    .stroke(tone.color.opacity(0.18), lineWidth: 1)
-            )
-            .accessibilityIdentifier(accessibilityIdentifier)
-        }
-
-        private var previewHeader: some View {
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 300), spacing: DesignSystem.Spacing.lg, alignment: .topLeading)],
-                alignment: .leading,
-                spacing: DesignSystem.Spacing.md
-            ) {
-                previewHeaderSummary
-                previewActionButtons
-            }
-            .padding(DesignSystem.Spacing.md)
-            .background(
-                RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                    .fill(previewTone.color.opacity(0.07))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                    .stroke(previewTone.color.opacity(0.20), lineWidth: 1)
-            )
-            .accessibilityIdentifier("reports.preview.header")
-        }
-
-        private var previewHeaderSummary: some View {
-            HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-                IconWell(
-                    systemImage: previewIconName,
-                    tone: previewTone,
-                    accessibilityLabel: previewStatusText
-                )
-
-                VStack(alignment: .leading, spacing: 5) {
-                    previewTitleRow
-
-                    Text(previewHeaderDetail)
-                        .font(DesignSystem.Typography.caption)
-                        .foregroundColor(DesignSystem.Colors.secondaryText)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    StatusPill(previewStatusText, systemImage: previewStatusIconName, tone: previewTone)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-
-        private var previewTitleRow: some View {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: DesignSystem.Spacing.sm) {
-                    previewTitleText(lineLimit: 1)
-
-                    if isLoading {
-                        previewLoadingIndicator
+        @ViewBuilder
+        private var previewBody: some View {
+            if let error {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        PreferenceLabel(icon: "exclamationmark.triangle", title: "reports.preview.failed",
+                                        detail: "reports.preview.issue.detail", tone: .critical)
+                        DisclosureGroup("reports.preview.issue.support_details", isExpanded: $showIssueDetails) {
+                            Text(error)
+                                .font(DesignSystem.Typography.caption)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, 8)
+                        }
+                        HStack(spacing: 10) {
+                            Button("reports.preview.issue.retry", action: onRetry)
+                                .buttonStyle(.borderedProminent)
+                                .accessibilityIdentifier("reports.preview.issue.retry")
+                            Button("reports.preview.issue.open_health") {
+                                AppWindowRouter.shared.open(.settings(.supportHealth))
+                            }
+                            .accessibilityIdentifier("reports.preview.issue.openHealth")
+                        }
                     }
+                    .padding(24)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("reports.preview.issueCard")
                 }
-
-                VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
-                    previewTitleText(lineLimit: 2)
-
-                    if isLoading {
-                        previewLoadingIndicator
-                    }
-                }
-            }
-        }
-
-        private func previewTitleText(lineLimit: Int) -> some View {
-            Text(title)
-                .font(.headline.weight(.semibold))
-                .foregroundColor(DesignSystem.Colors.primaryText)
-                .lineLimit(lineLimit)
-                .minimumScaleFactor(0.86)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-
-        private var previewLoadingIndicator: some View {
-            ProgressView()
-                .controlSize(.small)
-                .accessibilityHidden(true)
-        }
-
-        private var previewActionButtons: some View {
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 154), spacing: DesignSystem.Spacing.sm, alignment: .leading)],
-                alignment: .leading,
-                spacing: DesignSystem.Spacing.sm
-            ) {
-                if isExporting {
-                    StatusPill(
-                        L("reports.status.generating"),
-                        systemImage: "arrow.triangle.2.circlepath",
-                        tone: .info
-                    )
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("reports.preview.exportStatus")
-                }
-
-                if let copyStatus {
-                    StatusPill(
-                        copyStatus.text,
-                        systemImage: copyStatus.isError ? "xmark.circle.fill" : "checkmark",
-                        tone: copyStatus.isError ? .critical : .success
-                    )
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityIdentifier("reports.preview.copyStatus")
-                }
-
-                Button {
-                    let copied = onCopy()
-                    copyStatus = StatusMessage(
-                        text: L(copied ? "reports.preview.copied" : "status.clipboard_copy_failed"),
-                        isError: !copied
-                    )
-                } label: {
-                    previewActionLabel(L("reports.copy"), systemImage: "doc.on.doc")
-                }
-                .buttonStyle(.bordered)
-                .disabled(content.isEmpty)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityIdentifier("reports.preview.copy")
-
-                Button {
-                    if onExport() {
-                        dismiss()
-                    }
-                } label: {
-                    previewActionLabel(exportTitle, systemImage: "square.and.arrow.down")
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(content.isEmpty || isLoading || error != nil || isExporting)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityIdentifier("reports.preview.save")
-
-                Button {
-                    dismiss()
-                } label: {
-                    previewActionLabel(L("actions.close"), systemImage: "xmark")
-                }
-                .buttonStyle(.bordered)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityIdentifier("reports.preview.close")
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-
-        private func previewActionLabel(_ title: String, systemImage: String) -> some View {
-            ActionButtonLabel(title, systemImage: systemImage, fillsWidth: false)
-        }
-
-        private func previewIssueCard(error: String) -> some View {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 280), spacing: DesignSystem.Spacing.md, alignment: .topLeading)],
-                    alignment: .leading,
-                    spacing: DesignSystem.Spacing.md
-                ) {
-                    previewIssueSummary
-                    previewIssueActions
-                }
-
-                previewIssueSupportDetails(error: error)
-            }
-            .padding(DesignSystem.Spacing.lg)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                    .fill(DesignSystem.StatusTone.critical.color.opacity(0.07))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                    .stroke(DesignSystem.StatusTone.critical.color.opacity(0.22), lineWidth: 1)
-            )
-            .accessibilityIdentifier("reports.preview.issueCard")
-        }
-
-        private func previewIssueSupportDetails(error: String) -> some View {
-            let trimmedError = error.trimmingCharacters(in: .whitespacesAndNewlines)
-
-            return DisclosureGroup(isExpanded: $showIssueDetails) {
-                Text(trimmedError.isEmpty ? error : trimmedError)
-                    .font(.caption.monospaced())
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .help(error)
-                    .padding(DesignSystem.Spacing.sm)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
-                            .fill(DesignSystem.Colors.cardBackground.opacity(0.72))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
-                            .stroke(DesignSystem.Colors.separator.opacity(0.22), lineWidth: 1)
-                    )
-                    .padding(.top, DesignSystem.Spacing.xs)
-            } label: {
-                previewActionLabel(L("reports.preview.issue.support_details"), systemImage: "wrench.and.screwdriver")
-                    .font(.caption.weight(.semibold))
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-
-        private var previewIssueSummary: some View {
-            HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-                IconWell(
-                    systemImage: "doc.text.magnifyingglass",
-                    tone: .critical,
-                    accessibilityLabel: L("reports.preview.failed")
-                )
-
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("reports.preview.issue.title")
-                        .font(.headline.weight(.semibold))
-                        .foregroundColor(DesignSystem.Colors.primaryText)
-
-                    Text("reports.preview.issue.detail")
-                        .font(DesignSystem.Typography.caption)
-                        .foregroundColor(DesignSystem.Colors.secondaryText)
-                        .lineLimit(3)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    StatusPill(
-                        L("reports.preview.issue.status"),
-                        systemImage: "exclamationmark.triangle.fill",
-                        tone: .critical
-                    )
+            } else if content.isEmpty && isLoading {
+                ProgressView("reports.preview.loading")
+                    .accessibilityIdentifier("reports.preview.loadingState")
+            } else if content.isEmpty {
+                PagePlaceholder(title: "reports.preview.empty", detail: "reports.preview.empty_detail", icon: "doc.text")
+                    .accessibilityIdentifier("reports.preview.emptyState")
+            } else {
+                ScrollView {
+                    ReportMarkdownPreviewView(markdown: content)
                 }
             }
-        }
-
-        private var previewIssueActions: some View {
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 154), spacing: DesignSystem.Spacing.sm, alignment: .leading)],
-                alignment: .leading,
-                spacing: DesignSystem.Spacing.sm
-            ) {
-                previewIssueRetryButton
-                previewIssueHealthButton
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-
-        private var previewIssueRetryButton: some View {
-            Button {
-                onRetry()
-            } label: {
-                previewActionLabel(L("reports.preview.issue.retry"), systemImage: "arrow.clockwise")
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(DesignSystem.Colors.accentSkyBlue)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityIdentifier("reports.preview.issue.retry")
-        }
-
-        private var previewIssueHealthButton: some View {
-            Button {
-                AppWindowRouter.shared.open(.settings(.supportHealth))
-            } label: {
-                previewActionLabel(L("reports.preview.issue.open_health"), systemImage: "stethoscope")
-            }
-            .buttonStyle(.bordered)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityIdentifier("reports.preview.issue.openHealth")
         }
 
         private var previewIsReady: Bool {
             !content.isEmpty && !isLoading && error == nil
         }
 
-        private var previewTone: DesignSystem.StatusTone {
-            if error != nil {
-                return .critical
+        private var previewDetail: String {
+            let lines = content.split(whereSeparator: \.isNewline)
+            let headings = lines.filter { $0.trimmingCharacters(in: .whitespaces).hasPrefix("#") }
+            let sections = max(1, headings.count)
+            let format: String
+            if lines.count == 1 {
+                format = L("reports.preview.one_line")
+            } else if sections == 1 {
+                format = L("reports.preview.one_section")
+            } else {
+                format = L("reports.preview.ready_detail")
             }
-            if isLoading {
-                return .info
-            }
-            if content.isEmpty {
-                return .neutral
-            }
-            return .success
-        }
-
-        private var previewIconName: String {
-            if error != nil {
-                return "exclamationmark.triangle.fill"
-            }
-            if isLoading {
-                return "doc.text.magnifyingglass"
-            }
-            if content.isEmpty {
-                return "doc.text"
-            }
-            return "checkmark.seal.fill"
-        }
-
-        private var previewStatusIconName: String {
-            if error != nil {
-                return "exclamationmark.triangle.fill"
-            }
-            if isLoading {
-                return "clock"
-            }
-            if content.isEmpty {
-                return "doc.text"
-            }
-            return "checkmark"
-        }
-
-        private var previewStatusText: String {
-            if error != nil {
-                return L("reports.preview.status.failed")
-            }
-            if isLoading {
-                return L("reports.preview.status.loading")
-            }
-            if content.isEmpty {
-                return L("reports.preview.status.empty")
-            }
-            return L("reports.preview.status.ready")
-        }
-
-        private var previewHeaderDetail: String {
-            if error != nil {
-                return L("reports.preview.failed_detail")
-            }
-            if isLoading {
-                return L("reports.preview.loading_detail")
-            }
-            if content.isEmpty {
-                return L("reports.preview.empty_detail")
-            }
-            return String(format: L("reports.preview.ready_detail"), previewSectionCount, previewLineCount)
-        }
-
-        private var previewLineCount: Int {
-            content.split(whereSeparator: \.isNewline).count
-        }
-
-        private var previewSectionCount: Int {
-            let count = content
-                .split(whereSeparator: \.isNewline)
-                .map { String($0).trimmingCharacters(in: .whitespaces) }
-                .filter { $0.hasPrefix("#") }
-                .count
-            return max(1, count)
-        }
-
-        private var previewCheckStrip: some View {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                Text("reports.preview.check.title")
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 180), spacing: DesignSystem.Spacing.sm, alignment: .topLeading)],
-                    alignment: .leading,
-                    spacing: DesignSystem.Spacing.sm
-                ) {
-                    previewCheckItem(
-                        titleKey: "reports.preview.check.story_title",
-                        detailKey: "reports.preview.check.story_detail",
-                        systemImage: "text.alignleft",
-                        accessibilityIdentifier: "reports.preview.check.story"
-                    )
-                    previewCheckItem(
-                        titleKey: "reports.preview.check.context_title",
-                        detailKey: "reports.preview.check.context_detail",
-                        systemImage: "note.text",
-                        accessibilityIdentifier: "reports.preview.check.context"
-                    )
-                    previewCheckItem(
-                        titleKey: "reports.preview.check.output_title",
-                        detailKey: "reports.preview.check.output_detail",
-                        systemImage: "doc.text",
-                        accessibilityIdentifier: "reports.preview.check.output"
-                    )
-                }
-            }
-            .accessibilityIdentifier("reports.preview.check")
-        }
-
-        private func previewCheckItem(
-            titleKey: String,
-            detailKey: String,
-            systemImage: String,
-            accessibilityIdentifier: String
-        ) -> some View {
-            HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
-                Image(systemName: systemImage)
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.accentSkyBlue)
-                    .frame(width: 16)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(LocalizedStringKey(titleKey))
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(DesignSystem.Colors.primaryText)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Text(LocalizedStringKey(detailKey))
-                        .font(.caption2)
-                        .foregroundColor(DesignSystem.Colors.secondaryText)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Spacer(minLength: 0)
-            }
-            .padding(DesignSystem.Spacing.sm)
-            .frame(minWidth: 160, maxWidth: .infinity, alignment: .topLeading)
-            .background(
-                RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                    .fill(DesignSystem.Colors.background.opacity(0.55))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                    .stroke(DesignSystem.Colors.separator.opacity(0.34), lineWidth: 1)
-            )
-            .accessibilityIdentifier(accessibilityIdentifier)
+            return String(format: format, sections, lines.count)
         }
     }
 
@@ -2304,39 +1945,17 @@ struct ReportsWorkspaceView: View {
         let markdown: String
 
         var body: some View {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                previewDocumentHeader
-
-                markdownBody
-                    .font(.body)
-                    .lineSpacing(5)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 28)
-                    .padding(.vertical, 24)
-                    .background(
-                        RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
-                            .fill(Color(nsColor: .textBackgroundColor).opacity(0.98))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: DesignSystem.Radius.sm)
-                            .stroke(DesignSystem.Colors.separator.opacity(0.35), lineWidth: 1)
-                    )
-            }
-            .padding(DesignSystem.Spacing.md)
-            .frame(maxWidth: 760, alignment: .topLeading)
-            .background(
-                RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                    .fill(DesignSystem.Colors.cardBackground.opacity(0.96))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                    .stroke(DesignSystem.Colors.separator.opacity(0.38), lineWidth: 1)
-            )
-            .shadow(color: Color.black.opacity(0.045), radius: 7, x: 0, y: 2)
-            .frame(maxWidth: .infinity, alignment: .top)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("reports.preview.document")
+            markdownBody
+                .font(.body)
+                .foregroundStyle(DesignSystem.Colors.primaryText)
+                .lineSpacing(4)
+                .textSelection(.enabled)
+                .frame(maxWidth: 680, alignment: .leading)
+                .padding(.horizontal, 26)
+                .padding(.vertical, 22)
+                .frame(maxWidth: .infinity, alignment: .top)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("reports.preview.document")
         }
 
         private var markdownBody: some View {
@@ -2422,37 +2041,6 @@ struct ReportsWorkspaceView: View {
                 )
             )) ?? AttributedString(value)
         }
-
-        private var previewDocumentHeader: some View {
-            HStack(alignment: .center, spacing: DesignSystem.Spacing.md) {
-                IconWell(
-                    systemImage: "doc.richtext",
-                    tone: .success,
-                    accessibilityLabel: L("reports.preview.document.title")
-                )
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("reports.preview.document.title")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundColor(DesignSystem.Colors.primaryText)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Text("reports.preview.document.detail")
-                        .font(DesignSystem.Typography.caption)
-                        .foregroundColor(DesignSystem.Colors.secondaryText)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Spacer(minLength: DesignSystem.Spacing.sm)
-
-                StatusPill(L("reports.preview.document.status"), systemImage: "curlybraces", tone: .success)
-                    .fixedSize(horizontal: true, vertical: false)
-            }
-            .accessibilityIdentifier("reports.preview.document.header")
-        }
-
     }
 
     private func exportCsv() {

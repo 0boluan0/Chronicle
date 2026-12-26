@@ -2182,6 +2182,27 @@ final class ChronicleUITests: XCTestCase {
                 app.descendants(matching: .any)["reports.\(kind).templatePresets.preview"]
                     .waitForExistence(timeout: 5)
             )
+
+            let preview = app.buttons["reports.\(kind).preview"]
+            XCTAssertTrue(scroll(reportsScroll, to: preview, attempts: 16, deltaY: -200))
+            XCTAssertTrue(revealControl(preview, in: reportsScroll))
+            clickElement(preview, in: app)
+            let document = app.descendants(matching: .any)["reports.preview.document.content"]
+            XCTAssertTrue(document.waitForExistence(timeout: 12))
+            XCTAssertTrue(accessibilityText(document).contains(title))
+            let expectedSaveLabel = kind == "daily"
+                ? surfaceLabel(english: "Save Daily Log", simplifiedChinese: "保存每日日志")
+                : surfaceLabel(english: "Save Weekly Summary", simplifiedChinese: "保存每周总结")
+            let save = app.buttons["reports.preview.save"]
+            XCTAssertTrue(save.waitForExistence(timeout: 5))
+            XCTAssertEqual(save.label, expectedSaveLabel)
+            XCTAssertTrue(save.isHittable && app.buttons["reports.preview.copy"].isHittable)
+            let period = app.staticTexts["reports.preview.period"]
+            XCTAssertTrue(period.waitForExistence(timeout: 5))
+            XCTAssertEqual(accessibilityText(period).contains(" ~ "), kind == "weekly")
+            recordWindow(app, kind == "daily" ? "43-log-preview" : "44-week-preview")
+            clickElement(app.buttons["reports.preview.close"], in: app)
+            XCTAssertTrue(waitUntil(timeout: 5) { !document.exists })
         }
         XCTAssertFalse(app.descendants(matching: .any)["reports.closeout.workspace"].exists)
 
@@ -2384,8 +2405,8 @@ final class ChronicleUITests: XCTestCase {
                         simplifiedChinese: "上次导出失败。请重试，如果仍然失败，请重新选择文件夹。"
                     ),
                     "csv": surfaceLabel(
-                        english: "Existing files kept; CSV saved as \(csvFileName)",
-                        simplifiedChinese: "已保留现有文件；CSV 另存为：\(csvFileName)"
+                        english: "Saved a CSV copy and kept the originals · \(csvFileName)",
+                        simplifiedChinese: "CSV 已另存为副本，原文件已保留 · \(csvFileName)"
                     )
                 ],
                 discardedLegacyMessages: [
@@ -2397,8 +2418,8 @@ final class ChronicleUITests: XCTestCase {
             )
 
             let expectedTimesheetText = surfaceLabel(
-                english: "Other existing files kept; Chronicle timesheet updated: \(timesheetFileName)",
-                simplifiedChinese: "已保留其他文件；Chronicle 导出的工时报表已更新：\(timesheetFileName)"
+                english: "Updated the Chronicle timesheet and kept the other files · \(timesheetFileName)",
+                simplifiedChinese: "已更新 Chronicle 导出的工时表，其他文件已保留 · \(timesheetFileName)"
             )
             let restoredTimesheet = app.descendants(matching: .any)
                 .matching(
