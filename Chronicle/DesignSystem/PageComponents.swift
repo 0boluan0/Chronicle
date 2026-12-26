@@ -1,13 +1,28 @@
 import SwiftUI
 
+/// Draw the original artwork inside the journal. The application icon
+/// supplied by macOS may include an additional system plate and margin.
+struct JournalMark: View {
+    let side: CGFloat
+    private static let image = Bundle.main.url(forResource: "Journal", withExtension: "icns")
+        .flatMap { NSImage(contentsOf: $0) } ?? NSApp.applicationIconImage ?? NSImage()
+
+    var body: some View {
+        Image(nsImage: Self.image)
+            .resizable()
+            .interpolation(.high)
+            .scaledToFit()
+            .frame(width: side, height: side)
+            .accessibilityHidden(true)
+    }
+}
+
 struct SidebarIdentity<Detail: View>: View {
     @ViewBuilder let detail: () -> Detail
 
     var body: some View {
         HStack(spacing: 9) {
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable().scaledToFit().frame(width: 39, height: 39)
-                .accessibilityHidden(true)
+            JournalMark(side: 39)
             VStack(alignment: .leading, spacing: 3) {
                 Text("app.name").font(DesignSystem.Typography.wordmark)
                 detail().font(DesignSystem.Typography.caption)

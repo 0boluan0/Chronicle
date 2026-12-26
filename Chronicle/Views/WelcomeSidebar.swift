@@ -76,9 +76,7 @@ struct WelcomeSidebar: View {
 
     private var identity: some View {
         HStack(spacing: 8) {
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable().scaledToFit().frame(width: 37, height: 37)
-                .accessibilityHidden(true)
+            JournalMark(side: 37)
             VStack(alignment: .leading, spacing: 1) {
                 Text("app.name")
                     .font(DesignSystem.Typography.wordmark)

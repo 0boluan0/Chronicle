@@ -413,11 +413,11 @@ extension TimeEstimateTests {
             XCTAssertNotNil(NSImage(systemSymbolName: symbol, accessibilityDescription: nil), symbol)
         }
         let url = try XCTUnwrap(Bundle.main.url(forResource: "Journal", withExtension: "icns"))
-        let appIcon = try XCTUnwrap(NSImage(contentsOf: url))
+        XCTAssertNotNil(NSImage(contentsOf: url))
         for dark in [false, true] {
             let symbols = HStack(spacing: 20) {
                 ForEach([16, 32, 54, 128] as [CGFloat], id: \.self) { size in
-                    Image(nsImage: appIcon).resizable().frame(width: size, height: size)
+                    JournalMark(side: size)
                 }
                 Image(nsImage: mark).renderingMode(.template)
                 Image(nsImage: mark).renderingMode(.template).resizable().frame(width: 54, height: 54)

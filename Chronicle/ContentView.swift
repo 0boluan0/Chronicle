@@ -243,10 +243,7 @@ struct ContentView: View {
 
     private var header: some View {
         HStack(spacing: DesignSystem.Spacing.sm) {
-            Image(nsImage: NSApplication.shared.applicationIconImage)
-                .resizable().scaledToFit()
-                .frame(width: 30, height: 30)
-                .accessibilityHidden(true)
+            JournalMark(side: 30)
             Text("app.name")
                 .font(DesignSystem.Typography.wordmark)
 
