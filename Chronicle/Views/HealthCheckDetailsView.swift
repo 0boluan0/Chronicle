@@ -14,7 +14,6 @@ struct HealthCheckDetailsView: View {
     @ObservedObject private var healthCheckService = HealthCheckService.shared
     @ObservedObject private var feedbackBundleService = FeedbackBundleService.shared
 
-    @State private var isHeaderCloseHovering = false
     @State private var statusMessage: String?
     @State private var statusIsError = false
     @State private var ownsFeedbackBundleCreation = false
@@ -59,7 +58,7 @@ struct HealthCheckDetailsView: View {
             maxHeight: .infinity,
             alignment: .topLeading
         )
-        .background(DesignSystem.Colors.background)
+        .background(DesignSystem.Colors.paper)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("selfCheck.page")
         .onAppear {
@@ -74,9 +73,7 @@ struct HealthCheckDetailsView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .top, spacing: 12) {
-            IconWell(systemImage: readinessIconName, tone: readinessTone)
-                .accessibilityHidden(true)
+        HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("self_check.details.title")
                     .font(DesignSystem.Typography.title)
@@ -89,6 +86,8 @@ struct HealthCheckDetailsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            StatusPill(readinessStatusText, systemImage: readinessStatusIconName, tone: readinessTone)
+                .accessibilityIdentifier("selfCheck.header.status")
             headerCloseButton
         }
         .padding(.horizontal, DesignSystem.Spacing.lg)
@@ -101,21 +100,11 @@ struct HealthCheckDetailsView: View {
             closeHealthDetails()
         } label: {
             Image(systemName: "xmark")
-                .font(.caption.weight(.semibold))
-                .foregroundColor(DesignSystem.Colors.secondaryText)
-                .frame(width: 28, height: 28)
-                .background(
-                    Circle()
-                        .fill(isHeaderCloseHovering ? DesignSystem.Colors.separator.opacity(0.18) : DesignSystem.Colors.cardBackground.opacity(0.68))
-                )
-                .overlay(
-                    Circle()
-                        .stroke(DesignSystem.Colors.separator.opacity(isHeaderCloseHovering ? 0.36 : 0.22), lineWidth: 1)
-                )
+                .font(.body.weight(.medium))
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
+                .frame(width: 24, height: 24)
         }
-        .buttonStyle(.borderless)
-        .contentShape(Circle())
-        .onHover { isHeaderCloseHovering = $0 }
+        .buttonStyle(SubtleButtonStyle(tint: DesignSystem.Colors.secondaryText))
         .help(L("actions.close"))
         .accessibilityLabel(L("actions.close"))
         .accessibilityIdentifier("selfCheck.headerClose")
@@ -142,9 +131,10 @@ struct HealthCheckDetailsView: View {
     }
 
     private var actions: some View {
-        SectionCard {
+        VStack(alignment: .leading, spacing: 16) {
+            Divider().accessibilityHidden(true)
             checkAndRepairActions
-            Divider()
+            Divider().accessibilityHidden(true)
             shareEvidenceActions
         }
         .accessibilityElement(children: .contain)
@@ -168,7 +158,6 @@ struct HealthCheckDetailsView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(DesignSystem.StatusTone.info.buttonFill)
                 .disabled(healthCheckService.isRunning)
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("selfCheck.actions.run")
 
                 Button {
@@ -178,7 +167,6 @@ struct HealthCheckDetailsView: View {
                 }
                 .buttonStyle(.bordered)
                 .disabled(isCreatingFeedbackBundle)
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("selfCheck.actions.openPreferences")
 
                 if shouldShowAccessibilityAction {
@@ -190,7 +178,6 @@ struct HealthCheckDetailsView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(DesignSystem.StatusTone.info.buttonFill)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("selfCheck.actions.grantAccessibility")
 
                     Button {
@@ -199,7 +186,6 @@ struct HealthCheckDetailsView: View {
                         healthActionLabel(L("preferences.window_titles.open_settings"), systemImage: "gearshape.2")
                     }
                     .buttonStyle(.bordered)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("selfCheck.actions.openAccessibilitySettings")
                 }
             }
@@ -222,7 +208,6 @@ struct HealthCheckDetailsView: View {
                     healthActionLabel(L("self_check.details.open_app_support"), systemImage: "folder")
                 }
                 .buttonStyle(.bordered)
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("selfCheck.actions.openAppSupport")
 
                 Button {
@@ -232,7 +217,6 @@ struct HealthCheckDetailsView: View {
                 }
                 .buttonStyle(.bordered)
                 .disabled(isCreatingFeedbackBundle && !ownsFeedbackBundleCreation)
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("selfCheck.actions.createBundle")
             }
         }
@@ -284,6 +268,7 @@ struct HealthCheckDetailsView: View {
             }
 
             content()
+                .padding(.leading, 24)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
@@ -291,7 +276,7 @@ struct HealthCheckDetailsView: View {
     }
 
     private func healthActionButtons<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        ActionButtonGrid(minimumItemWidth: 162) {
+        MetadataLine(spacing: 9, lineSpacing: 9) {
             content()
         }
     }
@@ -316,34 +301,31 @@ struct HealthCheckDetailsView: View {
     }
 
     private var readinessSummarySection: some View {
-        SectionCard {
-            AdaptiveRow(leadingWidth: 202, spacing: 9, rowSpacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
+            AdaptiveRow(leadingWidth: 144, rowSpacing: 8) {
                 Text(LocalizedStringKey(readinessHeadlineKey))
-                    .font(DesignSystem.Typography.sectionHeader)
+                    .font(DesignSystem.Typography.panelTitle)
                     .foregroundStyle(DesignSystem.Colors.primaryText)
                     .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("selfCheck.header.headline")
-                StatusPill(readinessStatusText, systemImage: readinessStatusIconName, tone: readinessTone)
-                    .accessibilityIdentifier("selfCheck.header.status")
-            }
-            Text(LocalizedStringKey(readinessDetailKey))
-                .font(DesignSystem.Typography.caption)
-                .foregroundStyle(DesignSystem.Colors.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-            if healthCheckService.lastReport != nil {
-                Divider()
-                SummaryGrid(minimum: 112, spacing: 8) {
-                    MetricValueView(title: "self_check.details.evidence_metric", value: "\(evidenceItems.count)",
-                                    systemImage: "checklist", tone: .info)
-                        .accessibilityIdentifier("selfCheck.readiness.metric.evidence")
-                    MetricValueView(title: "self_check.details.warnings_metric", value: "\(issueCounts.warnings)",
-                                    systemImage: "exclamationmark.triangle", tone: issueCounts.warnings > 0 ? .warning : .neutral)
-                        .accessibilityIdentifier("selfCheck.readiness.metric.warnings")
-                    MetricValueView(title: "self_check.details.errors_metric", value: "\(issueCounts.errors)",
-                                    systemImage: "xmark.octagon", tone: issueCounts.errors > 0 ? .critical : .neutral)
-                        .accessibilityIdentifier("selfCheck.readiness.metric.errors")
+                if healthCheckService.lastReport != nil {
+                    MetadataLine(spacing: 14) {
+                        JournalCount(title: "self_check.details.evidence_metric", value: "\(evidenceItems.count)")
+                            .accessibilityIdentifier("selfCheck.readiness.metric.evidence")
+                        JournalCount(title: "self_check.details.warnings_metric", value: "\(issueCounts.warnings)",
+                                     tone: issueCounts.warnings > 0 ? .warning : .neutral)
+                            .accessibilityIdentifier("selfCheck.readiness.metric.warnings")
+                        JournalCount(title: "self_check.details.errors_metric", value: "\(issueCounts.errors)",
+                                     tone: issueCounts.errors > 0 ? .critical : .neutral)
+                            .accessibilityIdentifier("selfCheck.readiness.metric.errors")
+                    }
                 }
             }
+            Text(LocalizedStringKey(readinessDetailKey))
+                .font(.body)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
             if readinessState == .blocked || readinessState == .attention {
                 readinessNextActionBaseButton
                     .buttonStyle(.borderedProminent)
@@ -380,11 +362,11 @@ struct HealthCheckDetailsView: View {
     @ViewBuilder
     private var issuesSection: some View {
         if let error = healthCheckService.lastError, !error.isEmpty {
-            SectionCard(title: "self_check.details.issues") {
+            JournalSection(title: "self_check.details.issues") {
                 healthCheckFailureRow(error)
             }
         } else if let report = healthCheckService.lastReport, !report.issues.isEmpty {
-            SectionCard(title: "self_check.details.issues") {
+            JournalSection(title: "self_check.details.issues") {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(sortedHealthIssues(report.issues)) { issue in
                         healthIssueRow(issue)
@@ -885,7 +867,7 @@ struct HealthCheckDetailsView: View {
     }
 
     private var evidenceSection: some View {
-        SectionCard(title: "self_check.details.evidence_title") {
+        JournalSection(title: "self_check.details.evidence_title") {
             if let report = healthCheckService.lastReport {
                 if evidenceItems.isEmpty {
                     healthNoEvidenceView
@@ -1339,21 +1321,6 @@ struct HealthCheckDetailsView: View {
             return "exclamationmark"
         case .ready:
             return "checkmark"
-        }
-    }
-
-    private var readinessIconName: String {
-        switch readinessState {
-        case .notRun:
-            return "stethoscope"
-        case .running:
-            return "waveform.path.ecg"
-        case .failed, .blocked:
-            return "xmark.octagon.fill"
-        case .attention:
-            return "exclamationmark.triangle.fill"
-        case .ready:
-            return "checkmark.seal.fill"
         }
     }
 

@@ -928,6 +928,54 @@ extension TimeEstimateTests {
     }
 
     @MainActor
+    func testCategoryKeyUsesTheSavedSwatchAndKeepsMissingPresetsDistinct() throws {
+        let tags = [
+            TagRow(id: 3, name: "CODING", color: "#375B22"),
+            TagRow(id: 5, name: "Reading", color: nil),
+            TagRow(id: 8, name: "Study/Research", color: "#7D356D")
+        ]
+        let key = StarterCategoryPreview(tags: tags)
+        let coding = try XCTUnwrap(key.items.first { $0.preset == "Coding" })
+        XCTAssertEqual(coding.name, "CODING")
+        XCTAssertEqual(coding.colorHex, "#375B22")
+        let reading = try XCTUnwrap(key.items.first { $0.preset == "Reading" })
+        XCTAssertTrue(reading.isReady)
+        XCTAssertNil(reading.colorHex)
+        let missing = try XCTUnwrap(key.items.first { $0.preset == "Meetings" })
+        XCTAssertFalse(missing.isReady)
+        XCTAssertEqual(missing.colorHex, DatabaseService.defaultTags.first { $0.name == "Meetings" }?.color)
+        XCTAssertEqual(key.items.filter(\.isReady).count, 3)
+        let language = AppLanguageManager.shared
+        let saved = language.currentLanguage
+        defer { language.currentLanguage = saved }
+        for id in ["en", "zh-Hans"] {
+            language.currentLanguage = id
+            for width: CGFloat in [352, 610] {
+                let dark = (width > 400) == (id == "en")
+                let sample = JournalSection(title: "tags.review.title", summary: {
+                    JournalCount(title: "tags.review.total", value: "108")
+                    JournalCount(title: "tags.review.starters", value: "3", tone: .warning)
+                    JournalCount(title: "tags.review.custom", value: "105")
+                }) {
+                    key
+                    MetadataLine(spacing: 8, lineSpacing: 8) {
+                        Button(L("tags.review.restore_starters"), systemImage: "arrow.clockwise") {}
+                        Button(L("tags.review.add_custom"), systemImage: "plus") {}
+                    }
+                }
+                .frame(width: width)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(20)
+                .background(DesignSystem.Colors.paper)
+                .environment(\.colorScheme, dark ? .dark : .light)
+                .environment(\.locale, language.currentLocale)
+                try capture(sample, name: "\(id)-key-\(Int(width))", dark: dark, width: width + 40,
+                            heights: width < 400 ? 270...464 : 175...328)
+            }
+        }
+    }
+
+    @MainActor
     func testReportComposerWrapsAndKeepsBothTemplatesAndTheFullFolderPath() throws {
         let language = AppLanguageManager.shared
         let saved = language.currentLanguage

@@ -228,9 +228,9 @@
 "self_check.details.title" = "检查详情";
 "self_check.details.actions" = "建议操作";
 "self_check.details.actions_repair_title" = "检查与修复";
-"self_check.details.actions_repair_detail" = "重新检查记录和文件保存情况。需要更改权限时，请打开设置。";
+"self_check.details.actions_repair_detail" = "检查记录和文件访问情况，或打开设置调整记录方式。";
 "self_check.details.actions_evidence_title" = "诊断资料";
-"self_check.details.actions_evidence_detail" = "摘要和支持包可能包含文件路径和技术信息。分享前请先检查，Chronicle 不会自动发送。";
+"self_check.details.actions_evidence_detail" = "摘要和支持包可能含有文件路径和技术信息。请在分享前检查内容。Chronicle 不会自动发送。";
 "self_check.details.open_app_support" = "打开数据文件夹";
 "self_check.details.opened_folder" = "已打开：%@";
 "self_check.details.bundle_create" = "生成支持包";
@@ -1937,7 +1937,7 @@
 "reports.choose_folder" = "选择文件夹…";
 "reports.opened_folder" = "已打开文件夹。";
 "wizard.title" = "常用应用";
-"wizard.subtitle" = "按使用时长排列。保存后，新活动会按这里的选择分类。";
+"wizard.subtitle" = "按使用时长排序。保存后，新记录会采用这里的分类。";
 "wizard.user_goal" = "这里花一点时间整理，之后的今日日志和周总结会更容易读。";
 "wizard.range" = "范围";
 "wizard.range.detail" = "%@";
@@ -2005,7 +2005,7 @@
 "apps.review.focus_title" = "有些应用还没有明确的分类";
 "apps.review.focus_detail" = "改动会用于新记录。已有记录可以单独更新。";
 "apps.review.ready_title" = "当前没有待分类的应用";
-"apps.review.ready_detail" = "在下方调整每个应用的分类方式和默认分类。";
+"apps.review.ready_detail" = "为每个应用指定默认分类，或选择手动分类。";
 "apps.review.status.ready" = "已完成";
 "apps.review.status.needs_attention" = "%d 个待处理";
 "apps.review.untagged" = "无分类";
@@ -2120,9 +2120,9 @@
 "tags.page.subtitle" = "管理日志和每周总结中使用的分类。";
 "tags.review.title" = "分类概况";
 "tags.review.ready_headline" = "已添加全部预设分类";
-"tags.review.ready_copy" = "下方可以修改名称和颜色。日志中会使用你保存的名称。";
+"tags.review.ready_copy" = "日志使用已保存的名称。你可以在下方修改名称和颜色。";
 "tags.review.missing_headline" = "缺少部分预设分类";
-"tags.review.missing_copy" = "带加号的分类可以恢复。已添加的分类会保留。";
+"tags.review.missing_copy" = "恢复预设时，只会补上标有加号的分类。";
 "tags.review.empty_headline" = "可用的预设分类";
 "tags.review.empty_copy" = "可以先添加这些分类，稍后再改名字和颜色。";
 "tags.review.total" = "全部";
@@ -2130,7 +2130,7 @@
 "tags.review.custom" = "自定义";
 "tags.review.review_apps" = "为应用分类";
 "tags.review.restore_starters" = "恢复预设分类";
-"tags.review.add_custom" = "自定义分类";
+"tags.review.add_custom" = "添加自定义分类";
 "tags.review.default_custom_name" = "新的分类";
 "tags.review.starter_preview.title" = "基础分类预览";
 "tags.review.starter_preview.detail" = "这些分区会先给今日日志一个可读结构，之后再调整名称和颜色。";
@@ -2201,7 +2201,7 @@
 "rules.review.suggestions_headline" = "有新的规则建议";
 "rules.review.suggestions_copy" = "根据你多次修改的分类生成。采纳前可以在下方检查匹配条件。";
 "rules.review.empty_headline" = "还没有规则";
-"rules.review.empty_copy" = "可以按应用自动分类。若允许保存完整窗口标题，还可以按标题中的课程编号分类。";
+"rules.review.empty_copy" = "可以按应用分类。允许保存完整窗口标题后，也可以匹配 ST447 这样的课程编号。";
 "rules.review.paused_headline" = "有规则已暂停";
 "rules.review.paused_copy" = "暂停的规则不会自动分类。可以在下方检查并重新启用。";
 "rules.review.ready_headline" = "规则已启用";
@@ -2229,7 +2229,7 @@
 "rules.create.status.name_needed" = "需要名称";
 "rules.create.status.ready" = "可创建";
 "rules.library.title" = "已有规则";
-"rules.library.hint" = "优先按规则分类，然后才使用应用的默认分类。";
+"rules.library.hint" = "先匹配规则。没有匹配项时，使用应用的默认分类。";
 "rules.library.note" = "重新计算只影响所选日期内的记录，手动修改会保留。";
 "rules.empty.title" = "还没有保存规则";
 "rules.empty.subtitle" = "可以自己创建，或从建议中选择。";
@@ -2299,7 +2299,7 @@
 "rules.suggestions.count" = "%d 条待处理";
 "rules.suggestions.loading" = "正在查找重复的分类修改…";
 "rules.suggestions.empty" = "暂时没有建议";
-"rules.suggestions.empty_hint" = "多次把相似记录改到同一分类后，这里会出现建议。";
+"rules.suggestions.empty_hint" = "多次把相似的记录改到同一分类后，这里会出现相应的规则建议。";
 "rules.suggestions.empty.review_apps" = "查看应用分类";
 "rules.suggestions.summary" = "%@ → %@";
 "rules.suggestions.detail" = "手动修改 %d/%d（%@）· 适用范围 %@";

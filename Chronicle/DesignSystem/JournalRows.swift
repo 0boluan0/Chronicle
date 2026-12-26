@@ -2,23 +2,66 @@ import SwiftUI
 
 /// Groups on a continuous page. Keep the controls that belong to a single
 /// record together, with a single rule where a new topic starts.
-struct JournalSection<Content: View>: View {
+struct JournalSection<Summary: View, Content: View>: View {
     let title: LocalizedStringKey
-    @ViewBuilder let content: () -> Content
+    let summary: Summary
+    let content: Content
+
+    init(title: LocalizedStringKey, @ViewBuilder summary: () -> Summary = { EmptyView() },
+         @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.summary = summary()
+        self.content = content()
+    }
+
+    private var heading: some View {
+        Text(title)
+            .font(DesignSystem.Typography.panelTitle)
+            .foregroundStyle(DesignSystem.Colors.primaryText)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Rectangle().fill(DesignSystem.Colors.hairline).frame(height: 1)
                 .accessibilityHidden(true)
-            Text(title)
-                .font(DesignSystem.Typography.panelTitle)
-                .foregroundStyle(DesignSystem.Colors.primaryText)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityAddTraits(.isHeader)
+            if Summary.self == EmptyView.self {
+                heading.padding(.top, 4)
+            } else {
+                AdaptiveRow(leadingWidth: 170, rowSpacing: 8) {
+                    heading
+                    MetadataLine(spacing: 16) { summary }
+                }
                 .padding(.top, 4)
-            content()
+            }
+            content
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Small reference counts stay next to the heading, leaving the actual
+/// categories and actions in view. A label wraps with its value as one unit.
+struct JournalCount: View {
+    let title: LocalizedStringKey
+    let value: String
+    var tone: DesignSystem.StatusTone = .neutral
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Text(title)
+                .font(DesignSystem.Typography.caption)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(verbatim: value)
+                .font(.system(size: 14, weight: .semibold).monospacedDigit())
+                .foregroundStyle(tone == .neutral ? DesignSystem.Colors.primaryText : tone.color)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(Text(verbatim: value))
     }
 }
 

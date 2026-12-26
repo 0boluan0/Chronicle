@@ -85,11 +85,18 @@ struct TaggingSetupWizardView: View {
     }
 
     var body: some View {
-        SectionCard(title: "wizard.title") {
+        JournalSection(title: "wizard.title", summary: {
+            if !suggestions.isEmpty {
+                JournalCount(title: "wizard.summary.apps", value: "\(suggestions.count)")
+                JournalCount(title: "wizard.summary.unassigned", value: "\(unassignedCount)",
+                             tone: unassignedCount == 0 ? .neutral : .warning)
+                JournalCount(title: "wizard.summary.pending", value: "\(pendingChangesCount)")
+                JournalCount(title: "wizard.summary.time", value: formatDuration(totalDurationSeconds))
+            }
+        }) {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
                 wizardIntro
                 wizardControls
-                if !suggestions.isEmpty { wizardSummaryStrip }
                 statusView
 
                 if suggestions.isEmpty {
@@ -194,36 +201,6 @@ struct TaggingSetupWizardView: View {
                 .font(DesignSystem.Typography.smallLabel)
                 .foregroundStyle(hasPendingChanges ? DesignSystem.Colors.accentSkyBlue : DesignSystem.Colors.secondaryText)
         }
-    }
-
-    private var wizardSummaryStrip: some View {
-        SummaryGrid(minimum: 108, spacing: 12) {
-            MetricValueView(
-                title: "wizard.summary.apps",
-                value: "\(suggestions.count)",
-                systemImage: "app.badge",
-                tone: suggestions.isEmpty ? .neutral : .info
-            )
-            MetricValueView(
-                title: "wizard.summary.unassigned",
-                value: "\(unassignedCount)",
-                systemImage: "exclamationmark.triangle.fill",
-                tone: unassignedCount == 0 ? .success : .warning
-            )
-            MetricValueView(
-                title: "wizard.summary.pending",
-                value: "\(pendingChangesCount)",
-                systemImage: "pencil",
-                tone: pendingChangesCount == 0 ? .neutral : .info
-            )
-            MetricValueView(
-                title: "wizard.summary.time",
-                value: formatDuration(totalDurationSeconds),
-                systemImage: "clock",
-                tone: totalDurationSeconds == 0 ? .neutral : .success
-            )
-        }
-        .padding(.vertical, DesignSystem.Spacing.xs)
     }
 
     private var wizardControls: some View {

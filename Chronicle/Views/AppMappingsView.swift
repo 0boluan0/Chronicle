@@ -201,41 +201,16 @@ struct AppMappingsView: View {
         onDepartureProtectionChange(departureProtection)
     }
 
-    private var mappingSummaryStrip: some View {
-        SummaryGrid(minimum: 108, spacing: 12) {
-            MetricValueView(
-                title: "apps.summary.needs_review",
-                value: "\(needsReviewMappingCount)",
-                systemImage: "exclamationmark.triangle.fill",
-                tone: needsReviewMappingCount == 0 ? .success : .warning
-            )
-
-            MetricValueView(
-                title: "apps.summary.ready",
-                value: "\(readyMappingCount)",
-                systemImage: "checkmark.seal.fill",
-                tone: .success
-            )
-
-            MetricValueView(
-                title: "apps.summary.manual",
-                value: "\(manualOnlyMappingCount)",
-                systemImage: "hand.point.left.fill",
-                tone: manualOnlyMappingCount == 0 ? .neutral : .warning
-            )
-
-            MetricValueView(
-                title: "apps.summary.visible",
-                value: "\(filteredMappings.count)",
-                systemImage: "line.3.horizontal.decrease.circle",
-                tone: .info
-            )
-        }
-        .padding(.vertical, DesignSystem.Spacing.xs)
-    }
-
     private var mappingReviewBoard: some View {
-        SectionCard(title: "apps.review.title") {
+        JournalSection(title: "apps.review.title", summary: {
+            if !appMappings.isEmpty {
+                JournalCount(title: "apps.summary.needs_review", value: "\(needsReviewMappingCount)",
+                             tone: needsReviewMappingCount == 0 ? .neutral : .warning)
+                JournalCount(title: "apps.summary.ready", value: "\(readyMappingCount)")
+                JournalCount(title: "apps.summary.manual", value: "\(manualOnlyMappingCount)")
+                JournalCount(title: "apps.summary.visible", value: "\(filteredMappings.count)")
+            }
+        }) {
             AdaptiveRow(leadingWidth: 188) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(LocalizedStringKey(needsReviewMappingCount == 0 ? "apps.review.ready_title" : "apps.review.focus_title"))
@@ -249,7 +224,6 @@ struct AppMappingsView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 mappingReviewActions
             }
-            if !appMappings.isEmpty { mappingSummaryStrip }
             if !mappingReviewCandidates.isEmpty {
                 Divider()
                 HStack(spacing: 12) {
@@ -476,7 +450,7 @@ struct AppMappingsView: View {
     }
 
     private var mappingFilterBar: some View {
-        SectionCard(title: "apps.filters.title") {
+        JournalSection(title: "apps.filters.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
                 // This is a fixed pair of controls, so keeping it non-lazy makes
                 // both actions discoverable to VoiceOver before the user scrolls.

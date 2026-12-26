@@ -173,7 +173,7 @@ struct TagsManagementView: View {
 
             StatusBannerView(status: lastActionMessage, accessibilityIdentifier: "tagsRules.status")
 
-            tagReviewCard
+            tagReviewSection
             tagComposer
             tagLibrary
         }
@@ -190,75 +190,43 @@ struct TagsManagementView: View {
         }
     }
 
-    private var tagReviewCard: some View {
-        SectionCard(title: "tags.review.title") {
-            SummaryGrid(minimum: 98) {
-                MetricValueView(title: "tags.review.total", value: "\(tags.count)",
-                                systemImage: "rectangle.split.3x1", tone: .info)
-                MetricValueView(title: "tags.review.starters", value: "\(starterCategoryCount)",
-                                systemImage: "checklist", tone: missingStarterTags.isEmpty ? .info : .warning)
-                MetricValueView(title: "tags.review.custom", value: "\(customCategoryCount)",
-                                systemImage: "paintbrush.pointed", tone: .info)
-            }
-            Divider()
-            HStack(spacing: 8) {
-                Text(LocalizedStringKey(tagReviewHeadlineKey))
-                    .font(.headline)
-                    .foregroundStyle(DesignSystem.Colors.primaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 4)
-                if !missingStarterTags.isEmpty {
+    private var tagReviewSection: some View {
+        JournalSection(title: "tags.review.title", summary: {
+            JournalCount(title: "tags.review.total", value: "\(tags.count)")
+            JournalCount(title: "tags.review.starters", value: "\(starterCategoryCount)",
+                         tone: missingStarterTags.isEmpty ? .neutral : .warning)
+            JournalCount(title: "tags.review.custom", value: "\(customCategoryCount)")
+        }) {
+            if !missingStarterTags.isEmpty {
+                AdaptiveRow(leadingWidth: 178) {
+                    Text(LocalizedStringKey(tagReviewHeadlineKey))
+                        .font(DesignSystem.Typography.sectionHeader)
+                        .foregroundStyle(DesignSystem.Colors.primaryText)
+                        .fixedSize(horizontal: false, vertical: true)
                     StatusPill(String(format: L("tags.review.starter_preview.missing"), missingStarterTags.count),
                                systemImage: "plus.circle", tone: .warning)
                 }
-            }
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 153), spacing: 12, alignment: .leading)],
-                alignment: .leading, spacing: 10
-            ) {
-                ForEach(starterCategoryPreviewItems) { item in
-                    HStack(spacing: 7) {
-                        Circle().fill(item.color).frame(width: 9, height: 9)
-                            .overlay { Circle().strokeBorder(.primary.opacity(0.12), lineWidth: 0.5) }
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(item.displayName)
-                                .font(.body)
-                                .foregroundStyle(DesignSystem.Colors.primaryText)
-                            if item.displayName != item.name {
-                                Text(item.name)
-                                    .font(DesignSystem.Typography.caption)
-                                    .foregroundStyle(DesignSystem.Colors.secondaryText)
-                            }
-                        }
-                        .fixedSize(horizontal: false, vertical: true)
-                        if !item.isReady {
-                            Image(systemName: "plus.circle")
-                                .foregroundStyle(DesignSystem.Colors.caution)
-                        }
-                    }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(item.displayName == item.name
-                        ? item.accessibilityLabel
-                        : "\(item.displayName), \(item.accessibilityLabel)")
+            } else {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(DesignSystem.Colors.positive)
+                        .accessibilityHidden(true)
+                    Text(LocalizedStringKey(tagReviewHeadlineKey))
+                        .font(DesignSystem.Typography.smallLabel)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
                 }
             }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("tags.review.starterPreview")
+            StarterCategoryPreview(tags: tags)
 
             Text(LocalizedStringKey(tagReviewDetailKey))
                 .font(DesignSystem.Typography.caption)
                 .foregroundStyle(DesignSystem.Colors.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
 
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    primaryTagReviewAction
-                    secondaryTagReviewActions
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    primaryTagReviewAction
-                    secondaryTagReviewActions
-                }
+            MetadataLine(spacing: 8, lineSpacing: 8) {
+                primaryTagReviewAction
+                secondaryTagReviewActions
             }
         }
     }
@@ -303,7 +271,7 @@ struct TagsManagementView: View {
     }
 
     private var tagComposer: some View {
-        SectionCard(title: "tags.create.title") {
+        JournalSection(title: "tags.create.title") {
             AdaptiveRow(leadingWidth: 200) {
                 tagNameInput
                 HStack(spacing: 12) {
@@ -417,20 +385,11 @@ struct TagsManagementView: View {
     }
 
     private var tagLibrary: some View {
-        SectionCard(title: "tags.library.title") {
+        JournalSection(title: "tags.library.title", summary: {
+            JournalCount(title: "tags.summary.colored", value: "\(customColorCount)")
+            JournalCount(title: "tags.summary.default_color", value: "\(tags.count - customColorCount)")
+        }) {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                HStack(spacing: 20) {
-                    HStack(spacing: 5) {
-                        Label("tags.summary.colored", systemImage: "paintpalette")
-                        Text("\(customColorCount)")
-                    }
-                    HStack(spacing: 5) {
-                        Label("tags.summary.default_color", systemImage: "circle.dotted")
-                        Text("\(tags.count - customColorCount)")
-                    }
-                }
-                .font(DesignSystem.Typography.caption.monospacedDigit())
-                .foregroundStyle(DesignSystem.Colors.secondaryText)
                 Text("tags.library.hint")
                     .font(DesignSystem.Typography.caption)
                     .foregroundColor(DesignSystem.Colors.secondaryText)
@@ -499,20 +458,6 @@ struct TagsManagementView: View {
         }
     }
 
-    private var starterCategoryPreviewItems: [StarterCategoryPreviewItem] {
-        DatabaseService.defaultTags.map { tag in
-            let isReady = existingTagNameKeys.contains(normalizedTagName(tag.name))
-            return StarterCategoryPreviewItem(
-                name: tag.name,
-                colorHex: tag.color,
-                isReady: isReady,
-                accessibilityLabel: isReady
-                    ? String(format: L("tags.review.starter_preview.item_ready"), tag.name)
-                    : String(format: L("tags.review.starter_preview.item_missing"), tag.name)
-            )
-        }
-    }
-
     private enum TagsReviewState: Equatable {
         case empty
         case missingStarters
@@ -549,10 +494,6 @@ struct TagsManagementView: View {
         case .ready:
             return "tags.review.ready_copy"
         }
-    }
-
-    private func normalizedTagName(_ name: String) -> String {
-        name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
     private func reloadTags() {
@@ -725,19 +666,83 @@ struct TagsManagementView: View {
     }
 }
 
-private struct StarterCategoryPreviewItem: Identifiable {
-    let name: String
-    let colorHex: String
-    let isReady: Bool
-    let accessibilityLabel: String
+private func normalizedTagName(_ name: String) -> String {
+    name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+}
 
-    var id: String {
-        name.lowercased()
+/// Preview the saved label and color, including a deliberately cleared color.
+/// Use the starter swatch only for categories that would be restored.
+struct StarterCategoryPreview: View {
+    let items: [StarterCategoryPreviewItem]
+
+    init(tags: [TagRow]) {
+        let saved = Dictionary(tags.map { (normalizedTagName($0.name), $0) },
+                               uniquingKeysWith: { first, _ in first })
+        items = DatabaseService.defaultTags.map { starter in
+            let current = saved[normalizedTagName(starter.name)]
+            return StarterCategoryPreviewItem(
+                preset: starter.name, name: current?.name ?? starter.name,
+                colorHex: current == nil ? starter.color : current?.color,
+                isReady: current != nil
+            )
+        }
     }
 
-    // The English preset name is also the identifier used in existing logs and rules.
+    var body: some View {
+        LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: 153), spacing: 12, alignment: .leading)],
+            alignment: .leading, spacing: 10
+        ) {
+            ForEach(items) { item in
+                HStack(spacing: 9) {
+                    Circle().fill(item.color).frame(width: 10, height: 10)
+                        .overlay { Circle().strokeBorder(DesignSystem.Colors.primaryText.opacity(0.25), lineWidth: 0.8) }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(verbatim: item.displayName)
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(DesignSystem.Colors.primaryText)
+                        if item.displayName != item.name {
+                            Text(verbatim: item.name)
+                                .font(DesignSystem.Typography.caption)
+                                .foregroundStyle(DesignSystem.Colors.secondaryText)
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    if !item.isReady {
+                        Image(systemName: "plus.circle")
+                            .foregroundStyle(DesignSystem.Colors.caution)
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(item.displayName == item.name
+                    ? item.accessibilityLabel
+                    : "\(item.displayName), \(item.accessibilityLabel)")
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("tags.review.starterPreview")
+    }
+}
+
+struct StarterCategoryPreviewItem: Identifiable {
+    let preset: String
+    let name: String
+    let colorHex: String?
+    let isReady: Bool
+
+    var id: String { preset }
+
+    var accessibilityLabel: String {
+        String(format: L(isReady ? "tags.review.starter_preview.item_ready" : "tags.review.starter_preview.item_missing"), name)
+    }
+
     var displayName: String {
-        switch name {
+        let translated = localizedPreset
+        return normalizedTagName(translated) == normalizedTagName(name) ? name : translated
+    }
+
+    private var localizedPreset: String {
+        switch preset {
         case "Coding": L("tags.preset.coding")
         case "Study/Research": L("tags.preset.study")
         case "Communication": L("tags.preset.communication")
@@ -754,7 +759,7 @@ private struct StarterCategoryPreviewItem: Identifiable {
     }
 
     var color: Color {
-        Color(hex: colorHex) ?? DesignSystem.StatusTone.neutral.color
+        colorHex.flatMap { Color(hex: $0) } ?? DesignSystem.Colors.secondaryText
     }
 }
 
@@ -799,7 +804,7 @@ struct RulesManagementView: View {
 
             StatusBannerView(status: lastActionMessage, accessibilityIdentifier: "rules.status")
 
-            rulesReviewCard
+            rulesReviewSection
             if rulesReviewState == .suggestions { suggestedRulesSection }
             ruleComposer
             rulesList
@@ -818,37 +823,16 @@ struct RulesManagementView: View {
         }
     }
 
-    private var rulesReviewCard: some View {
-        SectionCard(title: "rules.review.title") {
+    private var rulesReviewSection: some View {
+        JournalSection(title: "rules.review.title", summary: {
             if rulesReviewState != .empty {
-                SummaryGrid(minimum: 110, spacing: 12) {
-                    MetricValueView(
-                        title: "rules.summary.active",
-                        value: "\(enabledRuleCount)",
-                        systemImage: "bolt.fill",
-                        tone: enabledRuleCount == 0 ? .neutral : .info
-                    )
-                    MetricValueView(
-                        title: "rules.summary.paused",
-                        value: "\(disabledRuleCount)",
-                        systemImage: "pause.circle",
-                        tone: disabledRuleCount == 0 ? .neutral : .warning
-                    )
-                    MetricValueView(
-                        title: "rules.summary.suggestions",
-                        value: "\(ruleSuggestions.count)",
-                        systemImage: "sparkles",
-                        tone: ruleSuggestions.isEmpty ? .neutral : .info
-                    )
-                    MetricValueView(
-                        title: "rules.summary.scoped",
-                        value: "\(scopedRuleCount)",
-                        systemImage: "app.connected.to.app.below.fill",
-                        tone: scopedRuleCount == 0 ? .neutral : .info
-                    )
-                }
-                Divider()
+                JournalCount(title: "rules.summary.active", value: "\(enabledRuleCount)")
+                JournalCount(title: "rules.summary.paused", value: "\(disabledRuleCount)",
+                             tone: disabledRuleCount == 0 ? .neutral : .warning)
+                JournalCount(title: "rules.summary.suggestions", value: "\(ruleSuggestions.count)")
+                JournalCount(title: "rules.summary.scoped", value: "\(scopedRuleCount)")
             }
+        }) {
             PreferenceLabel(icon: rulesReviewIconName, title: LocalizedStringKey(rulesReviewHeadlineKey),
                             detail: LocalizedStringKey(rulesReviewDetailKey), tone: rulesReviewTone)
             rulesReviewActions
@@ -856,15 +840,9 @@ struct RulesManagementView: View {
     }
 
     private var rulesReviewActions: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
-                primaryRulesReviewAction
-                secondaryRulesReviewActions
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                primaryRulesReviewAction
-                secondaryRulesReviewActions
-            }
+        MetadataLine(spacing: 8, lineSpacing: 8) {
+            primaryRulesReviewAction
+            secondaryRulesReviewActions
         }
     }
 
@@ -940,7 +918,7 @@ struct RulesManagementView: View {
     }
 
     private var ruleComposer: some View {
-        SectionCard(title: "rules.create.title") {
+        JournalSection(title: "rules.create.title") {
             AdaptiveRow(leadingWidth: 180) {
                 ruleNameInput
                 ruleCreateButton
@@ -1039,7 +1017,7 @@ struct RulesManagementView: View {
     }
 
     private var rulesList: some View {
-        SectionCard(title: rules.isEmpty ? "rules.library.order" : "rules.library.title") {
+        JournalSection(title: rules.isEmpty ? "rules.library.order" : "rules.library.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
                 HStack(alignment: .center, spacing: DesignSystem.Spacing.md) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -1379,7 +1357,7 @@ struct RulesManagementView: View {
     }
 
     private var suggestedRulesSection: some View {
-        SectionCard(title: "rules.suggestions.title") {
+        JournalSection(title: "rules.suggestions.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
                 if !ruleSuggestions.isEmpty {
                     suggestedRulesHeader
