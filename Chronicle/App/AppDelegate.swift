@@ -85,6 +85,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { false }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        #if DEBUG
+        // A process-local appearance also covers AppKit sheets and popovers.
+        if AppRuntime.isUITestMode {
+            switch ProcessInfo.processInfo.environment["CHRONICLE_UI_TEST_APPEARANCE"] {
+            case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+            case "light": NSApp.appearance = NSAppearance(named: .aqua)
+            default: break
+            }
+        }
+        #endif
         guard AppRuntime.enforcesSingleApplicationInstance,
               let bundleIdentifier = Bundle.main.bundleIdentifier else {
             return

@@ -3824,9 +3824,8 @@ final class ChronicleUITests: XCTestCase {
         let app = XCUIApplication()
         // A different test's visible windows are never part of the new fixture.
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-NSQuitAlwaysKeepsWindows", "NO"]
-        // Exercise both appearances on the disposable Macs. A launch argument
-        // affects only this instance of Chronicle, never the system setting.
-        if language == "en" { app.launchArguments += ["-AppleInterfaceStyle", "Dark"] }
+        // Exercise both appearances without changing the Mac’s global settings.
+        app.launchEnvironment["CHRONICLE_UI_TEST_APPEARANCE"] = language == "en" ? "dark" : "light"
         let defaultsSuiteName = defaultsSuiteName(for: workspace)
         app.launchEnvironment["CHRONICLE_UI_TEST_MODE"] = "1"
         app.launchEnvironment["CHRONICLE_UI_TEST_RESET_STATE"] = resetState ? "1" : "0"
