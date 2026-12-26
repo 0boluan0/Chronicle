@@ -250,15 +250,19 @@ struct DashboardView: View {
                 .accessibilityIdentifier("dashboard.toolbar.quickCapture")
                 .disabled(!appState.archiveReady)
 
-                Button { AppWindowRouter.shared.openManualWorkBlock() } label: {
-                    Label("popover.controller.manual_work", systemImage: "calendar.badge.plus")
-                        .labelStyle(.titleAndIcon)
+                // Pending Review owns this action while it is visible. Its
+                // button also knows when edits or a repair would block entry.
+                if selectedSection != .pendingReview || !appState.archiveReady {
+                    Button { AppWindowRouter.shared.openManualWorkBlock() } label: {
+                        Label("popover.controller.manual_work", systemImage: "calendar.badge.plus")
+                            .labelStyle(.titleAndIcon)
+                    }
+                    .help(L("popover.controller.manual_work"))
+                    .accessibilityIdentifier("dashboard.toolbar.manualWork")
+                    .disabled(!appState.archiveReady)
                 }
-                .help(L("popover.controller.manual_work"))
-                .accessibilityIdentifier("dashboard.toolbar.manualWork")
-                .disabled(!appState.archiveReady)
 
-                if columns == .detailOnly {
+                if columns == .detailOnly && selectedSection != .pendingReview {
                     Button { requestNavigation(to: .pendingReview) } label: {
                         Label("menu.review_pending", systemImage: "tray.full")
                     }

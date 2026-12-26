@@ -274,9 +274,11 @@ final class ChronicleUITests: XCTestCase {
         )
         XCTAssertTrue(app.staticTexts[surfaceLabel(english: "Note starters", simplifiedChinese: "常用开头")].waitForExistence(timeout: 5))
         recordWindow(app, "12-note-capture")
-        XCTAssertTrue(app.staticTexts[surfaceLabel(english: "6 prompts", simplifiedChinese: "6 个模板")].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["quickMarker.starter.decision"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["quickMarker.starter.takeaway"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["quickMarker.close"].exists)
+        for template in ["decision", "takeaway", "question", "blocked", "handoff", "followUp"] {
+            XCTAssertTrue(app.buttons["quickMarker.starter.\(template)"].exists, template)
+        }
+        XCTAssertTrue(app.buttons["quickMarker.headerClose"].isHittable)
         let quickMarkerScroll = app.scrollViews["quickMarker.scroll"]
         XCTAssertTrue(quickMarkerScroll.waitForExistence(timeout: 5))
         XCTAssertTrue(scroll(
@@ -405,7 +407,8 @@ final class ChronicleUITests: XCTestCase {
             language: surfaceLanguage,
             workspace: workspace,
             resetState: true,
-            idleSuppression: "media"
+            idleSuppression: "media",
+            quickMarkerUsesMinimumSize: true
         )
         app.launch()
 
@@ -452,6 +455,13 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(controllerQuickMarkerField.waitForExistence(timeout: 5))
         XCTAssertTrue(controllerQuickMarkerField.isHittable)
         XCTAssertTrue(waitUntil(timeout: 5) { hasKeyboardFocus(controllerQuickMarkerField) })
+        let floating = app.windows.containing(.textField, identifier: "quickMarker.text").firstMatch
+        if floating.exists {
+            let image = XCTAttachment(screenshot: floating.screenshot())
+            image.name = "Chronicle-57-floating-\(surfaceLanguage)"
+            image.lifetime = .keepAlways
+            add(image)
+        }
         enterFocusedText("First focus probe", app: app)
         XCTAssertTrue(
             waitUntil(timeout: 5) {
@@ -1045,8 +1055,6 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(app.buttons["dashboard.toolbar.quickCapture"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["dashboard.openPreferences"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["dashboard.destinations"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["dashboard.toolbar.manualWork"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["dashboard.toolbar.manualWork"].isHittable)
         XCTAssertTrue(app.buttons["dashboard.toolbar.quickCapture"].isHittable)
         XCTAssertEqual(app.buttons.matching(identifier: "dashboard.section.pendingReview").count, 1)
         XCTAssertFalse(app.buttons["dashboard.toolbar.pendingReview"].exists)
@@ -1067,6 +1075,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(app.buttons["pendingReview.refresh"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["pendingReview.empty.addManualBlock"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["pendingReview.addManualBlock"].exists)
+        XCTAssertFalse(app.buttons["dashboard.toolbar.manualWork"].exists)
         recordWindow(app, "13-review")
         let resumeTracking = app.buttons["pendingReview.empty.resumeTracking"]
         XCTAssertTrue(resumeTracking.waitForExistence(timeout: 5))
@@ -1114,6 +1123,7 @@ final class ChronicleUITests: XCTestCase {
 
         XCTAssertTrue(app.buttons["pendingReview.addManualBlock"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["pendingReview.empty.addManualBlock"].exists)
+        XCTAssertFalse(app.buttons["dashboard.toolbar.manualWork"].exists)
         XCTAssertTrue(app.staticTexts[surfaceLabel(english: "1 session", simplifiedChinese: "1 段")].exists)
         recordWindow(app, "22-review-edit")
         let completeReview = app.buttons["review.complete"]
@@ -1997,6 +2007,8 @@ final class ChronicleUITests: XCTestCase {
         }, "New window must fit a screen without resizing. \(main.frame)")
         XCTAssertTrue(app.buttons["dashboard.openPreferences"].isHittable)
         XCTAssertTrue(app.buttons["dashboard.section.time"].isHittable)
+        XCTAssertTrue(app.buttons["dashboard.toolbar.manualWork"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["dashboard.toolbar.manualWork"].isHittable)
         let screenshot = XCTAttachment(screenshot: main.screenshot())
         screenshot.name = "Chronicle-Time-\(surfaceLanguage)"
         screenshot.lifetime = .keepAlways
@@ -3602,7 +3614,7 @@ final class ChronicleUITests: XCTestCase {
             "Quick marker interval stop row was not written."
         )
 
-        let closeQuickMarker = intervalMarkerApp.buttons["quickMarker.close"]
+        let closeQuickMarker = intervalMarkerApp.buttons["quickMarker.headerClose"]
         XCTAssertTrue(closeQuickMarker.waitForExistence(timeout: 5))
         clickElement(closeQuickMarker, in: intervalMarkerApp)
         intervalMarkerApp.terminate()

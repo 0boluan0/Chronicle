@@ -634,6 +634,37 @@ extension TimeEstimateTests {
     }
 
     @MainActor
+    func testOverviewColumnsKeepLocalizedKeysAndTheDividerInsideTheAvailableWidth() {
+        for key: CGFloat in [252, 279.5, 375] {
+            for gap: CGFloat in [44, 54] {
+                let threshold = 260 + gap + key
+                for width: CGFloat in [348, threshold - 0.5, threshold, threshold + 1, 740.5, 1_048] {
+                    let layout = TimePairLayout.frames(width: width, keyWidth: key, gap: gap) { left, right in
+                        (left < 360 ? 244 : 216, right < 310 ? 287 : 255)
+                    }
+                    let bounds = CGRect(origin: .zero, size: layout.size)
+                    XCTAssertTrue(bounds.contains(layout.subjects))
+                    XCTAssertTrue(bounds.contains(layout.activities))
+                    XCTAssertTrue(bounds.contains(layout.rule))
+                    XCTAssertFalse(layout.subjects.intersects(layout.activities))
+                    XCTAssertFalse(layout.subjects.intersects(layout.rule))
+                    XCTAssertFalse(layout.activities.intersects(layout.rule))
+                    if width < threshold {
+                        XCTAssertEqual(layout.activities.minY, layout.subjects.height + gap)
+                        XCTAssertEqual(layout.activities.width, width)
+                        XCTAssertEqual(layout.rule.height, 1)
+                    } else {
+                        XCTAssertGreaterThanOrEqual(layout.subjects.width, 260)
+                        XCTAssertGreaterThanOrEqual(layout.activities.width, key)
+                        XCTAssertEqual(layout.activities.maxX, width, accuracy: 0.01)
+                        XCTAssertEqual(layout.rule.width, 1)
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor
     func testNewWindowFramesFitACompactDesktopAndPreserveThePreferredSizeOnLargeScreens() {
         for (standard, minimum) in [
             (AppWindowMetrics.welcomeDefault, AppWindowMetrics.welcomeMinimum),

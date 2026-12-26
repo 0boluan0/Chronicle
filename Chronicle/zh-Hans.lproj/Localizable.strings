@@ -1553,7 +1553,7 @@
 "quick_marker.title" = "快速记录";
 "quick_marker.subtitle" = "写笔记，或记录一段专注时间。";
 "quick_marker.side.context_title" = "此刻";
-"quick_marker.side.route_title" = "保存与查看";
+"quick_marker.side.route_title" = "笔记与日志";
 "quick_marker.context.local_title" = "保存位置";
 "quick_marker.context.local_detail" = "这台 Mac";
 "quick_marker.context.time_title" = "当前时间";
@@ -1575,7 +1575,7 @@
 "quick_marker.route.closeout_saved_title" = "日志已保存";
 "quick_marker.route.closeout_saved_detail" = "如有新内容，可以重新保存。";
 "quick_marker.route.closeout_setup_title" = "今日日志";
-"quick_marker.route.closeout_setup_detail" = "在「导出」的「格式与模板」中选择日志文件夹。";
+"quick_marker.route.closeout_setup_detail" = "需要导出笔记时，在「导出 → 格式与模板」里选择文件夹。";
 "quick_marker.route.closeout_failed_title" = "保存失败";
 "quick_marker.route.closeout_failed_detail" = "日志未能保存。你的笔记仍在。";
 "quick_marker.route.closeout_saving_title" = "正在保存日志";
@@ -1584,11 +1584,11 @@
 "quick_marker.route.unsaved.message" = "离开后，未保存的文字会丢失。";
 "quick_marker.route.unsaved.leave" = "放弃并离开";
 "quick_marker.route.unsaved.warning_title" = "草稿尚未保存";
-"quick_marker.route.unsaved.warning_detail" = "想保留草稿，请先保存再打开日志或笔记。";
-"quick_marker.route.unsaved.session_detail" = "想把这段文字存成笔记，可以切回「笔记」再保存。";
+"quick_marker.route.unsaved.warning_detail" = "打开笔记或日志前，请先保存。";
+"quick_marker.route.unsaved.session_detail" = "要把任务名称存为笔记，请先切回「笔记」。";
 "quick_marker.route.unsaved.status" = "未保存";
 "quick_marker.placeholder" = "你正在做什么？";
-"quick_marker.placeholder.point" = "写下想法、决定或疑问…";
+"quick_marker.placeholder.point" = "有什么想记下来的？";
 "quick_marker.placeholder.interval" = "比如，复习统计学笔记";
 "quick_marker.placeholder.running" = "输入正在进行的任务名称";
 "quick_marker.mode.point" = "笔记";
@@ -1611,9 +1611,9 @@
 "quick_marker.capture.point_hint" = "笔记保存在这台 Mac，可随今日日志导出。";
 "quick_marker.capture.interval_hint" = "专注时段会出现在「笔记」里。";
 "quick_marker.capture.running_hint" = "结束后仍可在「笔记」里查看。";
-"quick_marker.intent.point_empty_title" = "自动记下保存时间";
+"quick_marker.intent.point_empty_title" = "保存时自动记下时间";
 "quick_marker.intent.point_empty_detail" = "保存后可在「笔记」里找到。";
-"quick_marker.intent.point_ready_title" = "本机笔记";
+"quick_marker.intent.point_ready_title" = "保存到本机并记下时间";
 "quick_marker.intent.point_ready_detail" = "可随今日日志一起导出。";
 "quick_marker.intent.interval_empty_title" = "输入任务名称";
 "quick_marker.intent.interval_empty_detail" = "用简短的名称，稍后方便查找。";

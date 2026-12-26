@@ -152,9 +152,9 @@ struct QuickMarkerPanelView: View {
                 captureRouteActions
             }
         }
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(DesignSystem.Colors.inset, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(DesignSystem.Colors.inset, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("quickMarker.sideRail")
     }
@@ -185,8 +185,8 @@ struct QuickMarkerPanelView: View {
             contextItem(
                 titleKey: "quick_marker.context.local_title",
                 detail: L("quick_marker.context.local_detail"),
-                systemImage: "lock.shield",
-                tone: .success,
+                systemImage: "lock",
+                tone: .info,
                 accessibilityIdentifier: "quickMarker.context.local"
             )
             contextItem(
@@ -199,16 +199,9 @@ struct QuickMarkerPanelView: View {
             contextItem(
                 titleKey: "quick_marker.context.app_title",
                 detail: currentAppName,
-                systemImage: "app",
-                tone: .neutral,
+                systemImage: "macwindow",
+                tone: .info,
                 accessibilityIdentifier: "quickMarker.context.app"
-            )
-            contextItem(
-                titleKey: "quick_marker.context.log_title",
-                detail: dailyLogContextDetail,
-                systemImage: dailyLogContextIconName,
-                tone: dailyLogContextTone,
-                accessibilityIdentifier: "quickMarker.context.dailyLog"
             )
         }
         .accessibilityElement(children: .contain)
@@ -218,20 +211,15 @@ struct QuickMarkerPanelView: View {
     private var captureRouteStrip: some View {
         let session = appState.quickMarkerMode == .interval
         return VStack(alignment: .leading, spacing: 12) {
-            captureRouteItem(
-                titleKey: session ? "quick_marker.guidance.interval_title" : "quick_marker.route.capture_title",
-                detailKey: session ? "quick_marker.intent.interval_start_detail" : "quick_marker.route.capture_detail",
-                systemImage: session ? "timer" : "square.and.pencil",
-                tone: .info,
-                accessibilityIdentifier: "quickMarker.route.capture"
-            )
-            captureRouteItem(
-                titleKey: "quick_marker.route.review_title",
-                detailKey: "quick_marker.route.review_detail",
-                systemImage: "clock.arrow.circlepath",
-                tone: .success,
-                accessibilityIdentifier: "quickMarker.route.review"
-            )
+            if session {
+                captureRouteItem(
+                    titleKey: "quick_marker.guidance.interval_title",
+                    detailKey: "quick_marker.intent.interval_start_detail",
+                    systemImage: "timer",
+                    tone: .info,
+                    accessibilityIdentifier: "quickMarker.route.capture"
+                )
+            }
             captureRouteItem(
                 titleKey: dailyLogRouteTitleKey,
                 detailKey: dailyLogRouteDetailKey,
@@ -239,6 +227,7 @@ struct QuickMarkerPanelView: View {
                 tone: dailyLogContextTone,
                 accessibilityIdentifier: "quickMarker.route.closeout"
             )
+            .accessibilityValue(dailyLogContextDetail)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("quickMarker.route")
@@ -308,11 +297,10 @@ struct QuickMarkerPanelView: View {
             }
         } icon: {
             Image(systemName: "pencil.and.outline")
-                .foregroundStyle(DesignSystem.Colors.caution)
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .background(DesignSystem.Colors.caution.opacity(0.08), in: RoundedRectangle(cornerRadius: 9))
+        .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("quickMarker.route.unsavedWarning")
     }
@@ -330,6 +318,7 @@ struct QuickMarkerPanelView: View {
                 .foregroundColor(tone.color)
                 .frame(width: 14)
                 .padding(.top, 1)
+                .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(titleKey)
@@ -340,6 +329,7 @@ struct QuickMarkerPanelView: View {
 
                 Text(detailKey)
                     .font(DesignSystem.Typography.caption)
+                    .lineSpacing(2)
                     .foregroundColor(DesignSystem.Colors.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -347,6 +337,7 @@ struct QuickMarkerPanelView: View {
             Spacer(minLength: 0)
         }
         .frame(minWidth: 132, maxWidth: .infinity, minHeight: 36, alignment: .topLeading)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier(accessibilityIdentifier)
     }
 
@@ -415,22 +406,6 @@ struct QuickMarkerPanelView: View {
         return L("quick_marker.context.log_ready")
     }
 
-    private var dailyLogContextIconName: String {
-        if dailyExportState.isRunning {
-            return "arrow.clockwise"
-        }
-        if dailyLogFailedToday {
-            return "exclamationmark.triangle.fill"
-        }
-        if dailyLogSavedToday {
-            return "checkmark.seal"
-        }
-        if reportSettings.dailyFolderBookmark == nil {
-            return "folder.badge.plus"
-        }
-        return "doc.badge.plus"
-    }
-
     private var dailyLogContextTone: DesignSystem.StatusTone {
         if dailyExportState.isRunning {
             return .info
@@ -442,7 +417,7 @@ struct QuickMarkerPanelView: View {
             return .success
         }
         if reportSettings.dailyFolderBookmark == nil {
-            return .warning
+            return .neutral
         }
         return .info
     }

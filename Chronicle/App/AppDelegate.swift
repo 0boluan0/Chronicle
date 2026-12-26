@@ -1261,7 +1261,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         let hostingController = NSHostingController(rootView: rootView)
         let window = NSWindow(contentViewController: hostingController)
-        window.title = L("menu.quick_marker")
+        window.title = L("quick_marker.title")
         #if DEBUG
         let contentSize = AppRuntime.uiTestUsesMinimumQuickMarkerSize
             ? AppWindowMetrics.quickMarkerMinimum

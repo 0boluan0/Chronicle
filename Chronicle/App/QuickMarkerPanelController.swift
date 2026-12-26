@@ -210,7 +210,8 @@ final class QuickMarkerPanelController: NSWindowController, NSWindowDelegate {
             defer: false
         )
         panel.minSize = Self.minimumPanelSize
-        panel.setFrameAutosaveName(Self.frameAutosaveName)
+        if !AppRuntime.isUITestMode { panel.setFrameAutosaveName(Self.frameAutosaveName) }
+        panel.title = L("quick_marker.title")
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
         panel.isMovableByWindowBackground = true
@@ -288,7 +289,7 @@ final class QuickMarkerPanelController: NSWindowController, NSWindowDelegate {
     private func preparePanelFrameIfNeeded(for window: NSWindow) {
         window.minSize = Self.minimumPanelSize
         guard !hasPreparedInitialFrame else { return }
-        if !window.setFrameUsingName(Self.frameAutosaveName) {
+        if AppRuntime.isUITestMode || !window.setFrameUsingName(Self.frameAutosaveName) {
             adjustPanelSize(for: window)
             window.center()
         }
@@ -296,6 +297,12 @@ final class QuickMarkerPanelController: NSWindowController, NSWindowDelegate {
     }
 
     private func adjustPanelSize(for window: NSWindow) {
+        #if DEBUG
+        if AppRuntime.isUITestMode && AppRuntime.uiTestUsesMinimumQuickMarkerSize {
+            window.setContentSize(Self.minimumPanelSize)
+            return
+        }
+        #endif
         guard let screen = window.screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
         let targetWidth = max(
             Self.minimumPanelSize.width,

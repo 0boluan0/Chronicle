@@ -153,20 +153,6 @@ struct QuickMarkerEntryView: View {
             Rectangle().fill(DesignSystem.Colors.hairline).frame(height: 1)
                 .accessibilityHidden(true)
             recentMarkersSection
-
-            if let onCancel {
-                HStack {
-                    Spacer()
-                    Button {
-                        onCancel()
-                    } label: {
-                        Label(L("actions.close"), systemImage: "xmark")
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .accessibilityIdentifier("quickMarker.close")
-                }
-            }
         }
         .onAppear {
             submissionState.advancePresentation()
@@ -325,31 +311,28 @@ struct QuickMarkerEntryView: View {
     }
 
     private var captureComposer: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(L(capturePromptKey))
-                .font(DesignSystem.Typography.sectionHeader)
-                .foregroundStyle(DesignSystem.Colors.primaryText)
-                .help(L(modeDetailKey))
-                .accessibilityHint(L(modeDetailKey))
-                .accessibilityIdentifier("quickMarker.composerHeader")
-            VStack(alignment: .leading, spacing: 12) {
-                captureTextInputRow
-                    .frame(minHeight: 46, alignment: .top)
-                HStack(alignment: .center, spacing: 12) {
-                    captureIntentPreview
-                    Spacer(minLength: 0)
-                    captureSubmitButton
-                }
+        VStack(alignment: .leading, spacing: 12) {
+            captureTextInputRow
+                .frame(minHeight: 55, alignment: .top)
+            HStack(alignment: .center, spacing: 12) {
+                captureIntentPreview
+                Spacer(minLength: 0)
+                captureSubmitButton
             }
-            .modifier(WritingPaper(focused: isFocused))
         }
+        .modifier(WritingPaper(focused: isFocused, inset: 17))
+        .accessibilityElement(children: .contain)
+        .accessibilityHint(L(modeDetailKey))
+        .accessibilityIdentifier("quickMarker.composer")
     }
 
     private var captureTextInputRow: some View {
         HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
             TextField(L(inputPlaceholderKey), text: $markerText, axis: .vertical)
                 .textFieldStyle(.plain)
-                .font(.system(size: 16))
+                .font(.system(size: 17))
+                .foregroundStyle(DesignSystem.Colors.primaryText)
+                .lineSpacing(3)
                 .lineLimit(2...4)
                 .accessibilityLabel(L(capturePromptKey))
                 .accessibilityHint(L(captureHintKey))
@@ -624,7 +607,7 @@ struct QuickMarkerEntryView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 2)
+                .padding(.vertical, 5)
                 .accessibilityIdentifier("quickMarker.recentEmpty")
             } else {
                 recentMarkersHeader
@@ -727,37 +710,13 @@ struct QuickMarkerEntryView: View {
     }
 
     private func quickStarterHeader(promptCount: Int) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: DesignSystem.Spacing.sm) {
-                quickStarterHeaderLabel
-
-                Spacer(minLength: DesignSystem.Spacing.xs)
-
-                quickStarterCount(promptCount)
-            }
-
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
-                quickStarterHeaderLabel
-                quickStarterCount(promptCount)
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("quickMarker.startersHeader")
-    }
-
-    private var quickStarterHeaderLabel: some View {
         Text(L(appState.quickMarkerMode == .interval
                ? "quick_marker.starters.session_title" : "quick_marker.starters.title"))
             .font(DesignSystem.Typography.sectionHeader)
             .foregroundStyle(DesignSystem.Colors.primaryText)
-    }
-
-    private func quickStarterCount(_ promptCount: Int) -> some View {
-        Text(String(format: L("quick_marker.starters.count"), promptCount))
-            .font(DesignSystem.Typography.caption)
-            .foregroundStyle(DesignSystem.Colors.secondaryText)
-            .fixedSize()
-            .accessibilityIdentifier("quickMarker.starters.count")
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityValue(String(format: L("quick_marker.starters.count"), promptCount))
+            .accessibilityIdentifier("quickMarker.startersHeader")
     }
 
     private func starterPromptButton(_ starter: StarterPrompt) -> some View {
@@ -767,34 +726,22 @@ struct QuickMarkerEntryView: View {
             HStack(spacing: 7) {
                 Image(systemName: starter.systemImage)
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(starterTone(for: starter).color)
+                    .foregroundStyle(DesignSystem.Colors.accentSkyBlue)
                     .frame(width: 16)
                 Text(L(starter.titleKey))
                     .font(.body.weight(.medium))
                     .foregroundStyle(DesignSystem.Colors.primaryText)
                     .lineLimit(1).minimumScaleFactor(0.86)
             }
-            .padding(.horizontal, 5)
-            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+            .background(DesignSystem.Colors.inset, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(SubtleButtonStyle())
         .disabled(isSubmitting)
         .help(L(starter.detailKey))
         .accessibilityHint(L(starter.detailKey))
         .accessibilityIdentifier("quickMarker.starter.\(starter.id)")
-    }
-
-    private func starterTone(for starter: StarterPrompt) -> DesignSystem.StatusTone {
-        switch starter.id {
-        case "decision", "takeaway", "deepWork", "study", "writing":
-            return .success
-        case "blocked":
-            return .warning
-        case "question", "followUp", "meeting":
-            return .info
-        default:
-            return .neutral
-        }
     }
 
     @ViewBuilder

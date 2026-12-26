@@ -1553,7 +1553,7 @@
 "quick_marker.title" = "Quick Capture";
 "quick_marker.subtitle" = "Add a note or track a focus session.";
 "quick_marker.side.context_title" = "Right now";
-"quick_marker.side.route_title" = "Saving and review";
+"quick_marker.side.route_title" = "Notes & daily log";
 "quick_marker.context.local_title" = "Storage";
 "quick_marker.context.local_detail" = "This Mac";
 "quick_marker.context.time_title" = "Time";
@@ -1575,7 +1575,7 @@
 "quick_marker.route.closeout_saved_title" = "Log saved";
 "quick_marker.route.closeout_saved_detail" = "Save again to include new entries.";
 "quick_marker.route.closeout_setup_title" = "Daily log";
-"quick_marker.route.closeout_setup_detail" = "Choose a folder under Formats & Templates in Export.";
+"quick_marker.route.closeout_setup_detail" = "To export notes, choose a folder in Export → Formats & Templates.";
 "quick_marker.route.closeout_failed_title" = "Save failed";
 "quick_marker.route.closeout_failed_detail" = "The log couldn’t be saved. Your notes are intact.";
 "quick_marker.route.closeout_saving_title" = "Saving daily log";
@@ -1584,11 +1584,11 @@
 "quick_marker.route.unsaved.message" = "Leaving now will discard the text you haven’t saved.";
 "quick_marker.route.unsaved.leave" = "Discard and Leave";
 "quick_marker.route.unsaved.warning_title" = "Unsaved draft";
-"quick_marker.route.unsaved.warning_detail" = "Save first if you want to keep this draft.";
-"quick_marker.route.unsaved.session_detail" = "To keep this text as a note, switch back to Note and save it.";
+"quick_marker.route.unsaved.warning_detail" = "Save before opening Notes or your daily log.";
+"quick_marker.route.unsaved.session_detail" = "To save this as a note, switch to Note first.";
 "quick_marker.route.unsaved.status" = "Unsaved";
 "quick_marker.placeholder" = "What are you doing?";
-"quick_marker.placeholder.point" = "A thought, a decision, a question…";
+"quick_marker.placeholder.point" = "What would you like to remember?";
 "quick_marker.placeholder.interval" = "For example, reviewing statistics notes";
 "quick_marker.placeholder.running" = "Enter the name of the current session";
 "quick_marker.mode.point" = "Note";
@@ -1611,9 +1611,9 @@
 "quick_marker.capture.point_hint" = "Save the note on this Mac. You can include it in your daily log.";
 "quick_marker.capture.interval_hint" = "Find your focus session in Notes.";
 "quick_marker.capture.running_hint" = "The completed session stays in Notes.";
-"quick_marker.intent.point_empty_title" = "Time added on save";
+"quick_marker.intent.point_empty_title" = "Timestamp added on save";
 "quick_marker.intent.point_empty_detail" = "Find it in Notes after saving.";
-"quick_marker.intent.point_ready_title" = "On this Mac";
+"quick_marker.intent.point_ready_title" = "Save locally with timestamp";
 "quick_marker.intent.point_ready_detail" = "You can include it in your daily log.";
 "quick_marker.intent.interval_empty_title" = "Enter a session name";
 "quick_marker.intent.interval_empty_detail" = "A short name makes the session easy to find.";
@@ -1676,7 +1676,7 @@
 "quick_marker.recent_detail" = "Click to reuse";
 "quick_marker.recent_empty" = "Recent notes and focus blocks will appear here after you use Quick Capture.";
 "quick_marker.recent_empty_title" = "No recent entries";
-"quick_marker.recent_empty_detail" = "Recent notes and session names will appear here. Click one to reuse it.";
+"quick_marker.recent_empty_detail" = "Your recent notes and session names will appear here for reuse.";
 "quick_marker.active.title" = "Session in progress";
 "quick_marker.active.detail" = "You can see the running session in Notes.";
 "quick_marker.session_running" = "In progress · %@";
