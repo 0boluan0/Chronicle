@@ -100,6 +100,7 @@ final class ChronicleUITests: XCTestCase {
         app.launch()
 
         XCTAssertTrue(app.staticTexts[surfaceLabel(english: "Categories", simplifiedChinese: "分类")].waitForExistence(timeout: 10))
+        recordWindow(app, "17-categories")
         XCTAssertFalse(app.staticTexts["1. Categories"].exists)
         XCTAssertFalse(app.staticTexts["2. Apps"].exists)
         XCTAssertFalse(app.staticTexts["3. Automation"].exists)
@@ -248,6 +249,7 @@ final class ChronicleUITests: XCTestCase {
             surfaceLabel(english: "I want to", simplifiedChinese: "我要")
         )
         XCTAssertTrue(app.staticTexts[surfaceLabel(english: "Common starters", simplifiedChinese: "常用开头")].waitForExistence(timeout: 5))
+        recordWindow(app, "12-note-capture")
         XCTAssertTrue(app.staticTexts[surfaceLabel(english: "6 prompts", simplifiedChinese: "6 个模板")].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["quickMarker.starter.decision"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["quickMarker.starter.takeaway"].waitForExistence(timeout: 5))
@@ -365,6 +367,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertFalse(openPendingReview.exists, "An empty review queue must not present a dead-end primary action.")
         XCTAssertTrue(quickNote.waitForExistence(timeout: 5))
         XCTAssertTrue(manualWork.waitForExistence(timeout: 5))
+        recordWindow(app, "10-menu")
         XCTAssertTrue(quickNote.isHittable, "Quick Note must remain on the standard popover first screen")
         XCTAssertTrue(manualWork.isHittable, "Manual Work must remain on the standard popover first screen")
         let expectedZeroDuration = surfaceLabel(english: "0 min", simplifiedChinese: "0 分钟")
@@ -474,6 +477,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(populatedOpenPendingReview.isHittable, "Pending Review must be prominent when work is waiting.")
         XCTAssertTrue(app.buttons["popover.quickNote"].isHittable)
         XCTAssertTrue(app.buttons["popover.manualWork"].isHittable)
+        recordWindow(app, "11-menu-in-use")
 
         XCTAssertTrue(app.buttons["popover.toggleTracking"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["popover.openSettings"].waitForExistence(timeout: 5))
@@ -974,6 +978,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts[surfaceLabel(english: "Pending Review", simplifiedChinese: "待复盘")].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["pendingReview.refresh"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["pendingReview.addManualBlock"].waitForExistence(timeout: 5))
+        recordWindow(app, "13-review")
         let resumeTracking = app.buttons["pendingReview.empty.resumeTracking"]
         XCTAssertTrue(resumeTracking.waitForExistence(timeout: 5))
         clickElement(resumeTracking, in: app)
@@ -1193,6 +1198,7 @@ final class ChronicleUITests: XCTestCase {
                 surfaceLabel(english: "Saved review", simplifiedChinese: "已保存复盘")
             )
         )
+        recordWindow(app, "14-timeline")
         let reviewedSummary = app.descendants(matching: .any).matching(
             NSPredicate(
                 format: "identifier BEGINSWITH %@ AND identifier ENDSWITH %@",
@@ -1793,6 +1799,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(app.buttons["notes.refresh"].waitForExistence(timeout: 5))
         let notesSearch = app.textFields["notes.search"]
         XCTAssertTrue(notesSearch.waitForExistence(timeout: 5))
+        recordWindow(app, "15-notes")
         replaceText("Decision", in: notesSearch, app: app)
         let clearNotesSearch = app.buttons["notes.clearSearch"]
         XCTAssertTrue(clearNotesSearch.waitForExistence(timeout: 5))
@@ -1865,6 +1872,7 @@ final class ChronicleUITests: XCTestCase {
         first.launch()
         clickElement(first.descendants(matching: .any)["dashboard.section.time"], in: first)
         XCTAssertTrue(first.descendants(matching: .any)["time.empty"].waitForExistence(timeout: 8))
+        recordWindow(first, "04-empty")
         first.terminate()
         XCTAssertTrue(first.wait(for: .notRunning, timeout: 5))
 
@@ -1897,9 +1905,11 @@ final class ChronicleUITests: XCTestCase {
         clickElement(app.buttons["time.kind.study"], in: app)
         XCTAssertTrue(app.staticTexts["ST447"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["Atlas"].exists)
+        recordWindow(app, "06-records")
         clickElement(app.descendants(matching: .any)["time.records.correct"].firstMatch, in: app)
         let subject = app.textFields["time.correction.subject"]
         replaceText("Study lab", in: subject, app: app)
+        recordWindow(app, "07-correction")
         clickElement(app.buttons["time.correction.save"], in: app)
         XCTAssertTrue(waitUntil(timeout: 8) {
             !app.descendants(matching: .any)["time.records.page"].exists &&
@@ -1911,6 +1921,7 @@ final class ChronicleUITests: XCTestCase {
         let report = app.staticTexts["time.report.body"]
         XCTAssertTrue(report.waitForExistence(timeout: 5))
         let text = try XCTUnwrap(report.value as? String)
+        recordWindow(app, "08-report")
         XCTAssertTrue(text.contains("Study lab"), text)
         XCTAssertFalse(text.contains("Lecture notes"))
         let leisure = surfaceLabel(english: "Leisure", simplifiedChinese: "休闲")
@@ -1926,6 +1937,7 @@ final class ChronicleUITests: XCTestCase {
         clickElement(app.buttons["insights.workBlocks.previous"], in: app)
         XCTAssertTrue(app.descendants(matching: .any)["insights.workBlocks.focus.card"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.descendants(matching: .any)["insights.workBlocks.switching.card"].waitForExistence(timeout: 5))
+        recordWindow(app, "09-insights")
         let range = app.radioGroups["insights.workBlocks.range"]
         clickElement(range.radioButtons[surfaceLabel(english: "Week", simplifiedChinese: "周")], in: app)
         XCTAssertTrue(app.descendants(matching: .any)["insights.workBlocks.weeklyStructure.card"].waitForExistence(timeout: 5))
@@ -2077,6 +2089,7 @@ final class ChronicleUITests: XCTestCase {
         clickElement(integrationsSection, in: app)
 
         XCTAssertTrue(app.descendants(matching: .any)["integrations.page"].waitForExistence(timeout: 10))
+        recordWindow(app, "16-export")
         XCTAssertTrue(
             app.windows[
                 surfaceLabel(
@@ -2462,6 +2475,7 @@ final class ChronicleUITests: XCTestCase {
 
         XCTAssertTrue(app.staticTexts["preferences.section.privacy"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["preferences.pageHeader"].waitForExistence(timeout: 5))
+        recordWindow(app, "19-privacy")
         XCTAssertTrue(app.staticTexts[surfaceLabel(english: "At a glance", simplifiedChinese: "一眼看清")].waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["Recommended next step"].exists)
         XCTAssertFalse(app.staticTexts["Privacy status"].exists)
@@ -2710,6 +2724,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts[surfaceLabel(english: "App Health", simplifiedChinese: "应用健康")].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["support.readiness.header"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["support.identity.header"].waitForExistence(timeout: 5))
+        recordWindow(app, "20-support")
         let preferencesScroll = app.scrollViews["preferences.page.scroll"]
         XCTAssertTrue(preferencesScroll.waitForExistence(timeout: 5))
         XCTAssertTrue(scroll(preferencesScroll, to: app.buttons["support.identity.checkUpdates"]))
@@ -2808,6 +2823,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["preferences.pageHeader"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["preferences.readiness"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["preferences.general.startupHeader"].waitForExistence(timeout: 5))
+        recordWindow(app, "18-settings")
         XCTAssertTrue(app.descendants(matching: .any)["preferences.general.captureHeader"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["preferences.general.privacySummary"].waitForExistence(timeout: 5))
         let preferencesScroll = app.scrollViews["preferences.page.scroll"]
@@ -2902,6 +2918,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(app.buttons["onboarding.step.ready"].waitForExistence(timeout: 5))
         let valueStep = app.buttons["onboarding.step.value"]
         let readyStep = app.buttons["onboarding.step.ready"]
+        recordWindow(app, "01-welcome")
         XCTAssertTrue(waitForOnboardingStepState(
             in: app,
             value: .current,
@@ -2954,6 +2971,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["onboarding.privacy.noScreenshots"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["onboarding.privacy.noIndexing"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["onboarding.privacy.noNetwork"].waitForExistence(timeout: 5))
+        recordWindow(app, "02-capture-choice")
         XCTAssertFalse(app.descendants(matching: .any)["onboarding.permissions.row"].exists)
         XCTAssertFalse(app.buttons["onboarding.openAccessibility"].exists)
         XCTAssertEqual(
@@ -2972,6 +2990,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(app.buttons["onboarding.ready.health.details"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["onboarding.ready.exportsLater"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["onboarding.launchAtLogin"].waitForExistence(timeout: 5))
+        recordWindow(app, "03-ready")
         XCTAssertTrue(waitForOnboardingStepState(
             in: app,
             value: .viewed,
@@ -3414,6 +3433,17 @@ final class ChronicleUITests: XCTestCase {
         }
         XCTAssertTrue(dashboardApp.radioGroups["preferences.language"].waitForExistence(timeout: 10))
         dashboardApp.terminate()
+    }
+
+    /// Keep the window for visual review alongside the accessibility assertions.
+    /// The isolated test app contains only synthetic records. Never capture the desktop.
+    private func recordWindow(_ app: XCUIApplication, _ step: String) {
+        let window = app.windows.firstMatch
+        guard window.exists, !window.frame.isEmpty else { return }
+        let attachment = XCTAttachment(screenshot: window.screenshot())
+        attachment.name = "Chronicle-\(step)-\(surfaceLanguage)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     private func makeWorkspace(language: String) throws -> Workspace {
