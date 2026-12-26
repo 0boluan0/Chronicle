@@ -22,14 +22,24 @@ enum TimeRecordFilter {
         }
     }
 
+    /// The marks under a total and the records it opens must agree.
+    /// A course or a clock hour cannot be identified by its colour.
+    func includes(_ kind: TimeKind) -> Bool? {
+        switch self {
+        case .all: return true
+        case .active: return kind != .idle
+        case .learning: return kind.isLearning
+        case .invested: return kind.isInvested
+        case .deep: return kind == .study || kind == .project
+        case .kind(let selected): return kind == selected
+        case .subject, .hour: return nil
+        }
+    }
+
     func match(_ item: TimeSlice) -> TimeSlice? {
         switch self {
-        case .all: return item
-        case .active: return item.label.kind != .idle ? item : nil
-        case .learning: return item.label.kind.isLearning ? item : nil
-        case .invested: return item.label.kind.isInvested ? item : nil
-        case .deep: return item.label.kind == .study || item.label.kind == .project ? item : nil
-        case .kind(let kind): return item.label.kind == kind ? item : nil
+        case .all, .active, .learning, .invested, .deep, .kind:
+            return includes(item.label.kind) == true ? item : nil
         case .subject(let subject):
             return item.label.kind.isInvested && item.label.subject == subject ? item : nil
         case .hour(let date):

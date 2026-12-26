@@ -23,23 +23,32 @@ extension TimeKind {
 struct TimeKindFill: View {
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(TimeEmphasis.self) private var emphasis: TimeEmphasis?
     let kind: TimeKind
 
     var body: some View {
+        let state = emphasis?.state(for: kind) ?? .normal
+        let outlined = contrast == .increased || differentiate
         Rectangle().fill(kind.tint)
             .overlay {
                 if differentiate { TimeKindPattern(kind: kind) }
-                if contrast == .increased || differentiate {
-                    Rectangle().strokeBorder(DesignSystem.Colors.primaryText.opacity(0.7), lineWidth: 1)
+                if outlined {
+                    let selected = state == .selected
+                    Rectangle().strokeBorder(DesignSystem.Colors.primaryText.opacity(selected ? 1 : 0.7),
+                                             lineWidth: selected ? 2 : 1)
                 } else if kind == .idle {
                     Rectangle().strokeBorder(kind.chartEdge, lineWidth: 1)
                 }
             }
+            .opacity(state == .secondary && !outlined ? 0.26 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: state)
             .accessibilityHidden(true)
     }
 }
 
 struct TimeKindMark: View {
+    @Environment(TimeEmphasis.self) private var emphasis: TimeEmphasis?
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
     @Environment(\.colorSchemeContrast) private var contrast
     let kind: TimeKind
@@ -56,6 +65,9 @@ struct TimeKindMark: View {
                     shape.strokeBorder(DesignSystem.Colors.primaryText, lineWidth: 1)
                 } else if kind == .idle {
                     shape.strokeBorder(kind.chartEdge, lineWidth: 1)
+                }
+                if emphasis?.state(for: kind) == .selected {
+                    shape.stroke(kind.chartEdge, lineWidth: 1).padding(-2.5)
                 }
             }
     }
@@ -215,7 +227,10 @@ struct TimeBreakdown: View {
             .frame(minWidth: minimum, idealWidth: minimum, maxWidth: .infinity, maxHeight: .infinity)
             .overlay {
                 LakeScene(panorama: true, softEdge: edge == .page)
-                    .padding(.leading, minimum < 200 ? -12 : -32)
+                    // Keep the fade out of the totals row when the picture
+                    // shares just the first line with the study duration.
+                    .padding(.bottom, minimum < 200 ? 21 : 0)
+                    .padding(.leading, minimum < 200 ? 0 : -12)
                     .padding(.trailing, edge == .window ? -29 : 0)
             }
             .allowsHitTesting(false)
@@ -237,6 +252,7 @@ struct TimeBreakdown: View {
             }
         }
         .buttonStyle(SubtleButtonStyle())
+        .modifier(TimeEmphasisSource(filter: .learning, available: data.learning > 0))
         .accessibilityLabel("\(L("time.learning")), \(TimeText.duration(data.learning))")
         .accessibilityIdentifier("time.learning")
     }
@@ -269,6 +285,7 @@ struct TimeBreakdown: View {
             .fixedSize()
         }
         .buttonStyle(SubtleButtonStyle())
+        .modifier(TimeEmphasisSource(filter: filter, available: seconds > 0))
         .help(L(title))
         .accessibilityLabel("\(L(title)), \(TimeText.duration(seconds, compact: true))")
         .accessibilityIdentifier(identifier)

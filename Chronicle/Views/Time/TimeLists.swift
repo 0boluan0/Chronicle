@@ -45,6 +45,9 @@ struct TimeActivityList: View {
                     .foregroundStyle(DesignSystem.Colors.secondaryText)
                 }
                 .buttonStyle(SubtleButtonStyle())
+                .modifier(TimeEmphasisSource(filter: .deep, available: data.deep > 0))
+                .help("time.deep.help")
+                .accessibilityIdentifier("time.deep")
             }
             distribution(shares)
             legend(shares)
@@ -98,6 +101,7 @@ struct TimeActivityList: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(SubtleButtonStyle())
+                .modifier(TimeEmphasisSource(filter: .kind(item.kind)))
                 .accessibilityIdentifier("time.kind.\(item.kind.rawValue)")
             }
         }
@@ -128,18 +132,20 @@ struct TimeSubjectList: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .foregroundStyle(DesignSystem.Colors.secondaryText)
             } else {
+                let visible = data.subjects.prefix(showAll ? data.subjects.count : 5)
+                let column = SubjectMeasure.durationWidth(for: visible)
                 VStack(spacing: compact ? 10 : 15) {
-                    ForEach(data.subjects.prefix(showAll ? data.subjects.count : 5)) { item in
-                        subject(item)
+                    ForEach(visible) { item in
+                        subject(item, durationWidth: column)
                     }
                 }
             }
         }
     }
 
-    private func subject(_ item: SubjectTotal) -> some View {
+    private func subject(_ item: SubjectTotal, durationWidth: CGFloat) -> some View {
         Button { open(item.subject) } label: {
-            SubjectMeasure(item: item, total: data.invested, showsSymbol: true)
+            SubjectMeasure(item: item, total: data.invested, durationColumn: durationWidth)
         }
         .buttonStyle(SubtleButtonStyle())
         .help(TimeText.subject(item.subject))
@@ -188,6 +194,7 @@ struct SubjectSeal: View {
     let kind: TimeKind
     var side: CGFloat = 30
     @Environment(\.colorScheme) private var appearance
+    @Environment(TimeEmphasis.self) private var emphasis: TimeEmphasis?
 
     private var ink: Color {
         if kind == .idle { return DesignSystem.Colors.primaryText }
@@ -198,11 +205,12 @@ struct SubjectSeal: View {
     }
 
     var body: some View {
+        let secondary = emphasis?.state(for: kind) == .secondary
         Image(systemName: kind == .idle ? "moon" : SubjectSymbol.name(subject, primary: kind))
             .font(.system(size: side * 0.46, weight: .medium))
-            .foregroundStyle(ink)
+            .foregroundStyle(secondary ? DesignSystem.Colors.secondaryText : ink)
             .frame(width: side, height: side)
-            .background(kind.tint, in: Circle())
+            .background(secondary ? DesignSystem.Colors.inset : kind.tint, in: Circle())
             .accessibilityHidden(true)
     }
 }
@@ -211,34 +219,35 @@ struct SubjectSeal: View {
 struct SubjectMeasure: View {
     let item: SubjectTotal
     let total: Int64
-    var showsSymbol = false
+    let durationColumn: CGFloat
+    private static let labelFont = NSFont.monospacedDigitSystemFont(ofSize: 14, weight: .medium)
+
+    /// Measure once per list. A shorter label such as "1h" must not make
+    /// the underlying scale longer than the one next to "1h 01m".
+    static func durationWidth(for items: some Sequence<SubjectTotal>) -> CGFloat {
+        items.reduce(CGFloat(0)) { width, item in
+            let value = TimeText.duration(item.seconds, compact: true) as NSString
+            return max(width, ceil(value.size(withAttributes: [.font: labelFont]).width) + 2)
+        }
+    }
 
     var body: some View {
         HStack(spacing: 11) {
-            if showsSymbol {
-                let dominant = TimeKind.allCases.max { item.byKind[$0, default: 0] < item.byKind[$1, default: 0] }
-                SubjectSeal(subject: item.subject, kind: dominant ?? .other)
-            }
-            VStack(spacing: 6) {
-                HStack(spacing: 8) {
-                    Text(TimeText.subject(item.subject))
-                        .font(.system(size: showsSymbol ? 14 : 13, weight: .medium))
-                        .lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: 0)
-                    if !showsSymbol { duration }
-                }
+            let dominant = TimeKind.allCases.max { item.byKind[$0, default: 0] < item.byKind[$1, default: 0] }
+            SubjectSeal(subject: item.subject, kind: dominant ?? .other)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(TimeText.subject(item.subject))
+                    .font(.system(size: 14, weight: .medium))
+                    .lineLimit(1).truncationMode(.middle)
                 meter
             }
-            if showsSymbol { duration.frame(minWidth: 76, alignment: .trailing) }
+            Text(TimeText.duration(item.seconds, compact: true))
+                .font(Font(Self.labelFont))
+                .fixedSize()
+                .frame(width: durationColumn, alignment: .trailing)
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-    }
-
-    private var duration: some View {
-        Text(TimeText.duration(item.seconds, compact: true))
-            .font(.system(size: showsSymbol ? 14 : 13, weight: .medium))
-            .monospacedDigit().fixedSize()
     }
 
     private var meter: some View {
@@ -257,7 +266,7 @@ struct SubjectMeasure: View {
                     .clipShape(Capsule())
                 }
         }
-        .frame(height: showsSymbol ? 5 : 4)
+        .frame(height: 5)
         .accessibilityHidden(true)
     }
 }

@@ -2021,6 +2021,30 @@ final class ChronicleUITests: XCTestCase {
         screenshot.lifetime = .keepAlways
         add(screenshot)
 
+        // The two totals overlap. Confirm their actual drill-downs, not just
+        // the numbers drawn on the overview, without changing the fixture.
+        let deep = app.buttons["time.deep"]
+        XCTAssertTrue(deep.waitForExistence(timeout: 5) && deep.isHittable)
+        let studyFrame = study.frame
+        let deepFrame = deep.frame
+        for (control, duration, included, excluded, step) in [
+            (study, surfaceLabel(english: "3h 40m", simplifiedChinese: "3 小时 40 分"), "Anki", "Atlas", "57-learning"),
+            (deep, surfaceLabel(english: "5h 20m", simplifiedChinese: "5 小时 20 分"), "Atlas", "Anki", "58-deep")
+        ] {
+            control.hover()
+            XCTAssertEqual(study.frame, studyFrame)
+            XCTAssertEqual(deep.frame, deepFrame)
+            recordWindow(app, step)
+            clickElement(control, in: app)
+            let sum = app.descendants(matching: .any)["time.records.duration"]
+            XCTAssertTrue(sum.waitForExistence(timeout: 5))
+            XCTAssertTrue(accessibilityText(sum).contains(duration), accessibilityText(sum))
+            XCTAssertTrue(app.staticTexts[included].waitForExistence(timeout: 5))
+            XCTAssertFalse(app.staticTexts[excluded].exists)
+            XCTAssertTrue(app.staticTexts["ST447"].exists)
+            clickElement(app.buttons["time.records.done"], in: app)
+            XCTAssertTrue(waitUntil(timeout: 5) { !sum.exists && control.isHittable })
+        }
         let observed = app.buttons["time.observed"]
         XCTAssertTrue(observed.waitForExistence(timeout: 5))
         XCTAssertTrue(observed.label.contains(surfaceLabel(english: "7h 05m", simplifiedChinese: "7 小时 05 分")))

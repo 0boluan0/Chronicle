@@ -13,6 +13,8 @@ struct TimeTrend: View {
     private let fullLabels: [String]
     private let peak: Int64
     @State private var hovered: Date?
+    @State private var overTotals = false
+    @FocusState private var keyboardBucket: Date?
 
     init(data: TimeEstimate, mode: DateRangeMode, plotHeight: CGFloat, calendar: Calendar = .current,
          inspect: @escaping (TimeRecordFilter) -> Void, openReport: @escaping () -> Void,
@@ -114,21 +116,26 @@ struct TimeTrend: View {
     }
 
     private var readout: some View {
-        let hoveredIndex = hovered.flatMap { date in buckets.firstIndex { $0.date == date } }
+        let hoveredIndex = (hovered ?? keyboardBucket).flatMap { date in buckets.firstIndex { $0.date == date } }
         return activityTotals
             .frame(maxWidth: .infinity, alignment: .leading)
             .overlay(alignment: .leading) {
-                if let hoveredIndex {
-                    Text(label(hoveredIndex))
-                        .font(DesignSystem.Typography.caption.monospacedDigit())
-                        .foregroundStyle(DesignSystem.Colors.secondaryText)
-                        .lineLimit(1).minimumScaleFactor(0.82)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                        .background(DesignSystem.Colors.paper)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
+                if let hoveredIndex, !overTotals {
+                    ViewThatFits(in: .horizontal) {
+                        Text(verbatim: label(hoveredIndex)).fixedSize()
+                        Text(verbatim: label(hoveredIndex, concise: true)).lineLimit(1).minimumScaleFactor(0.86)
+                    }
+                    .font(DesignSystem.Typography.caption.monospacedDigit())
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .background(DesignSystem.Colors.paper)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
                 }
             }
+            // A focused hour can outlive its sheet. Reveal both buttons
+            // before the pointer reaches them again.
+            .onHover { overTotals = $0 }
     }
 
     /// Daily bars have a fixed, exact half-hour line. Other maxima can be uneven.
@@ -183,6 +190,7 @@ struct TimeTrend: View {
             .lineLimit(1)
         }
         .buttonStyle(SubtleButtonStyle())
+        .modifier(TimeEmphasisSource(filter: filter, available: seconds > 0))
         .fixedSize()
     }
 
@@ -208,8 +216,12 @@ struct TimeTrend: View {
             Color.clear.frame(width: width, height: 0)
         case .trace:
             let kind = TimeKind.allCases.max { bucket.byKind[$0, default: 0] < bucket.byKind[$1, default: 0] }
-            Circle().fill(kind?.chartEdge ?? DesignSystem.Colors.secondaryText)
-                .frame(width: 5, height: 5)
+            if let kind {
+                TimeKindFill(kind: kind)
+                    .frame(width: 5, height: 5)
+                    .clipShape(Circle())
+                    .overlay { Circle().strokeBorder(kind.chartEdge, lineWidth: 1) }
+            }
         case .bar(let height):
             let radius = min(5, width / 3, height / 2)
             VStack(spacing: 0) {
@@ -231,7 +243,7 @@ struct TimeTrend: View {
 
     private func column(_ index: Int, step: CGFloat, width: CGFloat) -> some View {
         let bucket = buckets[index]
-        let isHovered = hovered == bucket.date
+        let isHovered = (hovered ?? keyboardBucket) == bucket.date
         return Button { drill(bucket) } label: {
             VStack(spacing: 0) {
                 ink(bucket, width: width)
@@ -258,6 +270,7 @@ struct TimeTrend: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .focused($keyboardBucket, equals: bucket.date)
         .onHover { inside in
             if inside { hovered = bucket.date } else if hovered == bucket.date { hovered = nil }
         }
@@ -285,10 +298,11 @@ struct TimeTrend: View {
         }
     }
 
-    private func label(_ index: Int) -> String {
+    private func label(_ index: Int, concise: Bool = false) -> String {
         let value = buckets[index]
+        let duration = TimeText.duration(value.observed, compact: true)
         let text = value.observed > 0
-            ? "\(L("time.observed")) \(TimeText.duration(value.observed, compact: true))"
+            ? (concise ? duration : "\(L("time.observed")) \(duration)")
             : L("time.range.noData")
         return "\(fullLabels[index])  ·  \(text)"
     }

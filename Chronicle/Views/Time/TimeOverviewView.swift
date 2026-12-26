@@ -67,6 +67,7 @@ struct TimeOverviewView: View {
     @State private var date = Date()
     @State private var selectedSheet: TimeOverviewSheet?
     @State private var showAll = false
+    @State private var emphasis = TimeEmphasis()
     @State private var visible = false
     @State private var lastToday = Date()
 
@@ -94,8 +95,13 @@ struct TimeOverviewView: View {
                                         selectedSheet = .report(data, mode.displaySubtitle(for: date), mode)
                                     }, drill: drill, compactHeight: viewport.size.height < 610,
                                        edge: viewport.size.width < 1_097 ? .window : .page)
+                                    .environment(emphasis)
                                 } else {
-                                    empty
+                                    EmptyTimeOverview(
+                                        mode: mode, current: showingCurrentPeriod,
+                                        recording: appState.captureRuntimePresentationState == .recording,
+                                        edge: viewport.size.width < 1_097 ? .window : .page
+                                    )
                                 }
                                 if needsTitleGuidance { privacyNotice }
                                 method(data)
@@ -120,9 +126,13 @@ struct TimeOverviewView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("time.page")
         .onAppear { visible = true; load(checkpoint: true) }
-        .onDisappear { visible = false; loader.clear() }
-        .onChange(of: mode) { _, _ in rangeChanged() }
-        .onChange(of: date) { _, _ in rangeChanged() }
+        .onDisappear { visible = false; loader.clear(); emphasis.clear() }
+        .onChange(of: selectedSheet != nil) { _, presented in
+            if presented { emphasis.clear() }
+        }
+        // A chart drill can change the period and date in a single event.
+        // One selection change should issue one checkpoint and one read.
+        .onChange(of: Selection(mode: mode, date: date)) { _, _ in rangeChanged() }
         .onChange(of: includeReading) { _, _ in load(checkpoint: false) }
         .onReceive(NotificationCenter.default.publisher(for: ActivityTracker.didRecordSessionNotification)
             .debounce(for: .milliseconds(650), scheduler: RunLoop.main)) { _ in
@@ -133,9 +143,9 @@ struct TimeOverviewView: View {
             load(checkpoint: false)
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
-            if Calendar.current.isDate(date, inSameDayAs: lastToday) { date = Date() }
+            let wasToday = Calendar.current.isDate(date, inSameDayAs: lastToday)
             lastToday = Date()
-            load(checkpoint: false)
+            if wasToday { date = lastToday } else { load(checkpoint: false) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
             load(checkpoint: false)
@@ -148,40 +158,6 @@ struct TimeOverviewView: View {
                 TimeReportView(data: data, dateLabel: dateLabel, mode: mode)
             }
         }
-    }
-
-    private var empty: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 0) {
-                emptyCopy
-                    .frame(minWidth: 220, idealWidth: 260, maxWidth: 360, alignment: .leading)
-                    .padding(.leading, 6)
-                    .padding(.vertical, 20)
-                LakeScene(panorama: true, softEdge: true)
-                    .frame(minWidth: 178, idealWidth: 230).frame(height: 203)
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                LakeScene(panorama: true, softEdge: true).frame(height: 125)
-                emptyCopy.padding(.horizontal, 6)
-            }
-        }
-        .padding(.vertical, 12)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("time.empty")
-    }
-
-    private var emptyCopy: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("time.empty")
-                .font(DesignSystem.Typography.pageTitle)
-                .foregroundStyle(DesignSystem.Colors.primaryText)
-                .accessibilityAddTraits(.isHeader)
-            Text(showingCurrentPeriod && appState.captureRuntimePresentationState == .recording
-                 ? "time.empty.detail" : "time.empty.other")
-                .foregroundStyle(DesignSystem.Colors.secondaryText)
-                .lineSpacing(3)
-        }
-        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var needsTitleGuidance: Bool {
@@ -232,15 +208,9 @@ struct TimeOverviewView: View {
     }
 
     private var privacyNotice: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: 14) {
-                privacyCopy.frame(minWidth: 255, idealWidth: 345, maxWidth: .infinity, alignment: .leading)
-                privacyButton.fixedSize()
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                privacyCopy
-                privacyButton
-            }
+        AdaptiveRow(leadingWidth: 260, spacing: 14) {
+            privacyCopy
+            privacyButton
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 18)
@@ -334,7 +304,13 @@ struct TimeOverviewView: View {
         }
     }
 
+    private struct Selection: Equatable {
+        let mode: DateRangeMode
+        let date: Date
+    }
+
     private func rangeChanged() {
+        emphasis.clear()
         showAll = false
         load(checkpoint: true)
     }
@@ -347,6 +323,57 @@ struct TimeOverviewView: View {
 
     private func showRecords(_ data: TimeEstimate, filter: TimeRecordFilter) {
         selectedSheet = .records(data, filter)
+    }
+}
+
+struct EmptyTimeOverview: View {
+    let mode: DateRangeMode
+    let current: Bool
+    let recording: Bool
+    var edge: TimeBreakdown.Edge = .page
+
+    private var title: LocalizedStringKey {
+        guard current && recording else { return "time.empty" }
+        switch mode {
+        case .day: return "time.empty.today"
+        case .week: return "time.empty.week"
+        case .month: return "time.empty.month"
+        case .year: return "time.empty.year"
+        }
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 0) {
+                copy
+                    .frame(minWidth: 233, idealWidth: 260, maxWidth: 329, alignment: .leading)
+                LakeScene(panorama: true, softEdge: edge == .page)
+                    .padding(.trailing, edge == .window ? -24 : 0)
+                    .frame(minWidth: 222, idealWidth: 240).frame(height: 197)
+            }
+            VStack(alignment: .leading, spacing: 16) {
+                LakeScene(panorama: true, softEdge: true).frame(height: 129)
+                copy
+            }
+        }
+        .padding(.top, 12)
+        .padding(.bottom, 20)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("time.empty")
+    }
+
+    private var copy: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(DesignSystem.Typography.pageTitle)
+                .foregroundStyle(DesignSystem.Colors.primaryText)
+                .accessibilityAddTraits(.isHeader)
+            Text(current && recording ? "time.empty.detail" : "time.empty.other")
+                .foregroundStyle(DesignSystem.Colors.secondaryText)
+                .lineSpacing(3)
+        }
+        .padding(.horizontal, 5)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

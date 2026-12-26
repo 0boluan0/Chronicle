@@ -84,9 +84,10 @@ struct WelcomeGuide: View {
     }
 
     private var sampleSubjects: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let width = SubjectMeasure.durationWidth(for: Self.sample)
+        return VStack(alignment: .leading, spacing: 12) {
             ForEach(Self.sample) { item in
-                SubjectMeasure(item: item, total: Self.total, showsSymbol: true)
+                SubjectMeasure(item: item, total: Self.total, durationColumn: width)
                     .accessibilityElement(children: .combine)
             }
         }

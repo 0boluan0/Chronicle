@@ -490,6 +490,57 @@ extension TimeEstimateTests {
     }
 
     @MainActor
+    func testEmphasisedCategoriesMatchTheRecordsOpenedByEachTotal() throws {
+        let emphasis = TimeEmphasis()
+        let a = UUID(), b = UUID(), k = UUID()
+        let filters: [(TimeRecordFilter, Set<TimeKind>)] = [
+            (.learning, [.study, .practice]), (.deep, [.study, .project]),
+            (.invested, [.study, .practice, .project]), (.active, Set(TimeKind.allCases).subtracting([.idle])),
+            (.all, Set(TimeKind.allCases))
+        ] + TimeKind.allCases.map { (.kind($0), Set([$0])) }
+        for (filter, kinds) in filters {
+            emphasis.set(filter, id: a, input: .pointer, active: true)
+            for kind in TimeKind.allCases {
+                XCTAssertEqual(emphasis.state(for: kind), kinds.contains(kind) ? .selected : .secondary)
+            }
+        }
+        XCTAssertNil(TimeRecordFilter.hour(Date()).includes(.study))
+        XCTAssertNil(TimeRecordFilter.subject(.named("ST447")).includes(.study))
+        emphasis.set(.learning, id: k, input: .keyboard, active: true)
+        emphasis.set(.deep, id: b, input: .pointer, active: true)
+        emphasis.set(.kind(.idle), id: a, input: .pointer, active: false)
+        XCTAssertEqual(emphasis.state(for: .project), .selected)
+        XCTAssertEqual(emphasis.state(for: .practice), .secondary)
+        emphasis.set(.deep, id: b, input: .pointer, active: false)
+        XCTAssertEqual(emphasis.state(for: .practice), .selected)
+        XCTAssertEqual(emphasis.state(for: .project), .secondary)
+        emphasis.clear()
+        XCTAssertTrue(TimeKind.allCases.allSatisfy { emphasis.state(for: $0) == .normal })
+    }
+
+    @MainActor
+    func testSubjectDurationColumnFitsMixedUnitsInBothLanguages() {
+        let language = AppLanguageManager.shared
+        let saved = language.currentLanguage
+        defer { language.currentLanguage = saved }
+        let items = [Int64(7), 2_880, 3_600, 3_660, 53_820, 1_284_180, 14_222_200].map {
+            SubjectTotal(subject: .named("ST447"), byKind: [.study: $0])
+        }
+        for id in ["en", "zh-Hans"] {
+            language.currentLanguage = id
+            for count in 1...items.count {
+                let column = SubjectMeasure.durationWidth(for: items.prefix(count))
+                let display = Text(verbatim: TimeText.duration(items[count - 1].seconds, compact: true))
+                    .font(.system(size: 14, weight: .medium).monospacedDigit())
+                    .fixedSize()
+                let width = NSHostingView(rootView: display).fittingSize.width
+                XCTAssertGreaterThanOrEqual(column, width, "\(id) \(count)")
+                XCTAssertLessThan(column, 136)
+            }
+        }
+    }
+
+    @MainActor
     func testActivitySharesUseEveryRecordedSecondExactlyOnce() throws {
         let start: Int64 = 1_790_000_000
         let data = TimeEstimate.calculate(activities: [
@@ -535,6 +586,31 @@ extension TimeEstimateTests {
 
     /// The short main window, variable month lengths and sparse days exercise
     /// different layouts than the large, fully populated Overview fixture.
+    @MainActor
+    func testEmptyOverviewDistinguishesCurrentAndPastPeriodsAtBothSizes() throws {
+        let language = AppLanguageManager.shared
+        let saved = language.currentLanguage
+        defer { language.currentLanguage = saved }
+        for id in ["en", "zh-Hans"] {
+            language.currentLanguage = id
+            for width: CGFloat in [340, 744] {
+                let dark = (id == "en") == (width > 400)
+                let board = VStack(spacing: 21) {
+                    EmptyTimeOverview(mode: .day, current: true, recording: true, edge: .window)
+                    Divider()
+                    EmptyTimeOverview(mode: .month, current: false, recording: false)
+                }
+                .frame(width: width)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(24)
+                .background(DesignSystem.Colors.paper)
+                .environment(\.locale, language.currentLocale)
+                .environment(\.colorScheme, dark ? .dark : .light)
+                try capture(board, name: "\(id)-quiet-\(Int(width))", dark: dark, width: width + 48, heights: 511...678)
+            }
+        }
+    }
+
     @MainActor
     func testShortOverviewKeepsSparseAndMultiDayTotalsVisible() throws {
         let language = AppLanguageManager.shared
@@ -1056,6 +1132,16 @@ extension TimeEstimateTests {
                 let size = try capture(board.environment(\.colorScheme, dark ? .dark : .light),
                                        name: "\(id)-\(Int(width))", dark: dark, width: width + 36, heights: 450...1_250)
                 if width == 768 {
+                    let emphasis = TimeEmphasis()
+                    let focus: TimeRecordFilter = english ? .deep : .learning
+                    emphasis.set(focus, id: UUID(), input: .keyboard, active: true)
+                    let highlighted = board.environment(emphasis)
+                        .environment(\.colorScheme, dark ? .dark : .light)
+                    let focusedSize = try capture(highlighted, name: "\(id)-emphasis-768", dark: dark,
+                                                  width: width + 36, heights: 450...1_250)
+                    XCTAssertEqual(size, focusedSize, "Emphasis may not move the chart or the lists")
+                    let selected = data.slices.compactMap(focus.match).reduce(Int64(0)) { $0 + $1.seconds }
+                    XCTAssertEqual(selected, english ? data.deep : data.learning)
                     let alternate = try capture(board.environment(\.colorScheme, dark ? .light : .dark),
                                                 name: "\(id)-768-\(dark ? "light" : "dark")",
                                                 dark: !dark, width: width + 36, heights: 450...1_250)
