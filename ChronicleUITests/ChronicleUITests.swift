@@ -2732,11 +2732,8 @@ final class ChronicleUITests: XCTestCase {
         let continuePermanentDelete = app.buttons["privacy.wipePreparation.continue"]
         XCTAssertTrue(createRecoveryBeforeWipe.waitForExistence(timeout: 5))
         XCTAssertTrue(continuePermanentDelete.waitForExistence(timeout: 5))
-        XCTAssertTrue(
-            app.staticTexts.matching(
-                textContains(surfaceLabel(english: "Keychain key", simplifiedChinese: "钥匙串密钥"))
-            ).firstMatch.waitForExistence(timeout: 5)
-        )
+        recordWindow(app, "46-backup-before-deletion")
+        assertLocalDataWarning(in: app, finalConfirmation: false)
         clickElement(createRecoveryBeforeWipe, in: app)
         XCTAssertTrue(app.secureTextFields["privacy.portableArchive.passphrase"].waitForExistence(timeout: 5))
         app.buttons["privacy.portableArchive.cancel"].tap()
@@ -2746,14 +2743,8 @@ final class ChronicleUITests: XCTestCase {
         clickElement(continuePermanentDelete, in: app)
         let destructiveDelete = app.buttons["privacy.wipeConfirmation.delete"]
         XCTAssertTrue(destructiveDelete.waitForExistence(timeout: 5))
-        XCTAssertTrue(
-            app.staticTexts.matching(
-                textContains(surfaceLabel(
-                        english: "Ordinary copies of Chronicle’s local folder",
-                        simplifiedChinese: "普通的 Chronicle 本地文件夹副本"
-                    ))
-            ).firstMatch.waitForExistence(timeout: 5)
-        )
+        recordWindow(app, "47-confirm-deletion")
+        assertLocalDataWarning(in: app, finalConfirmation: true)
         app.buttons["privacy.wipeConfirmation.cancel"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["privacy.storage.header"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.descendants(matching: .any)["privacy.storage.resetPath"].exists)
@@ -3942,6 +3933,40 @@ final class ChronicleUITests: XCTestCase {
         if let number = element.value as? NSNumber { return number.boolValue }
         if let value = element.value as? String { return value == "1" || value == "true" }
         return element.isSelected
+    }
+
+    private func assertLocalDataWarning(
+        in app: XCUIApplication,
+        finalConfirmation: Bool,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let consequence = surfaceLabel(
+            english: "won’t be able to restore from a copy of the data folder",
+            simplifiedChinese: "无法从数据文件夹的副本恢复记录"
+        )
+        let warning = app.staticTexts.matching(textContains(consequence)).firstMatch
+        guard warning.waitForExistence(timeout: 5) else {
+            return XCTFail("Missing recovery warning: \(consequence)", file: file, line: line)
+        }
+        let message = accessibilityText(warning)
+        var required = [
+            surfaceLabel(english: "archive key", simplifiedChinese: "档案密钥"),
+            surfaceLabel(english: "Keychain", simplifiedChinese: "钥匙串"),
+            surfaceLabel(english: "verified portable archive", simplifiedChinese: "经过验证的便携式档案")
+        ]
+        if finalConfirmation {
+            required.append(surfaceLabel(english: "permanent data loss", simplifiedChinese: "数据永久丢失"))
+            required.append(surfaceLabel(
+                english: "Exported files, macOS permissions and login items will remain",
+                simplifiedChinese: "已导出的文件、macOS 权限和登录项会保留"
+            ))
+        } else {
+            required.append(surfaceLabel(english: "create one now", simplifiedChinese: "请先创建一份"))
+        }
+        for phrase in required {
+            XCTAssertTrue(message.contains(phrase), "Missing warning: \(phrase)", file: file, line: line)
+        }
     }
 
     private func textContains(_ text: String) -> NSPredicate {

@@ -96,7 +96,7 @@ When Chronicle first encounters an exact legacy SQLite plaintext header, it chec
 
 In-app path:
 
-- Settings → Privacy → Delete Chronicle Local Data…
+- Settings → Privacy → Delete Local Data…
 
 Before the final confirmation, Chronicle offers to create a passphrase-protected portable archive and explicitly warns that removing the device-only Keychain key makes ordinary Application Support copies unreadable. Continuing deletes current and known legacy Chronicle database files, sidecars, migration and portable-recovery remnants, Chronicle's database-key service family (primary, pending, and previous/recovery items), persisted local settings (including export-folder bookmarks and local usage counters), and support packages in Chronicle's current or legacy Application Support folder. The database-key items are deleted only after app-owned local files have been removed. If a step fails, normal archive access remains disabled in that process while the wipe action remains available for a safe retry.
 

@@ -1365,7 +1365,7 @@
 "privacy.portable_archive.restore_flow.commit.unavailable" = "Restore Archive and Quit";
 "privacy.portable_archive.restore_flow.commit.hint" = "Stops recording, replaces the archive and quits. Chronicle runs its first full check when you reopen it.";
 "privacy.storage.technical_details" = "Database location";
-"privacy.storage.danger.heading" = "Clear local data";
+"privacy.storage.danger.heading" = "Delete local data";
 "privacy.storage.danger.detail" = "Deletes the encrypted archive, settings, usage counts, saved folder access and local support packages. External exports, macOS permissions and login items remain.";
 "privacy.storage.reset_path.open_title" = "Open local folder";
 "privacy.storage.reset_path.open_detail" = "Inspect the files Chronicle will reset.";
@@ -1375,7 +1375,7 @@
 "privacy.storage.reset_path.delete_detail" = "Use the delete action only after backing up any local Chronicle data you still need.";
 "privacy.database_path" = "Local File Path";
 "privacy.open_app_support" = "Open Local Folder";
-"privacy.wipe_data" = "Delete Chronicle Local Data…";
+"privacy.wipe_data" = "Delete Local Data…";
 "privacy.sharing.title" = "Diagnostics and sharing";
 "privacy.sharing.heading" = "Review before sharing";
 "privacy.sharing.detail" = "Diagnostic files are saved locally. Open them to check the contents before sharing.";
@@ -1405,14 +1405,14 @@
 "privacy.telemetry_cancelled" = "Counters export cancelled.";
 "privacy.telemetry_saved" = "Saved counts to %@";
 "privacy.telemetry_failed" = "Counters export failed: %@";
-"privacy.wipe_prepare.title" = "Create a recoverable archive first?";
-"privacy.wipe_prepare.message" = "Deleting local data also removes the archive key from this Mac’s Keychain. Ordinary copies of the data folder will become unreadable. Create a portable archive first unless you already have a verified one.";
+"privacy.wipe_prepare.title" = "Create a portable archive first?";
+"privacy.wipe_prepare.message" = "Deleting local data removes the archive key from this Mac’s Keychain. You won’t be able to restore from a copy of the data folder. If you don’t have a verified portable archive, create one now.";
 "privacy.wipe_prepare.create_archive" = "Create Portable Archive…";
-"privacy.wipe_prepare.continue" = "Continue to Permanent Delete…";
-"privacy.wipe_confirm.title" = "Permanently delete Chronicle local data?";
+"privacy.wipe_prepare.continue" = "Skip Backup and Continue…";
+"privacy.wipe_confirm.title" = "Permanently delete Chronicle data on this Mac?";
 "privacy.cancel" = "Cancel";
 "privacy.wipe_confirm.action" = "Delete Local Data";
-"privacy.wipe_confirm.message" = "This also destroys the archive key in Keychain. You won’t be able to recover data from ordinary folder copies. Continue only if you have a verified portable archive or accept permanent loss. Exported files, macOS permissions and the login item will remain.";
+"privacy.wipe_confirm.message" = "The archive key will be deleted from Keychain. You won’t be able to restore from a copy of the data folder. Continue only if you have a verified portable archive or accept permanent data loss. Exported files, macOS permissions and login items will remain.";
 "privacy.wipe_wait_for_archive_operation" = "Finish the portable archive operation before deleting local data.";
 "privacy.wipe_draining_outputs" = "Finishing active local exports before deleting Chronicle data…";
 "privacy.export_blocked_by_archive_transition" = "This export is unavailable while Chronicle is closing or deleting its local archive.";

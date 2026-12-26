@@ -118,7 +118,7 @@ Before testing a beta build or release candidate against real data:
 
 ## Data removal
 
-- In-app path: Settings → Privacy → Delete Chronicle Local Data…
+- In-app path: Settings → Privacy → Delete Local Data…
 - Chronicle first offers to create a passphrase-protected portable archive and warns that deleting the device-only Keychain key makes ordinary Application Support copies unreadable; only the second confirmation exposes the permanent delete action.
 - This removes current and known legacy Chronicle database files, sidecars, migration and portable-recovery remnants, Chronicle's database-key service family (primary, pending, and previous/recovery items), persisted local settings (including folder bookmarks and local usage counters), and support packages stored in Chronicle's current or legacy Application Support folder. Keychain items are removed only after the database and other app-owned local files have been removed.
 - If a filesystem or Keychain step fails, Chronicle keeps ordinary archive access disabled in that process but leaves the wipe action available for a safe retry.
