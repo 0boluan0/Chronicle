@@ -343,6 +343,8 @@ extension TimeEstimateTests {
         XCTAssertEqual(TimeRecordDay.group(sample.slices.reversed().prefix(2), calendar: calendar).count, 1)
         let tiny = TimeText.sessionRange(from: start + 10, to: start + 17, calendar: calendar)
         XCTAssertTrue(tiny.contains("10") && tiny.contains("17"), tiny)
+        let full = TimeText.sessionRange(from: start + 10, to: start + 17, calendar: calendar, includingDay: true)
+        XCTAssertTrue(full.contains("2026") && full.contains("10") && full.contains("17"), full)
         let differentDays = TimeText.sessionRange(from: start - 60, to: start + 5, calendar: calendar)
         XCTAssertTrue(differentDays.contains("24") && differentDays.contains("25"), differentDays)
         for identifier in ["en_GB", "en_US", "zh_Hans_CN"] {
@@ -615,6 +617,19 @@ extension TimeEstimateTests {
                 .environment(\.locale, language.currentLocale)
                 .environment(\.colorScheme, dark ? .dark : .light)
             try capture(records, name: "\(id)-records-530", dark: dark, width: 530, heights: 510...510)
+            let original = try XCTUnwrap(data.slices.first)
+            let filter = TimeRecordFilter.hour(Date(timeIntervalSince1970: TimeInterval(noon)))
+            let part = try XCTUnwrap(filter.match(original))
+            XCTAssertLessThan(part.seconds, original.seconds)
+            XCTAssertEqual(part.source.endTime, original.end)
+            for item in [part, try XCTUnwrap(data.slices.dropFirst().first)] {
+                let editor = TimeCorrectionView(item: item, onSave: {})
+                    .fixedSize()
+                    .environment(\.locale, language.currentLocale)
+                    .environment(\.colorScheme, dark ? .dark : .light)
+                try capture(editor, name: "\(id)-correction-\(item.seconds)", dark: dark,
+                            width: 488, heights: 270...490)
+            }
         }
     }
 

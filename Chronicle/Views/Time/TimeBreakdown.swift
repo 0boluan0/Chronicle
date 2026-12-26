@@ -215,7 +215,7 @@ struct TimeBreakdown: View {
             .frame(minWidth: minimum, idealWidth: minimum, maxWidth: .infinity, maxHeight: .infinity)
             .overlay {
                 LakeScene(panorama: true, softEdge: edge == .page)
-                    .padding(.leading, -38)
+                    .padding(.leading, minimum < 200 ? -12 : -32)
                     .padding(.trailing, edge == .window ? -29 : 0)
             }
             .allowsHitTesting(false)
@@ -254,14 +254,14 @@ struct TimeBreakdown: View {
     }
 
     private var invested: some View {
-        metric("time.invested", data.invested, "time.invested", .invested)
+        metric("time.invested", data.invested, "time.invested", .invested, shortTitle: "time.combined.short")
     }
 
     private func metric(_ title: String, _ seconds: Int64, _ identifier: String,
-                        _ filter: TimeRecordFilter) -> some View {
+                        _ filter: TimeRecordFilter, shortTitle: String? = nil) -> some View {
         Button { inspect(filter) } label: {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(L(identifier == "time.invested" ? "time.combined.short" : title))
+                Text(L(shortTitle ?? title))
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(DesignSystem.Colors.secondaryText)
                 DurationLabel(seconds: seconds, size: 17, compact: true)

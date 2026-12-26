@@ -186,13 +186,22 @@ enum SubjectSymbol {
 struct SubjectSeal: View {
     let subject: TimeSubject
     let kind: TimeKind
+    var side: CGFloat = 30
     @Environment(\.colorScheme) private var appearance
 
+    private var ink: Color {
+        if kind == .idle { return DesignSystem.Colors.primaryText }
+        if appearance == .light && (kind == .other || kind == .light || kind == .leisure) {
+            return DesignSystem.Colors.primaryText
+        }
+        return appearance == .dark ? DesignSystem.Colors.paper : .white
+    }
+
     var body: some View {
-        Image(systemName: SubjectSymbol.name(subject, primary: kind))
-            .font(.system(size: 14, weight: .medium))
-            .foregroundStyle(appearance == .dark ? DesignSystem.Colors.paper : .white)
-            .frame(width: 30, height: 30)
+        Image(systemName: kind == .idle ? "moon" : SubjectSymbol.name(subject, primary: kind))
+            .font(.system(size: side * 0.46, weight: .medium))
+            .foregroundStyle(ink)
+            .frame(width: side, height: side)
             .background(kind.tint, in: Circle())
             .accessibilityHidden(true)
     }

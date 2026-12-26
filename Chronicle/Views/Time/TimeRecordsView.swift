@@ -44,6 +44,7 @@ enum TimeRecordFilter {
 
 struct TimeRecordsView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
     @State private var query = ""
     @State private var limit = 100
     @State private var editing: TimeSlice?
@@ -78,10 +79,11 @@ struct TimeRecordsView: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .firstTextBaseline, spacing: 14) {
                 Text(verbatim: title)
-                    .font(DesignSystem.Typography.title)
+                    .font(DesignSystem.Typography.pageTitle)
+                    .foregroundStyle(DesignSystem.Colors.primaryText)
                     .lineLimit(1).truncationMode(.middle)
                     .help(title).accessibilityAddTraits(.isHeader)
-                DurationLabel(seconds: total, size: 21,
+                DurationLabel(seconds: total, size: 23,
                               color: DesignSystem.Colors.accentSkyBlue)
                     .fixedSize()
                     .accessibilityLabel(Text(verbatim: TimeText.duration(total)))
@@ -91,10 +93,14 @@ struct TimeRecordsView: View {
                     .keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("time.records.done")
             }
-            PageSearchField(title: "time.evidence.search", query: $query, fieldID: "time.records.search")
+            PageSearchField(title: "time.evidence.search", query: $query,
+                            fieldID: "time.records.search", clearID: "time.records.clear")
                 .onChange(of: query) { _, _ in limit = 100 }
             if rows.isEmpty {
-                ContentUnavailableView("time.evidence.none", systemImage: "magnifyingglass")
+                PagePlaceholder(title: records.isEmpty ? "time.empty" : "time.evidence.none",
+                                detail: records.isEmpty ? "time.evidence.noCategory" : "time.evidence.noMatch",
+                                icon: "magnifyingglass", vignette: .telescope, compact: true)
+                    .frame(maxHeight: .infinity)
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -129,7 +135,7 @@ struct TimeRecordsView: View {
     private func dayHeading(_ day: Date) -> some View {
         JournalDayHeading(title: clock.dayTitle(day))
             .padding(.top, 4)
-            .padding(.bottom, 18)
+            .padding(.bottom, 16)
     }
 
     private func record(_ item: TimeSlice, last: Bool) -> some View {
@@ -137,7 +143,7 @@ struct TimeRecordsView: View {
         let stamps = clock.stamps(for: item)
         let rawTitle = TimeClassifier.readable(item.source.windowTitle)
         let name = recordName(item, title: rawTitle)
-        return HStack(alignment: .top, spacing: 13) {
+        return HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .trailing, spacing: 5) {
                 Text(stamps.start).fontWeight(.medium).foregroundStyle(DesignSystem.Colors.primaryText)
                 Text(stamps.end).foregroundStyle(DesignSystem.Colors.secondaryText)
@@ -145,21 +151,27 @@ struct TimeRecordsView: View {
             .font(.system(size: 13).monospacedDigit())
             .multilineTextAlignment(.trailing)
             .fixedSize(horizontal: false, vertical: true)
-            .frame(width: 89, alignment: .trailing)
+            .frame(width: 78, alignment: .trailing)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(String(format: L("time.evidence.interval"), stamps.start, stamps.end))
 
-            TimeKindMark(kind: kind)
-                .frame(width: 17, height: 18)
-                .frame(maxHeight: .infinity, alignment: .top)
-                .background {
-                    if !last {
-                        Rectangle().fill(DesignSystem.Colors.hairline)
-                            .frame(width: 1)
-                            .padding(.top, 21).padding(.bottom, -14)
-                    }
+            Group {
+                if differentiate {
+                    TimeKindMark(kind: kind)
+                } else {
+                    SubjectSeal(subject: item.label.subject, kind: kind, side: 28)
                 }
-                .accessibilityHidden(true)
+            }
+            .frame(width: 28, height: 28)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .background {
+                if !last {
+                    Rectangle().fill(DesignSystem.Colors.separator)
+                        .frame(width: 1)
+                        .padding(.top, 34).padding(.bottom, -16)
+                }
+            }
+            .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 5) {
                 Text(verbatim: name)
@@ -168,10 +180,6 @@ struct TimeRecordsView: View {
                     .lineLimit(2).truncationMode(.middle)
                     .help(name)
                     .textSelection(.enabled)
-                Text(verbatim: metadata(item))
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundStyle(DesignSystem.Colors.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
                 if let title = rawTitle, title != name {
                     Text(verbatim: title)
                         .lineLimit(2).truncationMode(.middle)
@@ -179,24 +187,35 @@ struct TimeRecordsView: View {
                         .foregroundStyle(DesignSystem.Colors.secondaryText)
                         .help(title)
                 }
+                Text(verbatim: metadata(item))
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.mutedText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .trailing, spacing: 6) {
                 DurationLabel(seconds: item.seconds, size: 17, compact: true)
+                    .foregroundStyle(DesignSystem.Colors.primaryText)
                 if let checkpoint, item.source.startTime < checkpoint {
                     Text("time.evidence.reviewed").font(DesignSystem.Typography.caption)
                         .foregroundStyle(DesignSystem.Colors.secondaryText)
                 } else if !item.source.isIdle {
-                    Button("time.evidence.correct") { editing = item }
-                        .buttonStyle(.link)
-                        .accessibilityHint(Text(verbatim: name))
-                        .accessibilityIdentifier("time.records.correct")
+                    Button { editing = item } label: {
+                        Label("time.evidence.correct", systemImage: "pencil")
+                            .labelStyle(.titleAndIcon)
+                            .font(DesignSystem.Typography.smallLabel)
+                            .foregroundStyle(DesignSystem.Colors.accentSkyBlue)
+                            .frame(minHeight: 22)
+                    }
+                    .buttonStyle(SubtleButtonStyle())
+                    .accessibilityHint(Text(verbatim: name))
+                    .accessibilityIdentifier("time.records.correct")
                 }
             }
             .fixedSize()
         }
         .fixedSize(horizontal: false, vertical: true)
-        .padding(.bottom, last ? 21 : 26)
+        .padding(.bottom, last ? 22 : 23)
     }
 
     /// If a recognised topic and the window title differ only in case, keep
@@ -221,7 +240,7 @@ struct TimeRecordsView: View {
     }
 }
 
-private struct TimeCorrectionView: View {
+struct TimeCorrectionView: View {
     @Environment(\.dismiss) private var dismiss
     let item: TimeSlice
     let onSave: () -> Void
@@ -239,29 +258,25 @@ private struct TimeCorrectionView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("time.evidence.edit")
-                .font(DesignSystem.Typography.title)
+        VStack(alignment: .leading, spacing: 17) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("time.evidence.edit")
+                    .font(DesignSystem.Typography.title)
+                    .foregroundStyle(DesignSystem.Colors.primaryText)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                DurationLabel(seconds: item.source.endTime - item.source.startTime, size: 20)
+            }
+            source
                 .foregroundStyle(DesignSystem.Colors.primaryText)
-                .accessibilityAddTraits(.isHeader)
-            VStack(alignment: .leading, spacing: 6) {
-                Label {
-                    Text(verbatim: item.source.appName).font(.body.weight(.medium))
-                } icon: {
-                    Image(systemName: "macwindow").foregroundStyle(DesignSystem.Colors.secondaryText)
-                }
-                if let title = TimeClassifier.readable(item.source.windowTitle) {
-                    Text(verbatim: title)
-                        .lineLimit(3).truncationMode(.middle).textSelection(.enabled)
-                        .foregroundStyle(DesignSystem.Colors.secondaryText)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
-            .background(DesignSystem.Colors.inset, in: RoundedRectangle(cornerRadius: 10))
             if item.start != item.source.startTime || item.end != item.source.endTime {
-                Label("time.evidence.coverage", systemImage: "exclamationmark.triangle").foregroundStyle(DesignSystem.Colors.caution)
+                Label("time.evidence.coverage", systemImage: "exclamationmark.triangle")
+                    .font(.body.weight(.medium))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(DesignSystem.Colors.caution)
+                    .accessibilityIdentifier("time.correction.coverage")
             }
+            Divider()
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 13) {
                 GridRow {
                     Text("time.evidence.kind").fontWeight(.medium)
@@ -282,7 +297,7 @@ private struct TimeCorrectionView: View {
                         .accessibilityIdentifier("time.correction.subject")
                 }
             }
-            .padding(.vertical, 5)
+            .controlSize(.large)
             if let title = item.source.windowTitle, TimeClassifier.readable(title) == title {
                 VStack(alignment: .leading, spacing: 4) {
                     Toggle("time.evidence.repeat", isOn: $remember).accessibilityIdentifier("time.correction.remember")
@@ -307,10 +322,34 @@ private struct TimeCorrectionView: View {
             }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .padding(22).frame(width: 470)
+        .padding(24).frame(width: 488)
         .background(DesignSystem.Colors.paper)
         .disabled(saving)
         .interactiveDismissDisabled(saving)
+    }
+
+    /// Edits apply to the complete source activity, even when the sheet was
+    /// opened from a single hour or the record ran across midnight.
+    private var source: some View {
+        let range = TimeText.sessionRange(from: item.source.startTime, to: item.source.endTime, includingDay: true)
+        return HStack(alignment: .top, spacing: 12) {
+            SubjectSeal(subject: item.label.subject, kind: item.label.kind, side: 36)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: item.source.appName)
+                    .font(DesignSystem.Typography.sectionHeader)
+                    .lineLimit(2).truncationMode(.middle)
+                if let title = TimeClassifier.readable(item.source.windowTitle) {
+                    Text(verbatim: title)
+                        .lineLimit(2).truncationMode(.middle).textSelection(.enabled)
+                        .help(title)
+                }
+                Text(verbatim: range)
+                    .font(DesignSystem.Typography.caption.monospacedDigit())
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("time.correction.interval")
+            }
+        }
     }
 
     private func save(_ edit: TimeCorrection) {
@@ -349,19 +388,26 @@ struct TimeReportView: View {
     var body: some View {
         let text = TimeText.report(data, dateLabel: dateLabel, mode: mode, includeAll: includeAll)
         VStack(alignment: .leading, spacing: 14) {
-            Text(mode == .week ? "time.report.week" : "time.report")
-                .font(DesignSystem.Typography.title)
-                .accessibilityAddTraits(.isHeader)
-            Toggle("time.report.includeAll", isOn: $includeAll)
-                .onChange(of: includeAll) { _, _ in copied = nil }
-                .accessibilityIdentifier("time.report.includeAll")
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 9) {
+                    Text(mode == .week ? "time.report.week" : "time.report")
+                        .font(DesignSystem.Typography.pageTitle)
+                        .foregroundStyle(DesignSystem.Colors.primaryText)
+                        .accessibilityAddTraits(.isHeader)
+                    Toggle("time.report.includeAll", isOn: $includeAll)
+                        .onChange(of: includeAll) { _, _ in copied = nil }
+                        .accessibilityIdentifier("time.report.includeAll")
+                }
+                Spacer(minLength: 0)
+                JournalVignette.postcards.image(side: 70)
+            }
             ScrollView {
                 Text(TimeReportTypography.style(text))
                     .accessibilityValue(Text(verbatim: text))
                     .font(.body.monospacedDigit())
                     .foregroundStyle(DesignSystem.Colors.primaryText)
-                    .lineSpacing(5).textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(19)
+                    .lineSpacing(6).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(22)
                     .accessibilityIdentifier("time.report.body")
             }
             .background(DesignSystem.Colors.paper, in: RoundedRectangle(cornerRadius: 10))
@@ -372,14 +418,18 @@ struct TimeReportView: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
                 if let copied {
-                    Text(copied ? "time.report.copied" : "time.report.failed")
+                    Label(copied ? "time.report.copied" : "time.report.failed",
+                          systemImage: copied ? "checkmark.circle.fill" : "exclamationmark.triangle")
                         .foregroundStyle(copied ? DesignSystem.Colors.positive : DesignSystem.Colors.danger)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
                 Button("time.evidence.done") { dismiss() }.keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("time.report.done")
-                Button("time.report.copy") { copied = ClipboardService.copy(text) }
-                    .keyboardShortcut(.defaultAction).accessibilityIdentifier("time.report.copy")
+                Button { copied = ClipboardService.copy(text) } label: {
+                    Label("time.report.copy", systemImage: "doc.on.doc")
+                }
+                .keyboardShortcut(.defaultAction).accessibilityIdentifier("time.report.copy")
             }
         }
         .padding(22).frame(minWidth: 490, idealWidth: 580, minHeight: 360, idealHeight: 510)
@@ -392,15 +442,18 @@ struct TimeReportView: View {
 enum TimeReportTypography {
     static func style(_ text: String) -> AttributedString {
         let headings = Set(["time.breakdown", "time.subjects", "time.report.day", "time.report.month"].map(L))
+        let totals = ["time.learning", "time.deep", "time.invested", "time.observed"].map { L($0) + "  " }
         var result = AttributedString()
         for (index, line) in text.components(separatedBy: "\n").enumerated() {
             if index != 0 { result.append(AttributedString("\n")) }
             var run = AttributedString(line)
             if index == 0 {
-                run.font = .system(size: 18, weight: .semibold)
+                run.font = DesignSystem.Typography.title
             } else if index == 1 {
                 run.font = DesignSystem.Typography.caption
                 run.foregroundColor = DesignSystem.Colors.secondaryText
+            } else if totals.contains(where: { line.hasPrefix($0) }) {
+                run.font = .system(size: 14, weight: .semibold).monospacedDigit()
             } else if headings.contains(line) {
                 run.font = DesignSystem.Typography.sectionHeader
                 run.foregroundColor = DesignSystem.Colors.accentSkyBlue
