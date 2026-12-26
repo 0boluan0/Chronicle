@@ -593,7 +593,7 @@ final class ChronicleUITests: XCTestCase {
         ]
         XCTAssertTrue(privacyNote.waitForExistence(timeout: 5))
         XCTAssertTrue(
-            privacyNote.label.contains(
+            accessibilityText(privacyNote).contains(
                 surfaceLabel(
                     english: "Startup diagnostics contain only the generation time, app version/build/identifier, macOS version, sandbox status, safe failure stage, attempt count, and available recovery options. They contain no filesystem paths, usernames, keys, archive content, observed app names, or window titles.",
                     simplifiedChinese: "启动诊断仅包含生成时间、应用版本/构建/标识、macOS 版本、沙盒状态、安全失败阶段、尝试次数和可用恢复选项；不会包含文件路径、用户名、密钥、档案内容、采集到的应用名称或窗口标题。"
@@ -620,7 +620,7 @@ final class ChronicleUITests: XCTestCase {
         let recoveryStatus = recoveryApp.descendants(matching: .any)["startupRecovery.status"]
         let exportSucceeded = waitUntil(timeout: 15) {
             recoveryStatus.exists
-                && recoveryStatus.label == self.surfaceLabel(
+                && self.displayedText(recoveryStatus) == self.surfaceLabel(
                     english: "Startup diagnostics were exported safely.",
                     simplifiedChinese: "启动诊断已安全导出。"
                 )
@@ -686,14 +686,14 @@ final class ChronicleUITests: XCTestCase {
         clickElement(inspectArchive, in: recoveryApp)
         let inspectionFailed = waitUntil(timeout: 15) {
             recoveryStatus.exists
-                && recoveryStatus.label == self.surfaceLabel(
+                && self.displayedText(recoveryStatus) == self.surfaceLabel(
                     english: "The selected portable archive could not be verified. Nothing was installed.",
                     simplifiedChinese: "无法验证所选便携式档案。文件未被安装。"
                 )
         }
         XCTAssertTrue(inspectionFailed, "Invalid portable archive did not fail safely.")
-        XCTAssertFalse(recoveryStatus.label.contains(privateSentinel))
-        XCTAssertFalse(recoveryStatus.label.contains(recoveryWorkspace.root.path))
+        XCTAssertFalse(accessibilityText(recoveryStatus).contains(privateSentinel))
+        XCTAssertFalse(accessibilityText(recoveryStatus).contains(recoveryWorkspace.root.path))
 
         clickElement(recoveryApp.buttons["startupRecovery.cancelRestore"], in: recoveryApp)
         let retryButton = recoveryApp.buttons["startupRecovery.retry"]
@@ -702,7 +702,7 @@ final class ChronicleUITests: XCTestCase {
         let retryRemainedBlocked = waitUntil(timeout: 15) {
             recoveryRoot.exists
                 && recoveryStatus.exists
-                && recoveryStatus.label == self.surfaceLabel(
+                && self.displayedText(recoveryStatus) == self.surfaceLabel(
                     english: "The archive still could not start safely. You can retry again or choose another recovery option.",
                     simplifiedChinese: "档案仍无法安全启动。你可以再次重试或选择其他恢复方式。"
                 )
@@ -1126,6 +1126,19 @@ final class ChronicleUITests: XCTestCase {
         replaceText("Late context", in: postReviewManualTitle, app: app)
         let postReviewSave = app.buttons["manualBlock.save"]
         XCTAssertTrue(waitUntil(timeout: 5) { postReviewSave.exists && postReviewSave.isEnabled })
+        // The new sheet avoids all previously reviewed time. Simulate a second
+        // review committed *after* the suggested dates were chosen. The first
+        // snapshot and its frozen blocks must remain untouched.
+        let database = workspace.appSupportRoot.appendingPathComponent("activity.sqlite")
+        let oldCheckpoint = try XCTUnwrap(sqliteInteger(
+            database: database, query: "SELECT MAX(checkpoint_after) FROM ReviewSnapshots;"
+        ))
+        let newCheckpoint = Int(Date().timeIntervalSince1970)
+        XCTAssertGreaterThan(newCheckpoint, oldCheckpoint)
+        try executeFixtureSQL("""
+            INSERT INTO ReviewSnapshots(range_start, range_end, completed_at, checkpoint_after, notes_capture_version)
+            VALUES (\(oldCheckpoint), \(newCheckpoint), \(newCheckpoint), \(newCheckpoint), 1);
+            """, in: database)
         clickElement(postReviewSave, in: app)
         XCTAssertTrue(app.descendants(matching: .any)["manualBlock.saveStatus"].waitForExistence(timeout: 5))
         XCTAssertTrue(postReviewManualTitle.exists)
@@ -1147,7 +1160,7 @@ final class ChronicleUITests: XCTestCase {
         let savedReviewFocusTitle = app.descendants(matching: .any)["timeline.workBlocks.focus.title"]
         XCTAssertTrue(savedReviewFocusTitle.waitForExistence(timeout: 5))
         XCTAssertTrue(
-            savedReviewFocusTitle.label.contains(
+            displayedText(savedReviewFocusTitle).contains(
                 surfaceLabel(english: "Saved review", simplifiedChinese: "已保存复盘")
             )
         )
@@ -1900,14 +1913,6 @@ final class ChronicleUITests: XCTestCase {
         let yesterday = try XCTUnwrap(calendar.date(byAdding: .day, value: -1, to: Date()))
         let morning = try XCTUnwrap(calendar.date(bySettingHour: 9, minute: 0, second: 0, of: yesterday))
         let start = Int64(morning.timeIntervalSince1970)
-        var connection: OpaquePointer?
-        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX
-        let result = sqlite3_open_v2(database.path, &connection, flags, nil)
-        defer { sqlite3_close(connection) }
-        XCTAssertEqual(result, SQLITE_OK)
-        let db = try XCTUnwrap(connection)
-        let key = Array(("x'" + String(repeating: "a5", count: 32) + "'").utf8)
-        XCTAssertEqual(key.withUnsafeBytes { sqlite3_key(db, $0.baseAddress, Int32($0.count)) }, SQLITE_OK)
         let sql = """
         INSERT INTO Activities(start_time, end_time, app_name, bundle_id, window_title, is_idle) VALUES
         (\(start), \(start + 90 * 60), 'Safari', 'com.apple.Safari', 'ST447 • Lecture notes', 0),
@@ -1920,6 +1925,26 @@ final class ChronicleUITests: XCTestCase {
         (\(start + 420 * 60), \(start + 450 * 60), 'Anki', 'net.ankiweb.dtop', NULL, 0),
         (\(start + 460 * 60), \(start + 480 * 60), 'Safari', 'com.apple.Safari', NULL, 0);
         """
+        try executeFixtureSQL(sql, in: database)
+    }
+
+    private func executeFixtureSQL(_ sql: String, in database: URL) throws {
+        // Only an existing activity database inside this test’s own isolated workspace.
+        guard workspaces.contains(where: {
+            database == $0.appSupportRoot.appendingPathComponent("activity.sqlite")
+        }) else {
+            XCTFail("Unrecognised UI test database")
+            return
+        }
+        var connection: OpaquePointer?
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX
+        let result = sqlite3_open_v2(database.path, &connection, flags, nil)
+        defer { sqlite3_close(connection) }
+        XCTAssertEqual(result, SQLITE_OK)
+        let db = try XCTUnwrap(connection)
+        let key = Array(("x'" + String(repeating: "a5", count: 32) + "'").utf8)
+        XCTAssertEqual(key.withUnsafeBytes { sqlite3_key(db, $0.baseAddress, Int32($0.count)) }, SQLITE_OK)
+        XCTAssertEqual(sqlite3_busy_timeout(db, 3_000), SQLITE_OK)
         XCTAssertEqual(sqlite3_exec(db, sql, nil, nil, nil), SQLITE_OK, String(cString: sqlite3_errmsg(db)))
     }
 
@@ -2049,7 +2074,10 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["reports.readiness"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["reports.csv.header"].waitForExistence(timeout: 5))
         let csvReplacementPolicy = app.descendants(matching: .any)["reports.csv.replaceOwnedExports"]
-        XCTAssertTrue(csvReplacementPolicy.waitForExistence(timeout: 5))
+        let reportsScroll = app.scrollViews["reports.workspace.scroll"]
+        XCTAssertTrue(reportsScroll.waitForExistence(timeout: 5))
+        // The destination uses a lazy adaptive grid below the visible CSV heading.
+        XCTAssertTrue(scroll(reportsScroll, to: csvReplacementPolicy, attempts: 16, deltaY: -220))
         XCTAssertTrue(csvReplacementPolicy.isEnabled)
         XCTAssertTrue(
             csvReplacementPolicy.label.contains(
@@ -2091,12 +2119,7 @@ final class ChronicleUITests: XCTestCase {
 
         let dailyNotes = app.descendants(matching: .any)["reports.daily.notes.text"]
         XCTAssertTrue(dailyNotes.waitForExistence(timeout: 5))
-        let reportsScroll = app.scrollViews["reports.workspace.scroll"]
-        XCTAssertTrue(reportsScroll.waitForExistence(timeout: 5))
-        for _ in 0..<8 where !dailyNotes.isHittable {
-            reportsScroll.scroll(byDeltaX: 0, deltaY: -500)
-        }
-        XCTAssertTrue(dailyNotes.isHittable)
+        XCTAssertTrue(scroll(reportsScroll, to: dailyNotes, attempts: 20, deltaY: -250))
         replaceText("Unsaved report note", in: dailyNotes, app: app)
 
         selectReviewedMarkdown(in: app)
@@ -2509,7 +2532,10 @@ final class ChronicleUITests: XCTestCase {
             "privacy.portableArchive.restoreFlow.passphrase"
         ]
         XCTAssertTrue(restorePassphrase.waitForExistence(timeout: 5))
-        replaceText("correct horse battery staple", in: restorePassphrase, app: app)
+        // A secure field must never expose the passphrase as its accessibility value.
+        // Verify input via the disabled → enabled transition and the verified preview below.
+        clickElement(restorePassphrase, in: app)
+        enterFocusedText("correct horse battery staple", app: app)
         XCTAssertTrue(waitUntil(timeout: 5) { verifyArchive.isEnabled })
         clickElement(verifyArchive, in: app)
 
@@ -2517,9 +2543,9 @@ final class ChronicleUITests: XCTestCase {
             "privacy.portableArchive.restoreFlow.summary"
         ]
         XCTAssertTrue(restoreSummary.waitForExistence(timeout: 5))
-        let sourceFileLabel = app.descendants(matching: .any)[
+        let sourceFileLabel = displayedText(app.descendants(matching: .any)[
             "privacy.portableArchive.restoreFlow.source.fileName"
-        ].label
+        ])
         XCTAssertTrue(sourceFileLabel.contains("Chronicle-Verified-2025.chroniclearchive"))
         XCTAssertTrue(sourceFileLabel.contains("12.6"))
         XCTAssertTrue(
@@ -2528,15 +2554,15 @@ final class ChronicleUITests: XCTestCase {
         let formatSummary = app.descendants(matching: .any)[
             "privacy.portableArchive.restoreFlow.summary.format"
         ]
-        XCTAssertTrue(formatSummary.label.contains("1"))
+        XCTAssertTrue(displayedText(formatSummary).contains("1"))
         let createdSummary = app.descendants(matching: .any)[
             "privacy.portableArchive.restoreFlow.summary.created"
         ]
         let historySummary = app.descendants(matching: .any)[
             "privacy.portableArchive.restoreFlow.summary.history"
         ]
-        XCTAssertFalse(createdSummary.label.isEmpty)
-        XCTAssertFalse(historySummary.label.isEmpty)
+        XCTAssertFalse(displayedText(createdSummary).isEmpty)
+        XCTAssertFalse(displayedText(historySummary).isEmpty)
         XCTAssertTrue(
             app.descendants(matching: .any)[
                 "privacy.portableArchive.restoreFlow.summary.activities"
@@ -2779,6 +2805,15 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["preferences.general.privacySummary"].waitForExistence(timeout: 5))
         let preferencesScroll = app.scrollViews["preferences.page.scroll"]
         XCTAssertTrue(preferencesScroll.waitForExistence(timeout: 5))
+        let reviewReminder = app.descendants(matching: .any)["reports.reviewReminder.enabled"]
+        XCTAssertTrue(scroll(preferencesScroll, to: reviewReminder, attempts: 18, deltaY: -210))
+        XCTAssertTrue(app.descendants(matching: .any)["reports.reviewReminder"].exists)
+        XCTAssertFalse(controlIsOn(reviewReminder))
+        let systemNotification = app.descendants(matching: .any)["reports.reviewReminder.systemNotification"]
+        XCTAssertTrue(systemNotification.waitForExistence(timeout: 5))
+        XCTAssertFalse(systemNotification.isEnabled)
+        XCTAssertTrue(app.datePickers["reports.reviewReminder.time"].waitForExistence(timeout: 5))
+
         XCTAssertTrue(scroll(preferencesScroll, to: app.buttons["preferences.general.openPrivacy"], deltaY: -200))
         let shortcutEnabled = app.descendants(matching: .any)[
             "preferences.quickCaptureShortcut.enabled.toggle"
@@ -2804,14 +2839,6 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["preferences.windowTitles.blocklistEmptyPath"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["preferences.advancedTracking.allowlistEmptyPath"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["preferences.captureProfiles.guidance"].exists)
-        let reviewReminder = app.descendants(matching: .any)["reports.reviewReminder.enabled"]
-        XCTAssertTrue(scroll(preferencesScroll, to: reviewReminder, attempts: 18, deltaY: -210))
-        XCTAssertTrue(app.descendants(matching: .any)["reports.reviewReminder"].exists)
-        XCTAssertEqual(String(describing: reviewReminder.value ?? ""), "0")
-        let systemNotification = app.descendants(matching: .any)["reports.reviewReminder.systemNotification"]
-        XCTAssertTrue(systemNotification.waitForExistence(timeout: 5))
-        XCTAssertFalse(systemNotification.isEnabled)
-        XCTAssertTrue(app.datePickers["reports.reviewReminder.time"].waitForExistence(timeout: 5))
 
         app.terminate()
     }
