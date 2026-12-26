@@ -240,7 +240,7 @@ struct DashboardView: View {
 
                 sidebarQuickActions
             }
-            .navigationSplitViewColumnWidth(min: 208, ideal: 240, max: 300)
+            .navigationSplitViewColumnWidth(min: 178, ideal: 204, max: 254)
         } detail: {
             VStack(spacing: 0) {
                 if appState.archiveReady,
@@ -361,88 +361,82 @@ struct DashboardView: View {
     }
 
     private var sidebarHeader: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("app.name")
-                .font(.headline.weight(.semibold))
-
-            Text("popover.subtitle")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
+        HStack(spacing: 9) {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable().scaledToFit().frame(width: 36, height: 36)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("app.name").font(.system(size: 16, weight: .semibold))
+                HStack(spacing: 5) {
+                    Circle().fill(recordingIndicator.color).frame(width: 6, height: 6)
+                    Text(recordingIndicator.title)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }
-        .padding(.horizontal, DesignSystem.Spacing.lg)
-        .padding(.top, DesignSystem.Spacing.lg)
-        .padding(.bottom, DesignSystem.Spacing.sm)
+        .padding(.horizontal, 15)
+        .padding(.vertical, 16)
+        .accessibilityElement(children: .combine)
         .accessibilityIdentifier("dashboard.sidebar.header")
+    }
+
+    private var recordingIndicator: (title: LocalizedStringKey, color: Color) {
+        switch appState.captureRuntimePresentationState {
+        case .recording: return ("menu.status.recording", .green)
+        case .paused: return ("menu.status.paused", .orange)
+        case .archivePreparing: return ("popover.tracking.archive_preparing", .secondary)
+        case .archiveUnavailable: return ("popover.tracking.archive_unavailable", .red)
+        case .captureSaveFailed: return ("popover.tracking.capture_failed", .red)
+        case .setupRequired: return ("popover.tracking.setup_required", .orange)
+        }
     }
 
     private func sidebarRow(for section: Section) -> some View {
         let isSelected = selectedSection == section
-
         return HStack(spacing: 10) {
             Image(systemName: section.systemImage)
-                .font(.body.weight(isSelected ? .semibold : .regular))
-                .foregroundStyle(isSelected ? DesignSystem.Colors.accentSkyBlue : DesignSystem.Colors.secondaryText)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
                 .frame(width: 18)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(section.titleKey)
-                    .fontWeight(isSelected ? .semibold : .regular)
-                    .lineLimit(2)
-                Text(LocalizedStringKey(section.subtitleStringKey))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(section.titleKey)
+                .fontWeight(isSelected ? .semibold : .regular)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, 7)
         .contentShape(Rectangle())
-        .help("\(L(section.titleStringKey)): \(L(section.subtitleStringKey))")
+        .help(L(section.subtitleStringKey))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(L(section.titleStringKey)): \(L(section.subtitleStringKey))")
+        .accessibilityLabel(L(section.titleStringKey))
+        .accessibilityHint(L(section.subtitleStringKey))
     }
 
     private var sidebarQuickActions: some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-            Divider()
-
+        VStack(alignment: .leading, spacing: 8) {
+            Divider().padding(.bottom, 4)
             Text("dashboard.sidebar.actions")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-
-            Button {
-                requestNavigation(to: .pendingReview)
-            } label: {
-                ActionButtonLabel(LocalizedStringKey("menu.open_dashboard"), systemImage: "tray.full")
+                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Button { openQuickNote() } label: {
+                Label("popover.controller.quick_note", systemImage: "square.and.pencil")
             }
-            .buttonStyle(.borderedProminent)
-            .tint(DesignSystem.Colors.accentSkyBlue)
-            .accessibilityIdentifier("dashboard.sidebar.pendingReview")
-            .disabled(!appState.archiveReady)
-
-            Button {
-                openQuickNote()
-            } label: {
-                ActionButtonLabel(LocalizedStringKey("popover.controller.quick_note"), systemImage: "square.and.pencil")
-            }
-            .buttonStyle(.bordered)
             .accessibilityIdentifier("dashboard.sidebar.quickNote")
-            .disabled(!appState.archiveReady)
-
-            Button {
-                AppWindowRouter.shared.openManualWorkBlock()
-            } label: {
-                ActionButtonLabel(LocalizedStringKey("popover.controller.manual_work"), systemImage: "plus.rectangle.on.rectangle")
+            Button { AppWindowRouter.shared.openManualWorkBlock() } label: {
+                Label("popover.controller.manual_work", systemImage: "plus.square")
             }
-            .buttonStyle(.bordered)
             .accessibilityIdentifier("dashboard.sidebar.manualWork")
-            .disabled(!appState.archiveReady)
+            Button { requestNavigation(to: .pendingReview) } label: {
+                Label("menu.open_dashboard", systemImage: "tray.full")
+            }
+            .accessibilityIdentifier("dashboard.sidebar.pendingReview")
         }
-        .padding(.horizontal, DesignSystem.Spacing.lg)
-        .padding(.bottom, DesignSystem.Spacing.lg)
+        .buttonStyle(.borderless)
+        .foregroundStyle(.primary)
+        .disabled(!appState.archiveReady)
+        .padding(.horizontal, 18)
+        .padding(.bottom, 18)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("dashboard.sidebar.quickActions")
     }

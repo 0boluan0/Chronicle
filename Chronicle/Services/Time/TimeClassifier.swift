@@ -9,11 +9,13 @@ nonisolated enum TimeClassifier {
     private static let nonCourses: Set<String> = [
         "HTTP", "HTTPS", "ISO", "IMG", "DSC", "PDF", "MP", "USB", "SQL", "API", "IEEE",
         "RFC", "NPM", "AMD", "RTX", "GTX", "INTEL", "WIN", "MAC", "DOC", "XLS", "ERR",
-        "PAGE", "ERROR", "CVE", "GMT", "UTC", "BUILD", "WWDC", "TEST", "FILE", "NOTE", "ISSUE"
+        "PAGE", "ERROR", "CVE", "GMT", "UTC", "BUILD", "WWDC", "TEST", "FILE", "NOTE", "ISSUE",
+        "PR", "BUG", "FIX", "GET", "POST", "PUT", "PATCH", "TASK", "JIRA", "TICKET", "PULL",
+        "INT", "UTF", "SHA", "RGB", "PNG", "JPEG", "HEIC", "MOV", "RAW"
     ]
     private static let courseContext = [
         "lecture", "moodle", "seminar", "slides", "course", "revision", "tutorial", "lesson ",
-        "syllabus", "problem set", "assignment", "homework", "canvas lms", "blackboard learn",
+        "syllabus", "problem set", "assignment", "lecture notes", "_notes.pdf", "past paper", "exam paper", "homework", "canvas lms", "blackboard learn",
         "edx", "coursera", "khan academy", "mit opencourseware", "panopto", "echo360",
         "讲义", "课件", "网课", "公开课", "课程", "课堂", "教材", "期末复习", "作业", "慕课", "考研"
     ]
@@ -98,6 +100,10 @@ nonisolated enum TimeClassifier {
         if !text.isEmpty {
             if has(text, [" - gmail", "inbox - outlook", " - outlook - ", " - outlook", "收件箱", "outlook.live.com"]) {
                 return result(.light, .topic(.mail), .title)
+            }
+            if has(text, [" - whatsapp", " — whatsapp", " - slack", " — slack", " | slack", " - discord",
+                          " | microsoft teams", " - microsoft teams", "telegram web", "网页版微信"]) {
+                return result(.light, .topic(.messaging), .title)
             }
             if has(text, ["google meet", "zoom meeting", "meet.google.com", "腾讯会议"]) {
                 return result(.light, .topic(.meeting), .title)
@@ -201,15 +207,23 @@ nonisolated enum TimeClassifier {
     }
 
     private static func course(in title: String, hasContext: Bool) -> String? {
-        guard let match = courseCode?.firstMatch(in: title, range: NSRange(title.startIndex..., in: title)),
-              let prefix = Range(match.range(at: 1), in: title),
-              let number = Range(match.range(at: 2), in: title) else { return nil }
-        let code = title[prefix].uppercased()
-        let suffix = title[number].uppercased()
-        guard !nonCourses.contains(code),
-              hasContext || title[prefix] == code,
-              !(1900...2099).contains(Int(suffix) ?? 0) else { return nil }
-        return code + suffix
+        guard let courseCode else { return nil }
+        let text = title.lowercased()
+        if !hasContext && has(text, ["flight tracker", "flight status", "航班", "bad gateway", "404 error",
+                                     "not found", "access denied", "server error"]) { return nil }
+        // Filenames and browser titles often prefix the actual course with a document
+        // number or image identifier. Skip those tokens and keep searching.
+        for match in courseCode.matches(in: title, range: NSRange(title.startIndex..., in: title)) {
+            guard let prefix = Range(match.range(at: 1), in: title),
+                  let number = Range(match.range(at: 2), in: title) else { continue }
+            let code = title[prefix].uppercased()
+            let suffix = title[number].uppercased()
+            guard !nonCourses.contains(code),
+                  hasContext || title[prefix] == code,
+                  !(1900...2099).contains(Int(suffix) ?? 0) else { continue }
+            return code + suffix
+        }
+        return nil
     }
 
     private static func editorProject(app: String, title: String) -> String? {

@@ -1831,11 +1831,12 @@ final class ChronicleUITests: XCTestCase {
         app.launch()
         clickElement(app.descendants(matching: .any)["dashboard.section.time"], in: app)
         clickElement(app.buttons["time.previous"], in: app)
-        let study = app.staticTexts["time.learning"]
+        let study = app.buttons["time.learning"]
         XCTAssertTrue(study.waitForExistence(timeout: 8))
-        XCTAssertEqual(study.value as? String, surfaceLabel(english: "3h 40m", simplifiedChinese: "3小时40分"))
-        XCTAssertEqual(app.staticTexts["time.invested"].value as? String,
-                       surfaceLabel(english: "5h 50m", simplifiedChinese: "5 小时 50 分"))
+        XCTAssertTrue(study.label.contains(surfaceLabel(english: "3h 40m", simplifiedChinese: "3 小时 40 分")))
+        XCTAssertTrue(app.buttons["time.invested"].label.contains(
+            surfaceLabel(english: "5h 50m", simplifiedChinese: "5小时50分")
+        ))
         let main = app.windows.firstMatch
         XCTAssertEqual(app.windows.matching(NSPredicate(format: "title BEGINSWITH %@", "Chronicle")).count, 1)
         if main.frame.width < 960 || main.frame.height < 720 {

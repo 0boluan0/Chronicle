@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum TimeRecordFilter {
-    case all
+    case all, active, learning, invested, deep
     case kind(TimeKind)
     case subject(TimeSubject)
     case hour(Date)
@@ -9,6 +9,10 @@ enum TimeRecordFilter {
     var title: String {
         switch self {
         case .all: return L("time.evidence.all")
+        case .active: return L("time.active")
+        case .learning: return L("time.learning")
+        case .invested: return L("time.invested")
+        case .deep: return L("time.deep")
         case .kind(let kind): return TimeText.kind(kind)
         case .subject(let subject): return TimeText.subject(subject)
         case .hour(let date):
@@ -21,6 +25,10 @@ enum TimeRecordFilter {
     func match(_ item: TimeSlice) -> TimeSlice? {
         switch self {
         case .all: return item
+        case .active: return item.label.kind != .idle ? item : nil
+        case .learning: return item.label.kind.isLearning ? item : nil
+        case .invested: return item.label.kind.isInvested ? item : nil
+        case .deep: return item.label.kind == .study || item.label.kind == .project ? item : nil
         case .kind(let kind): return item.label.kind == kind ? item : nil
         case .subject(let subject):
             return item.label.kind.isInvested && item.label.subject == subject ? item : nil

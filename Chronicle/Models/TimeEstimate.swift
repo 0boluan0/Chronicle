@@ -50,7 +50,8 @@ nonisolated struct TimeSlice: Identifiable, Sendable {
 
 nonisolated struct SubjectTotal: Identifiable, Sendable {
     let subject: TimeSubject
-    let seconds: Int64
+    let byKind: [TimeKind: Int64]
+    var seconds: Int64 { byKind.values.reduce(0, +) }
     var id: TimeSubject { subject }
 }
 
@@ -89,7 +90,7 @@ nonisolated struct TimeEstimate: Sendable {
         var slices = [TimeSlice]()
         var reading: Int64 = 0, contextual: Int64 = 0
         var byKind = [TimeKind: Int64]()
-        var bySubject = [TimeSubject: Int64]()
+        var bySubject = [TimeSubject: [TimeKind: Int64]]()
         for item in evidence {
             let lower = max(item.start, start), upper = min(item.end, end)
             guard upper > lower else { continue }
@@ -98,14 +99,31 @@ nonisolated struct TimeEstimate: Sendable {
             if slice.label.basis == .reading { reading += slice.seconds }
             if slice.label.basis == .context { contextual += slice.seconds }
             byKind[slice.label.kind, default: 0] += slice.seconds
-            if slice.label.kind.isInvested { bySubject[slice.label.subject, default: 0] += slice.seconds }
+            if slice.label.kind.isInvested {
+                bySubject[slice.label.subject, default: [:]][slice.label.kind, default: 0] += slice.seconds
+            }
         }
-        let subjects = bySubject.map { SubjectTotal(subject: $0.key, seconds: $0.value) }.sorted {
+        let subjects = bySubject.map { SubjectTotal(subject: $0.key, byKind: $0.value) }.sorted {
             $0.seconds == $1.seconds ? $0.subject.sortKey < $1.subject.sortKey : $0.seconds > $1.seconds
         }
         return Self(start: start, end: end, slices: slices, subjects: subjects,
                     totals: byKind, observed: byKind.values.reduce(0, +),
                     reading: reading, contextual: contextual, reviewCheckpoint: reviewCheckpoint)
+    }
+
+    private nonisolated struct ClassificationKey: Hashable {
+        let app, bundle, title: String?
+        let tag: Int64?
+        let isExplicit, isIdle: Bool
+
+        init(_ row: ActivityRow) {
+            app = row.appName
+            bundle = row.bundleId
+            title = row.windowTitle
+            tag = row.userTagOverrideId ?? row.effectiveTagId ?? row.tagId ?? row.ruleTagId
+            isExplicit = row.userTagOverrideId != nil || row.ruleTagId != nil
+            isIdle = row.isIdle
+        }
     }
 
     /// Sweep in start order. Within each stack the latest observation owns the time
@@ -121,6 +139,9 @@ nonisolated struct TimeEstimate: Sendable {
         }
         var active = [ActivityRow](), idle = [ActivityRow]()
         var result = [TimeSlice]()
+        // Repeated titles are common when switching between a browser and notes. Keep
+        // the cache local to the request, bounded, and separate for manual and seeded tags.
+        var labels = [ClassificationKey: TimeLabel]()
         var index = 0
         var time = start
         while time < end {
@@ -137,10 +158,15 @@ nonisolated struct TimeEstimate: Sendable {
             if let last = result.last, last.source.id == row.id, last.end == time {
                 result[result.count - 1].end = upper
             } else {
-                let tag = (row.userTagOverrideId ?? row.effectiveTagId ?? row.tagId ?? row.ruleTagId)
-                    .flatMap { names[$0] }
-                result.append(TimeSlice(source: row, start: time, end: upper,
-                                        label: TimeClassifier.label(for: row, tag: tag)))
+                let key = ClassificationKey(row)
+                let label: TimeLabel
+                if let cached = labels[key] {
+                    label = cached
+                } else {
+                    label = TimeClassifier.label(for: row, tag: key.tag.flatMap { names[$0] })
+                    if labels.count < 2_048 { labels[key] = label }
+                }
+                result.append(TimeSlice(source: row, start: time, end: upper, label: label))
             }
             time = upper
         }

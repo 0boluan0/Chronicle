@@ -72,7 +72,7 @@ struct TimeOverviewView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            header
+            TimeOverviewHeader(mode: $mode, date: $date, loading: loader.loading) { load(checkpoint: true) }
             Group {
                 if let error = loader.error {
                     RecoverableContentUnavailableView(
@@ -84,22 +84,22 @@ struct TimeOverviewView: View {
                         VStack(alignment: .leading, spacing: 14) {
                             if appState.trackingPaused || !appState.idleDetectionEnabled { trackingNotice }
                             if data.observed > 0 {
-                                TimeHero(data: data, mode: mode, openEvidence: {
-                                    showRecords(data, filter: .all)
+                                TimeBreakdown(data: data, mode: mode, showAll: $showAll, inspect: {
+                                    showRecords(data, filter: $0)
                                 }, openReport: {
                                     selectedSheet = .report(TimeText.report(data, dateLabel: mode.displaySubtitle(for: date), mode: mode))
                                 }, drill: drill)
-                                breakdown(data)
                             } else {
                                 empty
                             }
                             if needsTitleGuidance { privacyNotice }
                             method(data)
                         }
-                        .frame(maxWidth: 1100, alignment: .leading)
+                        .frame(maxWidth: 1000, alignment: .leading)
                         .padding(.bottom, 16)
                         .frame(maxWidth: .infinity)
                     }
+                    .contentMargins(.trailing, 6, for: .scrollContent)
                     .id("\(mode.rawValue)-\(data.start)")
                 } else {
                     ProgressView()
@@ -107,8 +107,9 @@ struct TimeOverviewView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 16)
+        .padding(.leading, 22)
+        .padding(.trailing, 16)
+        .padding(.top, 18)
         .background(DesignSystem.Colors.background)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("time.page")
@@ -140,58 +141,6 @@ struct TimeOverviewView: View {
             case .report(let report):
                 TimeReportView(text: report)
             }
-        }
-    }
-
-    private var header: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) { title; Spacer(); rangePicker; navigation }
-            VStack(alignment: .leading, spacing: 8) {
-                HStack { title; Spacer(); navigation }
-                rangePicker
-            }
-        }
-    }
-
-    private var title: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("time.title").font(.title2.bold())
-            Text(mode.displaySubtitle(for: date)).foregroundStyle(.secondary).font(.callout)
-        }
-        .fixedSize(horizontal: true, vertical: false)
-    }
-
-    private var rangePicker: some View {
-        Picker("time.title", selection: $mode) {
-            ForEach(DateRangeMode.allCases) { item in Text(item.titleKey).tag(item) }
-        }
-        .labelsHidden().pickerStyle(.segmented).frame(width: 210)
-        .accessibilityIdentifier("time.range")
-    }
-
-    private var navigation: some View {
-        HStack(spacing: 5) {
-            Button { date = mode.date(byShifting: date, value: -1) } label: { Image(systemName: "chevron.left") }
-                .accessibilityLabel(L("time.previous")).accessibilityIdentifier("time.previous")
-            DatePicker("time.pick", selection: $date, displayedComponents: .date)
-                .datePickerStyle(.field).labelsHidden().fixedSize().accessibilityIdentifier("time.date")
-            Button { date = mode.date(byShifting: date, value: 1) } label: { Image(systemName: "chevron.right") }
-                .accessibilityLabel(L("time.next")).accessibilityIdentifier("time.next")
-            Button("time.now") { date = Date(); mode = .day }
-                .accessibilityIdentifier("time.today")
-            Button { load(checkpoint: true) } label: { Image(systemName: "arrow.clockwise") }
-                .disabled(loader.loading).accessibilityLabel(L("actions.refresh"))
-                .accessibilityIdentifier("time.refresh")
-        }
-        .controlSize(.small)
-        .fixedSize()
-    }
-
-    private func breakdown(_ data: TimeEstimate) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 293), spacing: 14, alignment: .top)],
-                  alignment: .leading, spacing: 14) {
-            TimeActivityList(data: data) { showRecords(data, filter: .kind($0)) }
-            TimeSubjectList(data: data, showAll: $showAll) { showRecords(data, filter: .subject($0)) }
         }
     }
 

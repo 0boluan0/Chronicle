@@ -1,3 +1,5 @@
+import AppKit
+import SwiftUI
 import XCTest
 @testable import Chronicle
 
@@ -195,5 +197,105 @@ extension TimeEstimateTests {
         XCTAssertFalse(report.contains("\n- Injected heading"))
         XCTAssertFalse(report.contains("PersonalApp"))
         XCTAssertNotEqual(TimeText.duration(15), TimeText.duration(0))
+    }
+}
+
+extension TimeEstimateTests {
+    @MainActor
+    func testEveryDrillDownMatchesItsHeadlineEvenForSharedSubjects() {
+        let tags = ["Study / Atlas", "Project / Atlas", "Practice / Atlas"].enumerated().map {
+            TagRow(id: Int64($0.offset + 1), name: $0.element, color: nil)
+        }
+        let data = TimeEstimate.calculate(activities: [
+            row(1, 0, 600, "Safari", tag: 1), row(2, 600, 740, "Safari", tag: 2),
+            row(3, 740, 930, "Safari", tag: 3), row(4, 930, 950, "Mail"),
+            row(5, 950, 995, "Idle", idle: true), row(6, 995, 1_200, "Safari")
+        ], tags: tags, start: 0, end: 1_200)
+        let items: [(TimeRecordFilter, Int64)] = [
+            (.all, data.observed), (.learning, data.learning), (.deep, data.deep),
+            (.invested, data.invested), (.active, data.active), (.subject(.named("Atlas")), 930)
+        ]
+        for (filter, amount) in items {
+            XCTAssertEqual(data.slices.compactMap(filter.match).reduce(0) { $0 + $1.seconds }, amount)
+        }
+        XCTAssertEqual(data.subjects.count, 1)
+        XCTAssertEqual(data.subjects[0].byKind, [.study: 600, .project: 140, .practice: 190])
+        XCTAssertEqual(data.seconds(.other), 205)
+    }
+
+    func testCourseEvidenceDoesNotSwallowTicketsFilesFlightsOrPersonalMessages() {
+        let distractions = ["PR-123 Fix sidebar — GitHub", "BUG-789 • Site migration", "BA123 flight tracker",
+                            "IMG_2024.jpg", "SEC 404 error", "GET 502 Bad Gateway",
+                            "ST447 homework - WhatsApp", "ST447 — Slack", "Inbox (ST447) - Gmail"]
+        for title in distractions {
+            let item = TimeClassifier.label(for: row(1, 0, 60, "Safari", title), tag: nil)
+            XCTAssertFalse(item.kind.isLearning, title)
+        }
+        for title in ["PDF 123 | ST447 Lecture 5", "st447_week04_notes.pdf", "ST447-L04",
+                      "ST447 讲义", "ST447: Bootstrap | YouTube", "ST 447 — Moodle"] {
+            let item = TimeClassifier.label(for: row(1, 0, 60, "Safari", title), tag: nil)
+            XCTAssertEqual(item.subject, .named("ST447"), title)
+        }
+    }
+}
+
+extension TimeEstimateTests {
+    /// Render the real overview without ordering a window on screen or sending input.
+    @MainActor
+    func testTimeOverviewFitsNarrowAndWideWindowsInBothLanguages() throws {
+        let language = AppLanguageManager.shared
+        let saved = language.currentLanguage
+        defer { language.currentLanguage = saved }
+        let date = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 4, day: 14)))
+        let bounds = DateRangeMode.day.bounds(for: date)
+        let morning = bounds.start + 9 * 3_600
+        let data = TimeEstimate.calculate(activities: [
+            row(1, morning, morning + 5_400, "Safari", "ST447 • Lecture notes"),
+            row(2, morning + 5_400, morning + 6_600, "Mail"),
+            row(3, morning + 7_200, morning + 10_800, "Preview", "Machine Learning"),
+            row(4, morning + 10_800, morning + 12_300, "Safari", "Concert - YouTube"),
+            row(5, morning + 12_300, morning + 12_900, "Idle", idle: true),
+            row(6, morning + 14_400, morning + 22_200, "Xcode", "Atlas — AtlasApp.swift"),
+            row(7, morning + 22_800, morning + 25_200, "Safari", "Quantum Mechanics"),
+            row(8, morning + 25_200, morning + 27_000, "Anki"),
+            row(9, morning + 27_600, morning + 28_800, "Safari")
+        ], tags: [], start: bounds.start, end: bounds.end)
+        for id in ["en", "zh-Hans"] {
+            language.currentLanguage = id
+            for width: CGFloat in [368, 768] {
+                let dark = (width > 500) == (id == "en")
+                let board = VStack(alignment: .leading, spacing: 16) {
+                    TimeOverviewHeader(mode: .constant(.day), date: .constant(date), loading: false, reload: {})
+                    TimeBreakdown(data: data, mode: .day, showAll: .constant(false),
+                                  inspect: { _ in }, openReport: {}, drill: { _ in })
+                }
+                .frame(width: width, alignment: .topLeading)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(18)
+                .background(DesignSystem.Colors.background)
+                .environment(\.locale, language.currentLocale)
+                .environment(\.colorScheme, dark ? .dark : .light)
+
+                let host = NSHostingView(rootView: board)
+                host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                let size = host.fittingSize
+                XCTAssertEqual(size.width, width + 36, accuracy: 1)
+                XCTAssertTrue((450...1_250).contains(size.height), "Unexpected board height \(size)")
+                host.frame = NSRect(origin: .zero, size: size)
+                let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                window.contentView = host
+                defer { window.close() }
+                host.layoutSubtreeIfNeeded()
+                XCTAssertFalse(window.isVisible)
+                let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: bitmap)
+                let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                let shot = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
+                shot.name = "Chronicle-Time-\(id)-\(Int(width))"
+                shot.lifetime = .keepAlways
+                add(shot)
+            }
+        }
     }
 }

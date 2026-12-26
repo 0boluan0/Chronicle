@@ -3,11 +3,11 @@ import SwiftUI
 extension TimeKind {
     @MainActor var tint: Color {
         switch self {
-        case .study: return .indigo
-        case .project: return Color(red: 0.04, green: 0.62, blue: 0.56)
-        case .practice: return .cyan
-        case .light: return .orange
-        case .leisure: return .pink
+        case .study: return Color(red: 0.30, green: 0.53, blue: 1)
+        case .project: return Color(red: 0.06, green: 0.69, blue: 0.61)
+        case .practice: return Color(red: 0.63, green: 0.48, blue: 0.94)
+        case .light: return Color(red: 0.94, green: 0.63, blue: 0.24)
+        case .leisure: return Color(red: 0.94, green: 0.43, blue: 0.44)
         case .other: return .secondary
         case .idle: return .secondary.opacity(0.4)
         }
@@ -15,76 +15,158 @@ extension TimeKind {
 }
 
 private extension View {
-    func timePanel() -> some View {
-        self.padding(17)
+    func timePanel(highlight: Bool = false) -> some View {
+        self.padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(DesignSystem.Colors.cardBackground, in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.separator.opacity(0.45), lineWidth: 0.75))
+            .background {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(DesignSystem.Colors.cardBackground)
+                    .overlay {
+                        if highlight {
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .fill(LinearGradient(colors: [TimeKind.study.tint.opacity(0.10), .clear, .clear],
+                                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+                        }
+                    }
+            }
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(.separator.opacity(0.45), lineWidth: 0.75))
     }
 }
 
-struct TimeHero: View {
+private struct InspectTimeButton: ButtonStyle {
+    @State private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background {
+                RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(
+                    configuration.isPressed ? 0.09 : hovering ? 0.045 : 0
+                )).padding(-4)
+            }
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+    }
+}
+
+/// The same filters back each displayed subtotal and its inspectable evidence.
+struct TimeBreakdown: View {
     let data: TimeEstimate
     let mode: DateRangeMode
-    let openEvidence: () -> Void
+    @Binding var showAll: Bool
+    let inspect: (TimeRecordFilter) -> Void
     let openReport: () -> Void
     let drill: (TimeBucket) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                Label("time.invested", systemImage: "clock")
-                    .foregroundStyle(.secondary).font(.headline)
-                Spacer(minLength: 0)
-                Button(action: openEvidence) {
-                    Label("time.evidence", systemImage: "list.bullet")
+            VStack(alignment: .leading, spacing: 17) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: 22) {
+                        study
+                        Spacer(minLength: 0)
+                        projects
+                        Divider().frame(height: 34)
+                        investment
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 14) {
+                        study
+                        HStack(spacing: 25) { projects; investment }
+                    }
                 }
-                .accessibilityIdentifier("time.records")
-                Button(action: openReport) {
-                    Label(mode == .week ? "time.report.week" : "time.report", systemImage: "doc.text")
+                TimeTrend(data: data, mode: mode, drill: drill)
+                Divider()
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 14) {
+                        activityTotals
+                        Spacer(minLength: 0)
+                        controls
+                    }
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: 14) { activityTotals }
+                        controls
+                    }
                 }
-                .accessibilityIdentifier("time.report")
             }
-            HStack(alignment: .lastTextBaseline, spacing: 18) {
-                Text(TimeText.duration(data.invested))
-                    .font(.system(size: 34, weight: .semibold, design: .rounded))
-                    .monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
-                    .accessibilityIdentifier("time.invested")
-                Spacer(minLength: 0)
-                metric("time.learning", data.learning, "time.learning")
-                metric("time.kind.project", data.seconds(.project), "time.project")
+            .timePanel(highlight: true)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 294), spacing: 14, alignment: .top)],
+                      alignment: .leading, spacing: 14) {
+                TimeSubjectList(data: data, showAll: $showAll) { inspect(.subject($0)) }
+                TimeActivityList(data: data, inspect: inspect)
             }
-
-            TimeTrend(data: data, mode: mode, drill: drill)
-            Divider()
-            HStack(spacing: 16) {
-                item("time.active", data.active)
-                item("time.kind.idle", data.seconds(.idle))
-                Spacer(minLength: 0)
-                item("time.observed", data.observed)
-            }
-            .font(.callout)
-            .monospacedDigit()
         }
-        .timePanel()
     }
 
-    private func metric(_ title: LocalizedStringKey, _ seconds: Int64, _ identifier: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.callout).foregroundStyle(.secondary)
-            Text(TimeText.duration(seconds, compact: true))
-                .font(.system(size: 19, weight: .medium, design: .rounded)).monospacedDigit()
-                .accessibilityIdentifier(identifier)
-        }
-        .lineLimit(1).minimumScaleFactor(0.76)
+    private var study: some View {
+        metric("time.learning", data.learning, "time.learning", .learning, symbol: "book.fill",
+               color: TimeKind.study.tint, leading: true)
     }
 
-    private func item(_ title: LocalizedStringKey, _ seconds: Int64) -> some View {
-        HStack(spacing: 5) {
-            Text(title).foregroundStyle(.secondary)
-            Text(TimeText.duration(seconds, compact: true))
+    private var projects: some View {
+        metric("time.kind.project", data.seconds(.project), "time.project", .kind(.project),
+               symbol: "hammer.fill", color: TimeKind.project.tint)
+    }
+
+    private var investment: some View {
+        metric("time.invested", data.invested, "time.invested", .invested,
+               symbol: "sum", color: .secondary)
+    }
+
+    private func metric(_ title: String, _ seconds: Int64, _ identifier: String, _ filter: TimeRecordFilter,
+                        symbol: String, color: Color, leading: Bool = false) -> some View {
+        let text = TimeText.duration(seconds, compact: !leading)
+        return Button { inspect(filter) } label: {
+            VStack(alignment: .leading, spacing: leading ? 4 : 7) {
+                HStack(spacing: 6) {
+                    Image(systemName: symbol).foregroundStyle(color)
+                    Text(L(title)).fontWeight(.medium).foregroundStyle(.secondary)
+                }
+                .font(.callout)
+                Text(text)
+                    .font(.system(size: leading ? 38 : 23, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.64)
+            }
         }
-        .lineLimit(1).minimumScaleFactor(0.75)
+        .buttonStyle(InspectTimeButton())
+        .accessibilityLabel("\(L(title)), \(text)")
+        .accessibilityIdentifier(identifier)
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    @ViewBuilder private var activityTotals: some View {
+        total("time.active", data.active, .active)
+        total("time.kind.idle", data.seconds(.idle), .kind(.idle))
+        total("time.observed", data.observed, .all)
+    }
+
+    private var controls: some View {
+        HStack(spacing: 10) {
+            Button { inspect(.all) } label: {
+                Label("time.evidence", systemImage: "list.bullet")
+            }
+            .accessibilityIdentifier("time.records")
+            Button(action: openReport) {
+                Label(mode == .week ? "time.report.week" : "time.report", systemImage: "doc.text")
+            }
+            .accessibilityIdentifier("time.report")
+        }
+        .controlSize(.small)
+        .fixedSize()
+    }
+
+    private func total(_ title: LocalizedStringKey, _ seconds: Int64, _ filter: TimeRecordFilter) -> some View {
+        Button { inspect(filter) } label: {
+            HStack(spacing: 4) {
+                Text(title).foregroundStyle(.secondary)
+                Text(TimeText.duration(seconds, compact: true)).fontWeight(.medium)
+            }
+            .font(.callout).monospacedDigit()
+        }
+        .buttonStyle(InspectTimeButton())
+        .fixedSize()
     }
 }
 
@@ -151,7 +233,7 @@ private struct TimeTrend: View {
                                 .background(.secondary.opacity(hovered == bucket.date ? 0.14 : 0.045))
                                 .clipShape(RoundedRectangle(cornerRadius: 4))
                             }
-                            .frame(height: 72)
+                            .frame(height: 86)
                             Text(axis[i]).font(.caption2).foregroundStyle(.secondary)
                                 .lineLimit(1).minimumScaleFactor(0.65)
                                 .opacity(showLabel(i) ? 1 : 0)
@@ -208,30 +290,32 @@ private struct TimeTrend: View {
 
 struct TimeActivityList: View {
     let data: TimeEstimate
-    let open: (TimeKind) -> Void
+    let inspect: (TimeRecordFilter) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 11) {
             HStack {
                 Text("time.breakdown").font(.headline)
                 Spacer()
-                Text("\(L("time.deep"))  \(TimeText.duration(data.deep, compact: true))")
-                    .font(.caption).foregroundStyle(.secondary)
+                Button { inspect(.deep) } label: {
+                    Text("\(L("time.deep"))  \(TimeText.duration(data.deep, compact: true))")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .buttonStyle(InspectTimeButton())
             }
             .padding(.bottom, 3)
             ForEach(TimeKind.allCases) { kind in
                 let seconds = data.seconds(kind)
-                Button { open(kind) } label: {
+                Button { inspect(.kind(kind)) } label: {
                     HStack(spacing: 8) {
                         RoundedRectangle(cornerRadius: 3).fill(kind.tint).frame(width: 10, height: 10)
                         Text(TimeText.kind(kind)).lineLimit(1)
                         Spacer(minLength: 5)
-                        Text(TimeText.duration(seconds, compact: true)).monospacedDigit()
-                        Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
+                        Text(TimeText.duration(seconds, compact: true)).monospacedDigit().fontWeight(.medium)
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(InspectTimeButton())
                 .disabled(seconds == 0)
                 .accessibilityIdentifier("time.kind.\(kind.rawValue)")
             }
@@ -266,19 +350,24 @@ struct TimeSubjectList: View {
                             HStack {
                                 Text(TimeText.subject(item.subject)).lineLimit(1).truncationMode(.middle)
                                 Spacer()
-                                Text(TimeText.duration(item.seconds, compact: true)).monospacedDigit()
-                                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
+                                Text(TimeText.duration(item.seconds, compact: true)).monospacedDigit().fontWeight(.medium)
                             }
                             GeometryReader { geo in
                                 Capsule().fill(.secondary.opacity(0.1))
                                     .overlay(alignment: .leading) {
-                                        Capsule().fill(.indigo.opacity(0.68))
-                                            .frame(width: geo.size.width * CGFloat(item.seconds) / CGFloat(max(data.invested, 1)))
+                                        HStack(spacing: 0) {
+                                            ForEach(TimeKind.allCases.filter(\.isInvested)) { kind in
+                                                let seconds = item.byKind[kind, default: 0]
+                                                Rectangle().fill(kind.tint)
+                                                    .frame(width: geo.size.width * CGFloat(seconds) / CGFloat(max(data.invested, 1)))
+                                            }
+                                        }
+                                        .clipShape(Capsule())
                                     }
                             }.frame(height: 4)
                         }.contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(InspectTimeButton())
                     .help(TimeText.subject(item.subject))
                     .accessibilityIdentifier("time.subject")
                 }
