@@ -233,7 +233,7 @@ struct NotesLibraryView: View {
                 .accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: 8) {
                 TextField("notes.library.capture.placeholder", text: $draftNote, axis: .vertical)
-                    .font(.system(size: 15))
+                    .font(.system(size: 16))
                     .lineLimit(2...5)
                     .textFieldStyle(.plain)
                     .focused($isDraftNoteFocused)
@@ -261,14 +261,7 @@ struct NotesLibraryView: View {
                     .fixedSize()
                 }
             }
-            .padding(14)
-            .background(LakeScene.sky, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(isDraftNoteFocused ? DesignSystem.Colors.accentSkyBlue : DesignSystem.Colors.hairline,
-                                  lineWidth: isDraftNoteFocused ? 1.5 : 1)
-                    .allowsHitTesting(false)
-            }
+            .modifier(WritingPaper(focused: isDraftNoteFocused))
         }
     }
 

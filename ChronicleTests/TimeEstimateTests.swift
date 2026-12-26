@@ -517,7 +517,7 @@ extension TimeEstimateTests {
         defer { language.currentLanguage = saved }
         let date = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 7, day: 16)))
         let inputs: [(mode: DateRangeMode, width: CGFloat, count: Int, dark: Bool)] = [
-            (.day, 630, 1, false), (.week, 716, 7, false), (.month, 534, 31, true)
+            (.day, 382, 1, true), (.day, 630, 1, false), (.week, 716, 7, false), (.month, 534, 31, true)
         ]
         for (mode, width, count, dark) in inputs {
             let bounds = mode.bounds(for: date)
@@ -768,7 +768,7 @@ extension TimeEstimateTests {
             XCTAssertEqual(TimeText.duration(3_900, compact: true), english ? "1h 05m" : "1 小时 05 分")
             XCTAssertEqual(TimeText.duration(0), english ? "0m" : "0 分")
             XCTAssertEqual(TimeText.duration(42), english ? "42s" : "42 秒")
-            for width: CGFloat in [348, 368, 768, 1_000] {
+            for width: CGFloat in [348, 368, 448, 768, 1_000] {
                 let selectedMode: DateRangeMode = width == 348 ? .year : .day
                 let dark = (width == 768 || width == 368) == english
                 let board = VStack(alignment: .leading, spacing: 16) {

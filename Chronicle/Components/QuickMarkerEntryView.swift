@@ -142,6 +142,8 @@ struct QuickMarkerEntryView: View {
                 intervalStatusView
             }
 
+            Rectangle().fill(DesignSystem.Colors.hairline).frame(height: 1)
+                .accessibilityHidden(true)
             recentMarkersSection
 
             if let onCancel {
@@ -370,14 +372,7 @@ struct QuickMarkerEntryView: View {
                     captureSubmitButton
                 }
             }
-            .padding(14)
-            .background(DesignSystem.Colors.inset, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(isFocused ? DesignSystem.Colors.accentSkyBlue : DesignSystem.Colors.hairline,
-                                  lineWidth: isFocused ? 1.5 : 1)
-                    .allowsHitTesting(false)
-            }
+            .modifier(WritingPaper(focused: isFocused))
         }
     }
 
@@ -385,7 +380,7 @@ struct QuickMarkerEntryView: View {
         HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
             TextField(L(inputPlaceholderKey), text: $markerText, axis: .vertical)
                 .textFieldStyle(.plain)
-                .font(.system(size: 15))
+                .font(.system(size: 16))
                 .lineLimit(2...4)
                 .accessibilityLabel(L(capturePromptKey))
                 .accessibilityHint(L(captureHintKey))
@@ -660,7 +655,7 @@ struct QuickMarkerEntryView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 4)
+                .padding(.vertical, 2)
                 .accessibilityIdentifier("quickMarker.recentEmpty")
             } else {
                 recentMarkersHeader
@@ -721,9 +716,12 @@ struct QuickMarkerEntryView: View {
 
                 Spacer(minLength: 0)
             }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
+            .background(DesignSystem.Colors.inset, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(SubtleButtonStyle())
         .help(suggestion.text)
         .disabled(isSubmitting)
         .accessibilityLabel("\(L(suggestion.kind.labelKey)) \(suggestion.text)")
@@ -806,9 +804,8 @@ struct QuickMarkerEntryView: View {
                     .foregroundStyle(DesignSystem.Colors.primaryText)
                     .lineLimit(1).minimumScaleFactor(0.86)
             }
-            .padding(.horizontal, 10)
-            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
-            .background(DesignSystem.Colors.inset, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .padding(.horizontal, 5)
+            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
         }
         .buttonStyle(SubtleButtonStyle())
         .disabled(isSubmitting)

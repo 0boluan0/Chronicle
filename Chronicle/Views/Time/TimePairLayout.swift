@@ -8,6 +8,7 @@ struct TimePairLayout: Layout {
     enum Content { case panels, distribution }
     let content: Content
     let compact: Bool
+    var shortKey = false
 
     struct Frames {
         let size: CGSize
@@ -20,12 +21,13 @@ struct TimePairLayout: Layout {
         let isDial = content == .distribution
         let gap: CGFloat = isDial ? 18 : compact ? 32 : 40
         let trailing = views[1].sizeThatFits(.unspecified)
-        let minimumFirst = isDial ? max(118, views[0].sizeThatFits(.unspecified).width) : 235
+        let minimumFirst = isDial ? max(shortKey ? 97 : 118, views[0].sizeThatFits(.unspecified).width) : 235
         let minimum = minimumFirst + gap + trailing.width
         let available = width.flatMap { $0.isFinite ? max(0, $0) : nil } ?? minimum
         let sideBySide = available >= minimum
         let proposed = sideBySide ? available - gap - trailing.width : available
-        let desired = isDial ? max(minimumFirst, compact ? 150 : 166) : (available - gap) * 0.46
+        let diameter: CGFloat = shortKey ? (compact ? 98 : 112) : (compact ? 150 : 166)
+        let desired = isDial ? max(minimumFirst, diameter) : (available - gap) * 0.46
         let w1 = sideBySide || isDial ? min(max(minimumFirst, desired), proposed) : available
         let w2 = sideBySide ? available - w1 - gap : available
         let h1 = isDial ? w1 : views[0].sizeThatFits(.init(width: w1, height: nil)).height

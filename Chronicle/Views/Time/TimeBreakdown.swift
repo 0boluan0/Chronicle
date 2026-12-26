@@ -186,7 +186,7 @@ struct TimeBreakdown: View {
     private var metrics: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 0) {
-                study.fixedSize()
+                study().fixedSize()
                 Rectangle().fill(DesignSystem.Colors.primaryText.opacity(0.13))
                     .frame(width: 1, height: 57)
                     .padding(.horizontal, compactHeight ? 21 : 27)
@@ -199,22 +199,45 @@ struct TimeBreakdown: View {
 
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 10) {
-                    study
+                    study()
                     smallSummaries
                 }.fixedSize()
                 LakeScene().frame(minWidth: 238, idealWidth: 240).frame(height: 164)
             }
             .padding(.leading, 20)
 
+            // Keep the two smaller numbers in the margin below the picture.
+            // Long annual totals still have the full-width text-only layout.
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 0) {
+                    study(size: 46).fixedSize()
+                    LakeScene()
+                        .frame(minWidth: 148, idealWidth: 150)
+                        .frame(height: 94)
+                        .mask {
+                            LinearGradient(stops: [
+                                .init(color: .white, location: 0.74),
+                                .init(color: .clear, location: 1)
+                            ], startPoint: .top, endPoint: .bottom)
+                        }
+                }
+                HStack(spacing: 16) {
+                    secondary(stacked: true, expanded: true)
+                }
+                .padding(.trailing, 16)
+                .padding(.bottom, 16)
+            }
+            .padding(.leading, 18)
+
             HStack(spacing: 0) {
-                study.fixedSize()
+                study().fixedSize()
                 Spacer(minLength: 20)
                 summaries
             }
             .padding(20)
 
             VStack(alignment: .leading, spacing: 14) {
-                study
+                study()
                 smallSummaries
             }
             .padding(18)
@@ -224,13 +247,13 @@ struct TimeBreakdown: View {
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
-    private var study: some View {
+    private func study(size: CGFloat? = nil) -> some View {
         Button { inspect(.learning) } label: {
             VStack(alignment: .leading, spacing: 2) {
                 Text("time.learning")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(DesignSystem.Colors.primaryText)
-                DurationLabel(seconds: data.learning, size: compactHeight ? 50 : 57)
+                DurationLabel(seconds: data.learning, size: size ?? (compactHeight ? 50 : 57))
             }
         }
         .buttonStyle(SubtleButtonStyle())
@@ -250,9 +273,11 @@ struct TimeBreakdown: View {
         }
     }
 
-    @ViewBuilder private func secondary(stacked: Bool) -> some View {
+    @ViewBuilder private func secondary(stacked: Bool, expanded: Bool = false) -> some View {
         metric("time.kind.project", data.seconds(.project), "time.project", .kind(.project), stacked: stacked)
+            .frame(maxWidth: expanded ? .infinity : nil, alignment: .leading)
         metric("time.invested", data.invested, "time.invested", .invested, stacked: stacked)
+            .frame(maxWidth: expanded ? .infinity : nil, alignment: .leading)
     }
 
     private func metric(_ title: String, _ seconds: Int64, _ identifier: String,

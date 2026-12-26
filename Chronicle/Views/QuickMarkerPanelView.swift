@@ -92,18 +92,15 @@ struct QuickMarkerPanelView: View {
     }
 
     private var headerSection: some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-            HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-                panelHeaderCopy
-
-                Spacer(minLength: DesignSystem.Spacing.sm)
-
-                headerCloseButton
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("quickMarker.panelHeaderRow")
-
+        HStack(spacing: 10) {
+            (appState.quickMarkerMode == .point ? JournalVignette.notebook : .watch).image(side: 39)
+            panelHeaderCopy
+            Spacer(minLength: DesignSystem.Spacing.sm)
+            headerCloseButton
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("quickMarker.panelHeaderRow")
+        .frame(maxWidth: .infinity)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("quickMarker.panelHeader")
     }
@@ -188,7 +185,7 @@ struct QuickMarkerPanelView: View {
 
     private var panelHeaderCopy: some View {
         Text(L("quick_marker.title"))
-            .font(DesignSystem.Typography.title)
+            .font(DesignSystem.Typography.pageTitle)
             .foregroundStyle(DesignSystem.Colors.primaryText)
             .accessibilityAddTraits(.isHeader)
             .accessibilityHint(L("quick_marker.subtitle"))
@@ -213,7 +210,7 @@ struct QuickMarkerPanelView: View {
     }
 
     private var contextStrip: some View {
-        SummaryGrid(minimum: 145, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             contextItem(
                 titleKey: "quick_marker.context.local_title",
                 detail: L("quick_marker.context.local_detail"),
@@ -248,7 +245,7 @@ struct QuickMarkerPanelView: View {
     }
 
     private var captureRouteStrip: some View {
-        SummaryGrid(minimum: 135, spacing: 12) {
+        VStack(alignment: .leading, spacing: 12) {
             captureRouteItem(
                 titleKey: "quick_marker.route.capture_title",
                 detailKey: "quick_marker.route.capture_detail",
@@ -354,14 +351,14 @@ struct QuickMarkerPanelView: View {
         tone: DesignSystem.StatusTone,
         accessibilityIdentifier: String
     ) -> some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.xs) {
+        HStack(alignment: .top, spacing: 7) {
             Image(systemName: systemImage)
-                .font(.caption.weight(.semibold))
+                .font(DesignSystem.Typography.smallLabel)
                 .foregroundColor(tone.color)
                 .frame(width: 14)
                 .padding(.top, 1)
 
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(titleKey)
                     .font(DesignSystem.Typography.smallLabel)
                     .foregroundColor(DesignSystem.Colors.primaryText)
@@ -387,31 +384,28 @@ struct QuickMarkerPanelView: View {
         tone: DesignSystem.StatusTone,
         accessibilityIdentifier: String
     ) -> some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.xs) {
-            Image(systemName: systemImage)
-                .font(.caption.weight(.semibold))
-                .foregroundColor(tone.color)
-                .frame(width: 14)
-                .padding(.top, 1)
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text(titleKey)
-                    .font(DesignSystem.Typography.smallLabel)
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Text(detail)
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(2)
-                    .truncationMode(.tail)
-                    .fixedSize(horizontal: false, vertical: true)
+        let title = Label(titleKey, systemImage: systemImage)
+            .font(DesignSystem.Typography.caption)
+            .foregroundStyle(DesignSystem.Colors.secondaryText)
+        let value = Text(verbatim: detail)
+            .font(DesignSystem.Typography.smallLabel)
+            .foregroundStyle(tone == .info ? DesignSystem.Colors.primaryText : tone.color)
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                title.fixedSize()
+                Spacer(minLength: 0)
+                value.fixedSize()
             }
-
-            Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: 4) {
+                title
+                value.fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(3)
+                    .padding(.leading, 20)
+            }
         }
-        .frame(minWidth: 116, maxWidth: .infinity, minHeight: 36, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
+        .help(detail)
+        .accessibilityElement(children: .combine)
         .accessibilityHint(detail)
         .accessibilityIdentifier(accessibilityIdentifier)
     }

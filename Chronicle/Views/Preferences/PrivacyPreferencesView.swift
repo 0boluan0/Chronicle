@@ -285,15 +285,19 @@ struct PrivacyPreferencesView: View {
 
                 Divider()
 
-                Picker("preferences.window_titles.privacy_mode", selection: $appState.windowTitlePrivacyMode) {
-                    ForEach(WindowTitlePrivacyMode.allCases) { mode in
-                        Text(LocalizedStringKey(mode.titleKey)).tag(mode)
+                AdaptiveRow(leadingWidth: 124) {
+                    Text("preferences.window_titles.privacy_mode")
+                        .font(DesignSystem.Typography.smallLabel)
+                    Picker("preferences.window_titles.privacy_mode", selection: $appState.windowTitlePrivacyMode) {
+                        ForEach(WindowTitlePrivacyMode.allCases) { mode in
+                            Text(LocalizedStringKey(mode.titleKey)).tag(mode)
+                        }
                     }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .disabled(!appState.windowTitleCaptureEnabled)
+                    .accessibilityIdentifier("privacy.windowTitleMode")
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .disabled(!appState.windowTitleCaptureEnabled)
-                .accessibilityIdentifier("privacy.windowTitleMode")
 
                 Text("preferences.window_titles.privacy_mode.note")
                     .font(DesignSystem.Typography.caption)

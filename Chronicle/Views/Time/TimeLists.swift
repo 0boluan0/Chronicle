@@ -83,7 +83,7 @@ struct TimeActivityList: View {
                 }
                 .buttonStyle(SubtleButtonStyle())
             }
-            TimePairLayout(content: .distribution, compact: compact) {
+            TimePairLayout(content: .distribution, compact: compact, shortKey: shares.count < 3) {
                 total(shares)
                 legend(shares)
             }
