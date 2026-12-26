@@ -746,7 +746,8 @@ struct QuickMarkerEntryView: View {
     }
 
     private var quickStarterHeaderLabel: some View {
-        Text(L("quick_marker.starters.title"))
+        Text(L(appState.quickMarkerMode == .interval
+               ? "quick_marker.starters.session_title" : "quick_marker.starters.title"))
             .font(DesignSystem.Typography.sectionHeader)
             .foregroundStyle(DesignSystem.Colors.primaryText)
     }

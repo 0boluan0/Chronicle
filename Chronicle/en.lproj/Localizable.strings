@@ -1551,7 +1551,7 @@
 "quick_marker.title" = "Quick Capture";
 "quick_marker.subtitle" = "Add a note or track a focus session.";
 "quick_marker.side.context_title" = "Right now";
-"quick_marker.side.route_title" = "Where it goes";
+"quick_marker.side.route_title" = "Saving and review";
 "quick_marker.context.local_title" = "Storage";
 "quick_marker.context.local_detail" = "This Mac";
 "quick_marker.context.time_title" = "Time";
@@ -1583,6 +1583,7 @@
 "quick_marker.route.unsaved.leave" = "Discard and Leave";
 "quick_marker.route.unsaved.warning_title" = "Unsaved draft";
 "quick_marker.route.unsaved.warning_detail" = "Save first if you want to keep this draft.";
+"quick_marker.route.unsaved.session_detail" = "To keep this text as a note, switch back to Note and save it.";
 "quick_marker.route.unsaved.status" = "Unsaved";
 "quick_marker.placeholder" = "What are you doing?";
 "quick_marker.placeholder.point" = "A thought, a decision, a question…";
@@ -1592,7 +1593,7 @@
 "quick_marker.mode.interval" = "Focus session";
 "quick_marker.guidance.point_title" = "Note";
 "quick_marker.guidance.point_detail" = "Chronicle adds the time when you save. Find the entry in Notes.";
-"quick_marker.guidance.interval_title" = "Track focus time";
+"quick_marker.guidance.interval_title" = "Session timing";
 "quick_marker.guidance.interval_detail" = "Name the session and use the same name to stop it.";
 "quick_marker.guidance.interval_running_title" = "Focus session in progress";
 "quick_marker.guidance.interval_running_detail" = "You can end the current session before switching tasks.";
@@ -1602,7 +1603,7 @@
 "quick_marker.capture.running_prompt" = "Session name";
 "quick_marker.capture.local_hint" = "Keep this note on this Mac.";
 "quick_marker.capture.action_label" = "How to record it";
-"quick_marker.capture.action_hint.toggle" = "End a session with this name if one is running. Otherwise, start one.";
+"quick_marker.capture.action_hint.toggle" = "Stop the session with this name if it’s running. Otherwise, start a new one.";
 "quick_marker.capture.action_hint.start" = "Start a new focus session.";
 "quick_marker.capture.action_hint.stop" = "End the session with this name.";
 "quick_marker.capture.point_hint" = "Save the note on this Mac. You can include it in your daily log.";
@@ -1615,12 +1616,13 @@
 "quick_marker.intent.interval_empty_title" = "Enter a session name";
 "quick_marker.intent.interval_empty_detail" = "A short name makes the session easy to find.";
 "quick_marker.intent.interval_start_title" = "Ready to start";
-"quick_marker.intent.interval_start_detail" = "Continues until you stop this session.";
+"quick_marker.intent.interval_start_detail" = "Sessions end automatically when the date changes or you quit Chronicle.";
 "quick_marker.intent.interval_stop_title" = "Ready to stop";
 "quick_marker.intent.interval_stop_detail" = "Completed sessions appear in Notes.";
 "quick_marker.intent.interval_toggle_title" = "Match by name";
 "quick_marker.intent.interval_toggle_detail" = "A running session with this name will end.";
 "quick_marker.starters.title" = "Note starters";
+"quick_marker.starters.session_title" = "Session name ideas";
 "quick_marker.starters.count" = "%d prompts";
 "quick_marker.starters.decision" = "Decision";
 "quick_marker.starters.takeaway" = "Takeaway";
@@ -1672,7 +1674,7 @@
 "quick_marker.recent_detail" = "Click to reuse";
 "quick_marker.recent_empty" = "Recent notes and focus blocks will appear here after you use Quick Capture.";
 "quick_marker.recent_empty_title" = "No recent entries";
-"quick_marker.recent_empty_detail" = "Select a recent note or session name here to reuse it.";
+"quick_marker.recent_empty_detail" = "Recent notes and session names will appear here. Click one to reuse it.";
 "quick_marker.active.title" = "Session in progress";
 "quick_marker.active.detail" = "You can see the running session in Notes.";
 "quick_marker.session_running" = "In progress · %@";

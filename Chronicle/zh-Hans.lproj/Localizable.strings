@@ -1583,6 +1583,7 @@
 "quick_marker.route.unsaved.leave" = "放弃并离开";
 "quick_marker.route.unsaved.warning_title" = "草稿尚未保存";
 "quick_marker.route.unsaved.warning_detail" = "想保留草稿，请先保存再打开日志或笔记。";
+"quick_marker.route.unsaved.session_detail" = "想把这段文字存成笔记，可以切回「笔记」再保存。";
 "quick_marker.route.unsaved.status" = "未保存";
 "quick_marker.placeholder" = "你正在做什么？";
 "quick_marker.placeholder.point" = "写下想法、决定或疑问…";
@@ -1592,7 +1593,7 @@
 "quick_marker.mode.interval" = "专注时段";
 "quick_marker.guidance.point_title" = "笔记";
 "quick_marker.guidance.point_detail" = "保存时会自动记下时间。之后可以在「笔记」里查看。";
-"quick_marker.guidance.interval_title" = "记录专注时间";
+"quick_marker.guidance.interval_title" = "计时规则";
 "quick_marker.guidance.interval_detail" = "为任务起个名字，结束时用同一个名称停止记录。";
 "quick_marker.guidance.interval_running_title" = "正在专注";
 "quick_marker.guidance.interval_running_detail" = "切换任务前，可以先结束当前时段。";
@@ -1602,7 +1603,7 @@
 "quick_marker.capture.running_prompt" = "任务名称";
 "quick_marker.capture.local_hint" = "保存到 Chronicle 的「笔记」，仅存于这台 Mac。";
 "quick_marker.capture.action_label" = "记录方式";
-"quick_marker.capture.action_hint.toggle" = "有同名时段正在进行时会结束它，否则开始新时段。";
+"quick_marker.capture.action_hint.toggle" = "若有同名任务正在计时，就结束计时。否则开始新时段。";
 "quick_marker.capture.action_hint.start" = "开始一个新的专注时段。";
 "quick_marker.capture.action_hint.stop" = "结束同名的专注时段。";
 "quick_marker.capture.point_hint" = "笔记保存在这台 Mac，可随今日日志导出。";
@@ -1615,12 +1616,13 @@
 "quick_marker.intent.interval_empty_title" = "输入任务名称";
 "quick_marker.intent.interval_empty_detail" = "用简短的名称，稍后方便查找。";
 "quick_marker.intent.interval_start_title" = "将开始计时";
-"quick_marker.intent.interval_start_detail" = "直到你结束这个时段。";
+"quick_marker.intent.interval_start_detail" = "日期变更或退出 Chronicle 时，专注时段会自动结束。";
 "quick_marker.intent.interval_stop_title" = "将结束计时";
 "quick_marker.intent.interval_stop_detail" = "结束后可在「笔记」里查看。";
 "quick_marker.intent.interval_toggle_title" = "按任务名称匹配";
 "quick_marker.intent.interval_toggle_detail" = "如果已有同名时段正在进行，就结束它。";
 "quick_marker.starters.title" = "常用开头";
+"quick_marker.starters.session_title" = "任务名称示例";
 "quick_marker.starters.count" = "%d 个模板";
 "quick_marker.starters.decision" = "决策";
 "quick_marker.starters.takeaway" = "要点";
@@ -1672,7 +1674,7 @@
 "quick_marker.recent_detail" = "点选即可填入";
 "quick_marker.recent_empty" = "使用快速记录后，最近的笔记和专注区间会显示在这里。";
 "quick_marker.recent_empty_title" = "暂时没有记录";
-"quick_marker.recent_empty_detail" = "最近的笔记和时段名称会列在这里，点一下就能填入。";
+"quick_marker.recent_empty_detail" = "最近的笔记和任务名称会列在这里，点一下就能填入。";
 "quick_marker.active.title" = "正在专注";
 "quick_marker.active.detail" = "进行中的时段也能在「笔记」里看到。";
 "quick_marker.session_running" = "正在专注 · %@";

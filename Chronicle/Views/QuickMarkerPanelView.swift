@@ -216,11 +216,12 @@ struct QuickMarkerPanelView: View {
     }
 
     private var captureRouteStrip: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let session = appState.quickMarkerMode == .interval
+        return VStack(alignment: .leading, spacing: 12) {
             captureRouteItem(
-                titleKey: "quick_marker.route.capture_title",
-                detailKey: "quick_marker.route.capture_detail",
-                systemImage: "square.and.pencil",
+                titleKey: session ? "quick_marker.guidance.interval_title" : "quick_marker.route.capture_title",
+                detailKey: session ? "quick_marker.intent.interval_start_detail" : "quick_marker.route.capture_detail",
+                systemImage: session ? "timer" : "square.and.pencil",
                 tone: .info,
                 accessibilityIdentifier: "quickMarker.route.capture"
             )
@@ -299,7 +300,8 @@ struct QuickMarkerPanelView: View {
                 Text("quick_marker.route.unsaved.warning_title")
                     .font(DesignSystem.Typography.smallLabel)
                     .foregroundStyle(DesignSystem.Colors.primaryText)
-                Text("quick_marker.route.unsaved.warning_detail")
+                Text(L(appState.quickMarkerMode == .interval
+                       ? "quick_marker.route.unsaved.session_detail" : "quick_marker.route.unsaved.warning_detail"))
                     .font(DesignSystem.Typography.caption)
                     .foregroundStyle(DesignSystem.Colors.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)

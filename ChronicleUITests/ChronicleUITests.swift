@@ -331,10 +331,12 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(intervalControls.waitForExistence(timeout: 5))
         XCTAssertTrue(intervalControls.radioButtons.firstMatch.isHittable)
         XCTAssertEqual(quickMarkerTextField.value as? String, expectedDecisionText)
+        let sessionIdeas = app.staticTexts[surfaceLabel(english: "Session name ideas", simplifiedChinese: "任务名称示例")]
+        XCTAssertTrue(sessionIdeas.waitForExistence(timeout: 5))
         recordWindow(app, "54-compact-focus")
         XCTAssertTrue(noteMode.isHittable)
         clickElement(noteMode, in: app)
-        XCTAssertTrue(waitUntil(timeout: 5) { !intervalControls.exists })
+        XCTAssertTrue(waitUntil(timeout: 5) { !intervalControls.exists && !sessionIdeas.exists })
         XCTAssertEqual(quickMarkerTextField.value as? String, expectedDecisionText)
 
         clickElement(app.buttons["quickMarker.starter.takeaway"], in: app)
@@ -3533,6 +3535,10 @@ final class ChronicleUITests: XCTestCase {
         let intervalField = intervalMarkerApp.textFields["quickMarker.text"]
         XCTAssertTrue(intervalField.waitForExistence(timeout: 10))
         replaceText("FocusBlock", in: intervalField, app: intervalMarkerApp)
+        let sessionTiming = language == "zh-Hans"
+            ? "日期变更或退出 Chronicle 时，专注时段会自动结束。"
+            : "Sessions end automatically when the date changes or you quit Chronicle."
+        XCTAssertTrue(intervalMarkerApp.staticTexts[sessionTiming].waitForExistence(timeout: 5))
         recordWindow(intervalMarkerApp, "34-interval")
         let intervalSubmitButton = intervalMarkerApp.buttons["quickMarker.submit"]
         XCTAssertTrue(intervalSubmitButton.waitForExistence(timeout: 5))
