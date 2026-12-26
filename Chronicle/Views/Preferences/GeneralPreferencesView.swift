@@ -393,13 +393,8 @@ struct GeneralPreferencesView: View {
     private var advancedSection: some View {
         SectionCard(title: "preferences.advanced_tracking.title") {
             VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                Text("preferences.advanced_tracking.description")
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-
-                captureProfilesDeck
-
-                advancedRecommendationCard
+                captureProfiles
+                Divider()
 
                 DisclosureGroup(
                     isExpanded: $trackingQualityExpanded
@@ -407,8 +402,8 @@ struct GeneralPreferencesView: View {
                     trackingQualitySection
                         .padding(.top, 6)
                 } label: {
-                    advancedDisclosureLabel(
-                        systemImage: "slider.horizontal.3",
+                    PreferenceLabel(
+                        icon: "slider.horizontal.3",
                         title: "preferences.advanced_tracking.tracking_quality",
                         detail: "preferences.advanced_tracking.tracking_quality.note",
                         tone: .info
@@ -421,8 +416,8 @@ struct GeneralPreferencesView: View {
                     idleSettingsSection
                         .padding(.top, 6)
                 } label: {
-                    advancedDisclosureLabel(
-                        systemImage: "moon.zzz",
+                    PreferenceLabel(
+                        icon: "moon.zzz",
                         title: "preferences.advanced_tracking.idle_detection",
                         detail: "preferences.advanced_tracking.idle_detection.note",
                         tone: idleTone
@@ -442,114 +437,80 @@ struct GeneralPreferencesView: View {
         }
     }
 
-    private var captureProfilesDeck: some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-            HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-                IconWell(
-                    systemImage: "dial.high",
-                    tone: activeCaptureProfileTone,
-                    accessibilityLabel: L("preferences.capture_profiles.title")
-                )
-
+    private var captureProfiles: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            AdaptiveRow(leadingWidth: 210) {
                 VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: DesignSystem.Spacing.sm) {
+                    HStack(spacing: 8) {
                         Text("preferences.capture_profiles.title")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundColor(DesignSystem.Colors.primaryText)
-
-                        StatusPill(
-                            activeCaptureProfileStatusText,
-                            systemImage: activeCaptureProfileIconName,
-                            tone: activeCaptureProfileTone
-                        )
+                            .font(.headline)
+                        if appState.currentCaptureTuningProfile == nil {
+                            StatusPill(L("preferences.capture_profiles.status.custom"), systemImage: "slider.horizontal.3")
+                        }
                     }
-
                     Text("preferences.capture_profiles.detail")
                         .font(DesignSystem.Typography.caption)
-                        .foregroundColor(DesignSystem.Colors.secondaryText)
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                Button {
+                    appState.restoreRecommendedTrackingSettings()
+                    captureProfileStatus = nil
+                } label: {
+                    generalActionLabel(L("preferences.advanced_tracking.restore"), systemImage: "arrow.counterclockwise")
+                }
+                .buttonStyle(.bordered)
+                .disabled(appState.usesRecommendedTrackingSettings)
+                .accessibilityIdentifier("preferences.advanced.restoreDefaults")
             }
 
-            LazyVGrid(
-                columns: adaptiveColumns(minimum: 210, spacing: DesignSystem.Spacing.sm),
-                alignment: .leading,
-                spacing: DesignSystem.Spacing.sm
-            ) {
+            VStack(alignment: .leading, spacing: 2) {
                 ForEach(CaptureTuningProfile.allCases) { profile in
                     captureProfileButton(profile)
                 }
             }
-
-            StatusBannerView(
-                status: captureProfileStatus,
-                accessibilityIdentifier: "preferences.captureProfiles.status"
-            )
-
-            Divider()
-
-            captureProfileImpactStrip
+            StatusBannerView(status: captureProfileStatus, accessibilityIdentifier: "preferences.captureProfiles.status")
+            captureProfileImpact
         }
-        .padding(DesignSystem.Spacing.md)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .fill(activeCaptureProfileTone.color.opacity(0.06))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .stroke(activeCaptureProfileTone.color.opacity(0.18), lineWidth: 1)
-        )
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("preferences.captureProfiles")
     }
 
     private func captureProfileButton(_ profile: CaptureTuningProfile) -> some View {
         let isSelected = appState.matchesCaptureTuningProfile(profile)
-        let tone = captureProfileTone(profile, isSelected: isSelected)
+        let title = captureProfileTitleKey(profile)
+        let detail = captureProfileDetailKey(profile)
+        let state = L(isSelected ? "preferences.capture_profiles.applied" : "preferences.capture_profiles.apply")
 
         return Button {
             applyCaptureProfile(profile)
         } label: {
-            RowSurface(tone: tone, isSelected: isSelected) {
-                VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                    HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
-                        Image(systemName: captureProfileIconName(profile))
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundColor(tone.color)
-                            .frame(width: 18)
-
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(LocalizedStringKey(captureProfileTitleKey(profile)))
-                                .font(.caption.weight(.semibold))
-                                .foregroundColor(DesignSystem.Colors.primaryText)
-                                .lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
-
-                            Text(LocalizedStringKey(captureProfileDetailKey(profile)))
-                                .font(.caption2)
-                                .foregroundColor(DesignSystem.Colors.secondaryText)
-                                .lineLimit(3)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-
-                        Spacer(minLength: 0)
-                    }
-
-                    Divider()
-
-                    HStack(spacing: DesignSystem.Spacing.sm) {
-                        StatusPill(
-                            isSelected ? L("preferences.capture_profiles.applied") : L("preferences.capture_profiles.apply"),
-                            systemImage: isSelected ? "checkmark.circle.fill" : "arrow.right.circle",
-                            tone: tone
-                        )
-
-                        Spacer(minLength: 0)
-                    }
+            HStack(spacing: 12) {
+                PreferenceLabel(icon: captureProfileIconName(profile), title: LocalizedStringKey(title),
+                                detail: LocalizedStringKey(detail), tone: isSelected ? .info : .neutral)
+                if isSelected {
+                    Label(state, systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(DesignSystem.Colors.accentSkyBlue)
+                        .font(DesignSystem.Typography.smallLabel)
+                        .fixedSize()
+                } else {
+                    Text(state)
+                        .foregroundStyle(DesignSystem.Colors.accentSkyBlue)
+                        .font(.body.weight(.medium))
+                        .fixedSize()
                 }
             }
+            .padding(.vertical, 9)
+            .padding(.horizontal, 10)
+            .background(isSelected ? DesignSystem.Colors.accentWash : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(L(captureProfileTitleKey(profile))) \(isSelected ? L("preferences.capture_profiles.applied") : L("preferences.capture_profiles.apply"))")
+        .buttonStyle(SubtleButtonStyle())
+        .accessibilityLabel(L(title))
+        .accessibilityValue(state)
+        .accessibilityHint(L(detail))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("preferences.captureProfiles.\(profile.rawValue)")
     }
 
@@ -564,194 +525,44 @@ struct GeneralPreferencesView: View {
         )
     }
 
-    private var captureProfileImpactStrip: some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-            HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
-                Image(systemName: "gauge.with.dots.needle.50percent")
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(activeCaptureProfileTone.color)
-                    .frame(width: 16)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("preferences.capture_profiles.impact.title")
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(DesignSystem.Colors.primaryText)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Text("preferences.capture_profiles.impact.detail")
-                        .font(.caption2)
-                        .foregroundColor(DesignSystem.Colors.secondaryText)
-                        .lineLimit(3)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+    private var captureProfileImpact: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SummaryGrid(minimum: 130, spacing: 12) {
+                MetricValueView(title: "preferences.capture_profiles.impact.sampling_title",
+                                value: captureProfileSamplingValue, systemImage: "timer", tone: .info)
+                    .accessibilityIdentifier("preferences.captureProfiles.impact.sampling")
+                MetricValueView(title: "preferences.capture_profiles.impact.away_title",
+                                value: captureProfileAwayValue, systemImage: "moon.zzz", tone: idleTone)
+                    .accessibilityIdentifier("preferences.captureProfiles.impact.away")
+                MetricValueView(title: "preferences.capture_profiles.impact.cleanup_title",
+                                value: captureProfileCleanupValue, systemImage: "arrow.left.and.right", tone: .info)
+                    .accessibilityIdentifier("preferences.captureProfiles.impact.cleanup")
             }
-
-            LazyVGrid(
-                columns: adaptiveColumns(minimum: 160, spacing: DesignSystem.Spacing.sm),
-                alignment: .leading,
-                spacing: DesignSystem.Spacing.sm
-            ) {
-                captureProfileImpactItem(
-                    titleKey: "preferences.capture_profiles.impact.sampling_title",
-                    value: captureProfileSamplingValue,
-                    detailKey: captureProfileSamplingDetailKey,
-                    systemImage: "timer",
-                    tone: captureProfileSamplingTone,
-                    accessibilityIdentifier: "preferences.captureProfiles.impact.sampling"
-                )
-
-                captureProfileImpactItem(
-                    titleKey: "preferences.capture_profiles.impact.cleanup_title",
-                    value: captureProfileCleanupValue,
-                    detailKey: "preferences.capture_profiles.impact.cleanup_detail",
-                    systemImage: "line.3.horizontal.decrease.circle",
-                    tone: appState.trackingAggregationEnabled ? .success : .neutral,
-                    accessibilityIdentifier: "preferences.captureProfiles.impact.cleanup"
-                )
-
-                captureProfileImpactItem(
-                    titleKey: "preferences.capture_profiles.impact.away_title",
-                    value: captureProfileAwayValue,
-                    detailKey: captureProfileAwayDetailKey,
-                    systemImage: "moon.zzz",
-                    tone: idleTone,
-                    accessibilityIdentifier: "preferences.captureProfiles.impact.away"
-                )
-
-                captureProfileImpactItem(
-                    titleKey: "preferences.capture_profiles.impact.shape_title",
-                    value: captureProfileShapeValue,
-                    detailKey: captureProfileShapeDetailKey,
-                    systemImage: activeCaptureProfileIconName,
-                    tone: activeCaptureProfileTone,
-                    accessibilityIdentifier: "preferences.captureProfiles.impact.shape"
-                )
-
-                captureProfileImpactItem(
-                    titleKey: "preferences.capture_profiles.impact.titles_title",
-                    value: windowTitleStatusText,
-                    detailKey: captureProfileTitleDetailKey,
-                    systemImage: "text.viewfinder",
-                    tone: windowTitleTone,
-                    accessibilityIdentifier: "preferences.captureProfiles.impact.titles"
-                )
+            Divider()
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("preferences.capture_profiles.impact.titles_title")
+                    .font(DesignSystem.Typography.smallLabel)
+                Text(captureProfileTitleDetailKey)
+                    .font(DesignSystem.Typography.caption)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-
-            if appState.currentCaptureTuningProfile == .batterySaver,
-               appState.windowTitleCaptureRequiresAccessibility {
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("preferences.captureProfiles.impact.titles")
+            if appState.currentCaptureTuningProfile == .batterySaver, appState.windowTitleCaptureRequiresAccessibility {
                 Button {
                     AppWindowRouter.shared.open(.settings(.privacy))
                 } label: {
-                    generalActionLabel(
-                        L("preferences.capture_profiles.impact.titles_action"),
-                        systemImage: "hand.raised"
-                    )
+                    generalActionLabel(L("preferences.capture_profiles.impact.titles_action"), systemImage: "hand.raised")
                 }
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier("preferences.captureProfiles.openPrivacy")
             }
         }
+        .padding(12)
+        .background(DesignSystem.Colors.inset, in: RoundedRectangle(cornerRadius: 10))
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("preferences.captureProfiles.impact")
-    }
-
-    private func captureProfileImpactItem(
-        titleKey: LocalizedStringKey,
-        value: String,
-        detailKey: LocalizedStringKey,
-        systemImage: String,
-        tone: DesignSystem.StatusTone,
-        accessibilityIdentifier: String
-    ) -> some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.xs) {
-            Image(systemName: systemImage)
-                .font(.caption.weight(.semibold))
-                .foregroundColor(tone.color)
-                .frame(width: 16)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(titleKey)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Text(value)
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Text(detailKey)
-                    .font(.caption2)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            Spacer(minLength: 0)
-        }
-        .frame(minWidth: 148, maxWidth: .infinity, minHeight: 74, alignment: .topLeading)
-        .accessibilityIdentifier(accessibilityIdentifier)
-    }
-
-    private var advancedRecommendationCard: some View {
-        RowSurface(tone: advancedRecommendationTone) {
-            LazyVGrid(
-                columns: adaptiveColumns(minimum: 240, spacing: DesignSystem.Spacing.md),
-                alignment: .leading,
-                spacing: DesignSystem.Spacing.sm
-            ) {
-                advancedRecommendationLead
-                advancedRecommendationActions
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-            }
-        }
-    }
-
-    private var advancedRecommendationLead: some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-            IconWell(
-                systemImage: appState.usesRecommendedTrackingSettings ? "checkmark.seal.fill" : "slider.horizontal.3",
-                tone: advancedRecommendationTone,
-                accessibilityLabel: L("preferences.advanced_tracking.recommended.title")
-            )
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text("preferences.advanced_tracking.recommended.title")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text("preferences.advanced_tracking.recommended.detail")
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private var advancedRecommendationActions: some View {
-        preferenceResponsiveActions {
-            StatusPill(
-                advancedRecommendationStatusText,
-                systemImage: appState.usesRecommendedTrackingSettings ? "checkmark" : "slider.horizontal.3",
-                tone: advancedRecommendationTone
-            )
-
-            Button {
-                appState.restoreRecommendedTrackingSettings()
-            } label: {
-                generalActionLabel(L("preferences.advanced_tracking.restore"), systemImage: "arrow.counterclockwise")
-            }
-            .buttonStyle(.bordered)
-            .disabled(appState.usesRecommendedTrackingSettings)
-            .accessibilityIdentifier("preferences.advanced.restoreDefaults")
-        }
     }
 
     private func preferenceResponsiveActions<Content: View>(
@@ -765,30 +576,6 @@ struct GeneralPreferencesView: View {
             VStack(alignment: .trailing, spacing: DesignSystem.Spacing.sm) {
                 content()
             }
-        }
-    }
-
-    private func advancedDisclosureLabel(
-        systemImage: String,
-        title: LocalizedStringKey,
-        detail: LocalizedStringKey,
-        tone: DesignSystem.StatusTone
-    ) -> some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
-            IconWell(systemImage: systemImage, tone: tone)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(detail)
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -808,12 +595,10 @@ struct GeneralPreferencesView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.name)
                     .font(.subheadline.weight(.medium))
-                    .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(detailKey)
                     .font(.caption2)
                     .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -825,7 +610,6 @@ struct GeneralPreferencesView: View {
             } label: {
                 Label {
                     Text(L(removeLabelKey))
-                        .lineLimit(2)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                 } icon: {
@@ -896,60 +680,10 @@ struct GeneralPreferencesView: View {
         appState.idleDetectionEnabled ? .success : .neutral
     }
 
-    private var advancedRecommendationTone: DesignSystem.StatusTone {
-        appState.usesRecommendedTrackingSettings ? .success : .warning
-    }
-
-    private var advancedRecommendationStatusText: String {
-        appState.usesRecommendedTrackingSettings
-            ? L("preferences.advanced_tracking.status.recommended")
-            : L("preferences.advanced_tracking.status.custom")
-    }
-
-    private var activeCaptureProfileStatusText: String {
-        guard let profile = appState.currentCaptureTuningProfile else {
-            return L("preferences.capture_profiles.status.custom")
-        }
-        return L(captureProfileShortTitleKey(profile))
-    }
-
-    private var activeCaptureProfileIconName: String {
-        guard let profile = appState.currentCaptureTuningProfile else {
-            return "slider.horizontal.3"
-        }
-        return captureProfileIconName(profile)
-    }
-
-    private var activeCaptureProfileTone: DesignSystem.StatusTone {
-        guard let profile = appState.currentCaptureTuningProfile else {
-            return .warning
-        }
-        return captureProfileTone(profile, isSelected: true)
-    }
-
     private var captureProfileSamplingValue: String {
         appState.idleDetectionEnabled
             ? formatSeconds(appState.idleCheckIntervalSeconds)
             : L("privacy.status.off")
-    }
-
-    private var captureProfileSamplingDetailKey: LocalizedStringKey {
-        appState.idleDetectionEnabled
-            ? "preferences.capture_profiles.impact.sampling_detail"
-            : "preferences.capture_profiles.impact.sampling_off_detail"
-    }
-
-    private var captureProfileSamplingTone: DesignSystem.StatusTone {
-        if !appState.idleDetectionEnabled {
-            return .neutral
-        }
-        if appState.idleCheckIntervalSeconds <= 2 {
-            return .warning
-        }
-        if appState.idleCheckIntervalSeconds >= 8 {
-            return .info
-        }
-        return .success
     }
 
     private var captureProfileCleanupValue: String {
@@ -965,42 +699,8 @@ struct GeneralPreferencesView: View {
 
     private var captureProfileAwayValue: String {
         appState.idleDetectionEnabled
-            ? formatDuration(seconds: appState.idleThresholdSeconds)
+            ? idleDuration(seconds: appState.idleThresholdSeconds)
             : L("privacy.status.off")
-    }
-
-    private var captureProfileAwayDetailKey: LocalizedStringKey {
-        appState.idleDetectionEnabled
-            ? "preferences.capture_profiles.impact.away_detail"
-            : "preferences.capture_profiles.impact.away_off_detail"
-    }
-
-    private var captureProfileShapeValue: String {
-        guard let profile = appState.currentCaptureTuningProfile else {
-            return L("preferences.capture_profiles.impact.shape.custom")
-        }
-        switch profile {
-        case .balanced:
-            return L("preferences.capture_profiles.impact.shape.balanced")
-        case .batterySaver:
-            return L("preferences.capture_profiles.impact.shape.battery")
-        case .detailedReview:
-            return L("preferences.capture_profiles.impact.shape.detailed")
-        }
-    }
-
-    private var captureProfileShapeDetailKey: LocalizedStringKey {
-        guard let profile = appState.currentCaptureTuningProfile else {
-            return "preferences.capture_profiles.impact.shape_detail.custom"
-        }
-        switch profile {
-        case .balanced:
-            return "preferences.capture_profiles.impact.shape_detail.balanced"
-        case .batterySaver:
-            return "preferences.capture_profiles.impact.shape_detail.battery"
-        case .detailedReview:
-            return "preferences.capture_profiles.impact.shape_detail.detailed"
-        }
     }
 
     private var captureProfileTitleDetailKey: LocalizedStringKey {
@@ -1009,6 +709,9 @@ struct GeneralPreferencesView: View {
         }
         if appState.windowTitleAllowedBundleIDs.isEmpty {
             return "preferences.capture_profiles.impact.titles_detail.no_apps"
+        }
+        if !appState.accessibilityAuthorized {
+            return "preferences.capture_profiles.impact.titles_detail.permission"
         }
         if appState.currentCaptureTuningProfile == .batterySaver {
             return "preferences.capture_profiles.impact.titles_detail.battery"
@@ -1057,20 +760,6 @@ struct GeneralPreferencesView: View {
             return "leaf.fill"
         case .detailedReview:
             return "text.magnifyingglass"
-        }
-    }
-
-    private func captureProfileTone(_ profile: CaptureTuningProfile, isSelected: Bool) -> DesignSystem.StatusTone {
-        guard isSelected else {
-            return .neutral
-        }
-        switch profile {
-        case .balanced:
-            return .success
-        case .batterySaver:
-            return .info
-        case .detailedReview:
-            return .warning
         }
     }
 
@@ -1195,30 +884,26 @@ struct GeneralPreferencesView: View {
                 )
             }
 
-            advancedControlGroup(
+            Divider()
+            advancedToggleRow(
                 systemImage: "archivebox",
                 title: "preferences.advanced_tracking.compaction.toggle",
                 detail: "preferences.advanced_tracking.compaction.detail",
-                tone: appState.compactionEnabled ? .success : .neutral,
+                isOn: $appState.compactionEnabled,
+                onTone: .success,
                 identifier: "preferences.advancedTracking.compaction"
-            ) {
-                advancedToggleControl(
-                    title: "preferences.advanced_tracking.compaction.toggle",
-                    isOn: $appState.compactionEnabled,
-                    onTone: .success
+            )
+            if appState.compactionEnabled {
+                advancedStepperRow(
+                    title: "preferences.advanced_tracking.compaction_days",
+                    detail: "preferences.advanced_tracking.compaction_days.detail",
+                    valueText: formatDays(appState.compactionLookbackDays),
+                    valueWidth: 118,
+                    binding: compactionDaysBinding,
+                    range: 1...30,
+                    identifier: "preferences.advancedTracking.compactionDays"
                 )
-
-                if appState.compactionEnabled {
-                    advancedStepperRow(
-                        title: "preferences.advanced_tracking.compaction_days",
-                        detail: "preferences.advanced_tracking.compaction_days.detail",
-                        valueText: formatDays(appState.compactionLookbackDays),
-                        valueWidth: 118,
-                        binding: compactionDaysBinding,
-                        range: 1...30,
-                        identifier: "preferences.advancedTracking.compactionDays"
-                    )
-                }
+                .padding(.leading, 29)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1267,7 +952,9 @@ struct GeneralPreferencesView: View {
                     advancedStepperRow(
                         title: "preferences.advanced_tracking.idle_confirm",
                         detail: "preferences.advanced_tracking.idle_confirm.detail",
-                        valueText: String(format: L("preferences.advanced_tracking.idle_confirm.value"), appState.idleHysteresisCount),
+                        valueText: String(format: L(appState.idleHysteresisCount == 1
+                            ? "preferences.advanced_tracking.idle_confirm.single"
+                            : "preferences.advanced_tracking.idle_confirm.value"), appState.idleHysteresisCount),
                         valueWidth: 104,
                         binding: idleHysteresisBinding,
                         range: 1...6,
@@ -1306,11 +993,7 @@ struct GeneralPreferencesView: View {
                 detail: "preferences.advanced_tracking.idle_threshold.detail"
             )
 
-            LazyVGrid(
-                columns: adaptiveColumns(minimum: 240, spacing: DesignSystem.Spacing.md),
-                alignment: .leading,
-                spacing: DesignSystem.Spacing.sm
-            ) {
+            AdaptiveRow(leadingWidth: 220) {
                 Slider(
                     value: idleThresholdSliderBinding,
                     in: 30...3600,
@@ -1318,20 +1001,20 @@ struct GeneralPreferencesView: View {
                 )
                 .frame(minWidth: 220)
                 .accessibilityLabel(L("preferences.advanced_tracking.idle_threshold"))
-                .accessibilityValue(formatDuration(seconds: appState.idleThresholdSeconds))
+                .accessibilityValue(idleDuration(seconds: appState.idleThresholdSeconds))
 
                 Stepper(value: idleThresholdBinding, in: 30...3600, step: 10) {
-                    Text(formatDuration(seconds: appState.idleThresholdSeconds))
+                    Text(idleDuration(seconds: appState.idleThresholdSeconds))
                         .font(.subheadline.weight(.medium))
                         .monospacedDigit()
                         .frame(width: 140, alignment: .trailing)
                 }
-                .frame(maxWidth: .infinity, alignment: .trailing)
                 .accessibilityLabel(L("preferences.advanced_tracking.idle_threshold"))
-                .accessibilityValue(formatDuration(seconds: appState.idleThresholdSeconds))
+                .accessibilityValue(idleDuration(seconds: appState.idleThresholdSeconds))
             }
         }
         .padding(.vertical, 4)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("preferences.advancedTracking.idleThreshold")
     }
 
@@ -1343,95 +1026,40 @@ struct GeneralPreferencesView: View {
             tone: .info,
             identifier: "preferences.advancedTracking.keepActive"
         ) {
-            preferencesSearchField(
-                "preferences.advanced_tracking.allowlist.search",
-                text: $allowlistSearch,
-                accessibilityIdentifier: "preferences.advancedTracking.allowlistSearch",
-                clearAccessibilityIdentifier: "preferences.advancedTracking.clearAllowlistSearch"
-            )
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    if allowlistItems.isEmpty {
-                        idleAllowlistEmptyGuidance
-                    } else if filteredAllowlistItems.isEmpty {
-                        preferencesInlineEmptyState(
-                            titleKey: "preferences.advanced_tracking.allowlist.no_results",
-                            detailKey: "preferences.advanced_tracking.allowlist.no_results_detail",
-                            systemImage: "magnifyingglass",
-                            tone: .neutral,
-                            accessibilityIdentifier: "preferences.advancedTracking.allowlistNoResults"
-                        )
-                    } else {
-                        ForEach(filteredAllowlistItems) { item in
-                            compactAppRow(item: item, detailKey: "preferences.advanced_tracking.allowlist.row_detail") {
-                                removeAllowlist(bundleId: item.bundleId)
+            if allowlistItems.isEmpty {
+                AdaptiveRow(leadingWidth: 180) {
+                    Text("preferences.advanced_tracking.allowlist.empty")
+                        .foregroundStyle(DesignSystem.Colors.secondaryText)
+                        .accessibilityIdentifier("preferences.advancedTracking.allowlistEmpty")
+                    addAllowlistButton
+                }
+            } else {
+                AdaptiveRow(leadingWidth: 160) {
+                    PageSearchField(title: "preferences.advanced_tracking.allowlist.search", query: $allowlistSearch,
+                                    fieldID: "preferences.advancedTracking.allowlistSearch",
+                                    clearID: "preferences.advancedTracking.clearAllowlistSearch")
+                    addAllowlistButton
+                }
+                if filteredAllowlistItems.isEmpty {
+                    PreferenceLabel(icon: "magnifyingglass", title: "preferences.advanced_tracking.allowlist.no_results",
+                                    detail: "preferences.advanced_tracking.allowlist.no_results_detail", tone: .neutral)
+                        .accessibilityIdentifier("preferences.advancedTracking.allowlistNoResults")
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(filteredAllowlistItems) { item in
+                                compactAppRow(item: item, detailKey: "preferences.advanced_tracking.allowlist.row_detail") {
+                                    removeAllowlist(bundleId: item.bundleId)
+                                }
                             }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 2)
                     }
+                    .frame(maxHeight: 220)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 2)
-            }
-            .frame(maxHeight: 220)
-
-            LazyVGrid(
-                columns: adaptiveColumns(minimum: 220, spacing: DesignSystem.Spacing.sm),
-                alignment: .leading,
-                spacing: DesignSystem.Spacing.sm
-            ) {
-                addAllowlistButton
-
-                Text("preferences.advanced_tracking.allowlist.note")
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-    }
-
-    private var idleAllowlistEmptyGuidance: some View {
-        VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-            preferencesInlineEmptyState(
-                titleKey: "preferences.advanced_tracking.allowlist.empty",
-                detailKey: "preferences.advanced_tracking.allowlist.empty_detail",
-                systemImage: "app.badge",
-                tone: .info,
-                accessibilityIdentifier: "preferences.advancedTracking.allowlistEmpty"
-            )
-        }
-    }
-
-    private func preferencesInlineEmptyState(
-        titleKey: String,
-        detailKey: String,
-        systemImage: String,
-        tone: DesignSystem.StatusTone,
-        accessibilityIdentifier: String
-    ) -> some View {
-        RowSurface(tone: tone) {
-            HStack(alignment: .top, spacing: DesignSystem.Spacing.sm) {
-                IconWell(systemImage: systemImage, tone: tone, accessibilityLabel: L(titleKey))
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(LocalizedStringKey(titleKey))
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundColor(DesignSystem.Colors.primaryText)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Text(LocalizedStringKey(detailKey))
-                        .font(DesignSystem.Typography.caption)
-                        .foregroundColor(DesignSystem.Colors.secondaryText)
-                        .lineLimit(3)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                Spacer(minLength: 0)
-            }
-        }
-        .accessibilityIdentifier(accessibilityIdentifier)
     }
 
     private var addAllowlistButton: some View {
@@ -1443,49 +1071,6 @@ struct GeneralPreferencesView: View {
         .buttonStyle(.bordered)
     }
 
-    private func preferencesSearchField(
-        _ titleKey: LocalizedStringKey,
-        text: Binding<String>,
-        accessibilityIdentifier: String,
-        clearAccessibilityIdentifier: String
-    ) -> some View {
-        HStack(spacing: DesignSystem.Spacing.sm) {
-            Image(systemName: "magnifyingglass")
-                .font(.caption.weight(.semibold))
-                .foregroundColor(DesignSystem.Colors.secondaryText)
-                .frame(width: 18)
-
-            TextField(titleKey, text: text)
-                .textFieldStyle(.plain)
-                .accessibilityIdentifier(accessibilityIdentifier)
-
-            if !text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Button {
-                    text.wrappedValue = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(DesignSystem.Colors.secondaryText)
-                }
-                .buttonStyle(.plain)
-                .help(L("actions.clear_search"))
-                .accessibilityLabel(L("actions.clear_search"))
-                .accessibilityIdentifier(clearAccessibilityIdentifier)
-            }
-        }
-        .padding(.horizontal, DesignSystem.Spacing.md)
-        .padding(.vertical, 7)
-        .frame(minWidth: 220)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .fill(Color(nsColor: .textBackgroundColor))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.md)
-                .stroke(DesignSystem.Colors.separator.opacity(0.45), lineWidth: 1)
-        )
-    }
-
     private func advancedControlGroup<Content: View>(
         systemImage: String,
         title: LocalizedStringKey,
@@ -1494,33 +1079,15 @@ struct GeneralPreferencesView: View {
         identifier: String,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        RowSurface(tone: tone) {
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-                    IconWell(systemImage: systemImage, tone: tone)
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(title)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundColor(DesignSystem.Colors.primaryText)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text(detail)
-                            .font(DesignSystem.Typography.caption)
-                            .foregroundColor(DesignSystem.Colors.secondaryText)
-                            .lineLimit(3)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-
-                Divider()
-
-                VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-                    content()
-                }
+        VStack(alignment: .leading, spacing: 12) {
+            Divider()
+            PreferenceLabel(icon: systemImage, title: title, detail: detail, tone: tone)
+            VStack(alignment: .leading, spacing: 12) {
+                content()
             }
+            .padding(.leading, 29)
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier(identifier)
     }
 
@@ -1532,66 +1099,15 @@ struct GeneralPreferencesView: View {
         onTone: DesignSystem.StatusTone,
         identifier: String
     ) -> some View {
-        RowSurface(tone: isOn.wrappedValue ? onTone : .neutral) {
-            LazyVGrid(
-                columns: adaptiveColumns(minimum: 240, spacing: DesignSystem.Spacing.md),
-                alignment: .leading,
-                spacing: DesignSystem.Spacing.sm
-            ) {
-                advancedToggleLead(
-                    systemImage: systemImage,
-                    title: title,
-                    detail: detail,
-                    tone: isOn.wrappedValue ? onTone : .neutral
-                )
-                advancedToggleControl(title: title, isOn: isOn, onTone: onTone)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-            }
-        }
-        .accessibilityIdentifier(identifier)
-    }
-
-    private func advancedToggleLead(
-        systemImage: String,
-        title: LocalizedStringKey,
-        detail: LocalizedStringKey,
-        tone: DesignSystem.StatusTone
-    ) -> some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-            IconWell(systemImage: systemImage, tone: tone)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(detail)
-                    .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private func advancedToggleControl(
-        title: LocalizedStringKey,
-        isOn: Binding<Bool>,
-        onTone: DesignSystem.StatusTone
-    ) -> some View {
-        HStack(spacing: DesignSystem.Spacing.sm) {
-            StatusPill(
-                isOn.wrappedValue ? L("privacy.status.enabled") : L("privacy.status.off"),
-                systemImage: isOn.wrappedValue ? "checkmark" : "circle",
-                tone: isOn.wrappedValue ? onTone : .neutral
-            )
-
+        HStack(spacing: 12) {
+            PreferenceLabel(icon: systemImage, title: title, detail: detail, tone: isOn.wrappedValue ? onTone : .neutral)
             Toggle(title, isOn: isOn)
-                .labelsHidden()
                 .toggleStyle(.switch)
+                .labelsHidden()
+                .accessibilityHint(Text(detail))
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(identifier)
     }
 
     private func advancedStepperRow(
@@ -1604,22 +1120,19 @@ struct GeneralPreferencesView: View {
         step: Int = 1,
         identifier: String
     ) -> some View {
-        LazyVGrid(
-            columns: adaptiveColumns(minimum: 240, spacing: DesignSystem.Spacing.md),
-            alignment: .leading,
-            spacing: DesignSystem.Spacing.sm
-        ) {
+        AdaptiveRow(leadingWidth: 195) {
             advancedControlCopy(title: title, detail: detail)
-            advancedStepperControl(
-                valueText: valueText,
-                valueWidth: valueWidth,
-                binding: binding,
-                range: range,
-                step: step
-            )
-            .frame(maxWidth: .infinity, alignment: .trailing)
+            Stepper(value: binding, in: range, step: step) {
+                Text(valueText)
+                    .font(.body.monospacedDigit())
+                    .frame(minWidth: valueWidth, alignment: .trailing)
+            }
+            .fixedSize()
+            .accessibilityLabel(Text(title))
+            .accessibilityValue(valueText)
+            .accessibilityHint(Text(detail))
         }
-        .padding(.vertical, 2)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier(identifier)
     }
 
@@ -1631,31 +1144,13 @@ struct GeneralPreferencesView: View {
             Text(title)
                 .font(.subheadline.weight(.medium))
                 .foregroundColor(DesignSystem.Colors.primaryText)
-                .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
             Text(detail)
                 .font(DesignSystem.Typography.caption)
                 .foregroundColor(DesignSystem.Colors.secondaryText)
-                .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func advancedStepperControl(
-        valueText: String,
-        valueWidth: CGFloat,
-        binding: Binding<Int>,
-        range: ClosedRange<Int>,
-        step: Int
-    ) -> some View {
-        Stepper(value: binding, in: range, step: step) {
-            Text(valueText)
-                .font(.subheadline.weight(.medium))
-                .monospacedDigit()
-                .frame(width: valueWidth, alignment: .trailing)
-        }
-        .frame(minWidth: valueWidth + 54, alignment: .trailing)
     }
 
     private var idleDecisionCard: some View {
@@ -1796,22 +1291,12 @@ struct GeneralPreferencesView: View {
         Swift.min(Swift.max(value, minValue), maxValue)
     }
 
-    private func formatDuration(seconds: Int) -> String {
-        let clamped = max(0, seconds)
-        let minutes = clamped / 60
-        let remaining = clamped % 60
-        if minutes > 0 {
-            return String(format: L("preferences.duration.minutes_seconds"), minutes, remaining)
-        }
-        return formatSeconds(remaining)
-    }
-
     private func formatSeconds(_ seconds: Int) -> String {
         String(format: L("preferences.duration.seconds"), seconds)
     }
 
     private func formatDays(_ days: Int) -> String {
-        String(format: L("preferences.duration.days"), days)
+        String(format: L(days == 1 ? "preferences.duration.day" : "preferences.duration.days"), days)
     }
 
     private func addAllowlistApp() {
@@ -1835,10 +1320,6 @@ struct GeneralPreferencesView: View {
         appState.idleSuppressedBundleIDs.removeAll { $0 == bundleId }
     }
 
-    private func adaptiveColumns(minimum: CGFloat, spacing: CGFloat) -> [GridItem] {
-        [GridItem(.adaptive(minimum: minimum), spacing: spacing, alignment: .top)]
-    }
-
     private func resolveAppInfo(bundleId: String) -> (name: String, icon: NSImage) {
         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId),
            let bundle = Bundle(url: url) {
@@ -1853,6 +1334,19 @@ struct GeneralPreferencesView: View {
 
 }
 
+@MainActor
+private func idleDuration(seconds: Int) -> String {
+    let value = max(0, seconds)
+    let (minutes, remainder) = value.quotientAndRemainder(dividingBy: 60)
+    if minutes == 0 {
+        return String(format: L("preferences.duration.seconds"), remainder)
+    }
+    if remainder == 0 {
+        return String(format: L("preferences.duration.minutes"), minutes)
+    }
+    return String(format: L("preferences.duration.minutes_seconds"), minutes, remainder)
+}
+
 private struct IdleDecisionCard: View {
     @ObservedObject private var runtime = AppState.shared.idleRuntime
     @ObservedObject private var samples = AppState.shared.idleRuntime.samples
@@ -1862,48 +1356,21 @@ private struct IdleDecisionCard: View {
     let frontmostAppName: String
 
     var body: some View {
-        RowSurface(tone: tone) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-                    lead
-
-                    Spacer(minLength: DesignSystem.Spacing.md)
-
-                    StatusPill(statusText, systemImage: iconName, tone: tone)
-                }
-
-                VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
-                    lead
-                    StatusPill(statusText, systemImage: iconName, tone: tone)
-                }
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("preferences.advancedTracking.idleLiveStatus")
-    }
-
-    private var lead: some View {
-        HStack(alignment: .top, spacing: DesignSystem.Spacing.md) {
-            IconWell(
-                systemImage: iconName,
-                tone: tone,
-                accessibilityLabel: L("preferences.advanced_tracking.live_status.title")
-            )
-
-            VStack(alignment: .leading, spacing: 3) {
+        AdaptiveRow(leadingWidth: 200) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text("preferences.advanced_tracking.live_status.title")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(DesignSystem.Colors.primaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .font(.body.weight(.medium))
                 Text(detailText)
                     .font(DesignSystem.Typography.caption)
-                    .foregroundColor(DesignSystem.Colors.secondaryText)
-                    .lineLimit(3)
+                    .foregroundStyle(DesignSystem.Colors.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            StatusPill(statusText, systemImage: iconName, tone: tone)
         }
+        .padding(12)
+        .background(DesignSystem.Colors.inset, in: RoundedRectangle(cornerRadius: 10))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("preferences.advancedTracking.idleLiveStatus")
     }
 
     private var statusText: String {
@@ -1932,7 +1399,7 @@ private struct IdleDecisionCard: View {
         if runtime.isIdle {
             return String(
                 format: L("preferences.advanced_tracking.live_status.detail.away"),
-                formatDuration(seconds: samples.idleSeconds)
+                idleDuration(seconds: samples.idleSeconds)
             )
         }
         if runtime.suppressionMediaPlaying {
@@ -1948,9 +1415,12 @@ private struct IdleDecisionCard: View {
             return L("preferences.advanced_tracking.live_status.detail.returning")
         }
         let remainingSeconds = max(0, thresholdSeconds - samples.idleSeconds)
+        if remainingSeconds == 0 {
+            return L("preferences.advanced_tracking.live_status.detail.reached")
+        }
         return String(
             format: L("preferences.advanced_tracking.live_status.detail.active"),
-            formatDuration(seconds: remainingSeconds)
+            idleDuration(seconds: remainingSeconds)
         )
     }
 
@@ -1984,16 +1454,6 @@ private struct IdleDecisionCard: View {
             return "arrow.uturn.backward.circle"
         }
         return "keyboard"
-    }
-
-    private func formatDuration(seconds: Int) -> String {
-        let clamped = max(0, seconds)
-        let minutes = clamped / 60
-        let remaining = clamped % 60
-        if minutes > 0 {
-            return String(format: L("preferences.duration.minutes_seconds"), minutes, remaining)
-        }
-        return String(format: L("preferences.duration.seconds"), remaining)
     }
 }
 

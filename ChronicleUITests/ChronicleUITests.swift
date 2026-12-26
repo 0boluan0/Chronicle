@@ -525,6 +525,7 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 5) {
             app.scrollViews["preferences.page.scroll"].frame.intersects(liveDecision.frame)
         }, "The menu bar explanation should lead directly to the current idle decision.")
+        recordWindow(app, "42-idle")
         XCTAssertFalse(app.descendants(matching: .any)["popover.commandCenter"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["popover.positioning"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["popover.commandCenter.flow"].exists)
@@ -2911,6 +2912,23 @@ final class ChronicleUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["preferences.windowTitles.blocklistEmptyPath"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["preferences.advancedTracking.allowlistEmptyPath"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["preferences.captureProfiles.guidance"].exists)
+
+        let saver = app.buttons["preferences.captureProfiles.batterySaver"]
+        let defaults = app.buttons["preferences.advanced.restoreDefaults"]
+        XCTAssertTrue(revealControl(saver, in: preferencesScroll))
+        XCTAssertEqual(saver.label, surfaceLabel(english: "Battery Saver", simplifiedChinese: "省电"))
+        clickElement(saver, in: app)
+        XCTAssertTrue(waitUntil(timeout: 5) { saver.isSelected && defaults.isEnabled })
+        let idleLimit = app.descendants(matching: .any)["preferences.captureProfiles.impact.away"]
+        XCTAssertTrue(revealControl(idleLimit, in: preferencesScroll))
+        XCTAssertTrue(accessibilityText(idleLimit).contains(surfaceLabel(english: "7 min", simplifiedChinese: "7 分钟")))
+        recordWindow(app, "41-presets")
+        XCTAssertTrue(revealControl(defaults, in: preferencesScroll))
+        clickElement(defaults, in: app)
+        XCTAssertTrue(waitUntil(timeout: 5) {
+            app.buttons["preferences.captureProfiles.balanced"].isSelected && !saver.isSelected
+        })
+        XCTAssertTrue(accessibilityText(idleLimit).contains(surfaceLabel(english: "5 min", simplifiedChinese: "5 分钟")))
 
         app.terminate()
     }
