@@ -77,7 +77,7 @@ The Release-source drill is complementary evidence and cannot close this clean-a
 - Verify CSV export with default and custom columns.
 - Validate timezone boundaries on day/week range exports.
 - Confirm export folder bookmark recovery works after relaunch.
-- Confirm Export & Integrations restores folder bookmarks and displays the current last-export status after relaunch.
+- Confirm Export restores folder bookmarks and displays the current last-export status after relaunch.
 
 ## 4. Privacy and Telemetry
 

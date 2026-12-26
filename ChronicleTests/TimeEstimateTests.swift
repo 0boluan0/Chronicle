@@ -398,6 +398,10 @@ extension TimeEstimateTests {
             row(8, morning + 25_200, morning + 27_000, "Anki"),
             row(9, morning + 27_600, morning + 28_800, "Safari")
         ], tags: [], start: bounds.start, end: bounds.end)
+        let filter = TimeRecordFilter.kind(.study)
+        let courses = data.slices.compactMap(filter.match)
+        XCTAssertEqual(courses.count, 3)
+        XCTAssertEqual(courses.reduce(0) { $0 + $1.seconds }, 3 * 3_600 + 10 * 60)
         let year = DateRangeMode.year.bounds(for: date)
         // Force all secondary metrics to display minutes as well as four-digit hours.
         let studyEnd = year.start + 3_950 * 3_600 + 48 * 60
@@ -436,6 +440,14 @@ extension TimeEstimateTests {
                                                 dark: !dark, width: width + 36, heights: 450...1_250)
                     XCTAssertEqual(size, alternate, "Switching appearance should not move the chart or the lists")
                 }
+            }
+            for dark in [false, true] {
+                let records = TimeRecordsView(data: data, filter: filter)
+                    .fixedSize()
+                    .environment(\.locale, language.currentLocale)
+                    .environment(\.colorScheme, dark ? .dark : .light)
+                try capture(records, name: "\(id)-records-\(dark ? "dark" : "light")", dark: dark,
+                            width: 660, heights: 460...560)
             }
             let menu = VStack(spacing: 12) {
                 MenuStudySummary(learning: nil)

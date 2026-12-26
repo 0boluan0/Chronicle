@@ -100,7 +100,7 @@ An older build without SQLCipher cannot read the current encrypted archive; it r
 - [x] SQLCipher is keyed first and `cipher_version` is validated before any schema access.
 - [x] Fresh, correct-key reopen, wrong-key fail-closed, plaintext migration, WAL preservation, and corrupt-file behavior are covered by tests.
 - [x] Launch succeeds with a copied archive created by the exact-tag `v1.0.5` Release-source safety build and representative production schema.
-- [ ] Pending Review, immutable snapshots, Timeline, Notes, Insights, and Export & Integrations still work.
+- [ ] Pending Review, immutable snapshots, Timeline, Notes, Work Patterns, and Export still work.
 - [x] Reviewed Markdown success/failure attempts persist in encrypted export history; plaintext exports remain clearly outside the archive boundary.
 - [ ] Health checks show no new critical issue.
 - [x] Release notes include migration and rollback notes.

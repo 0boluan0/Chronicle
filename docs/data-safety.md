@@ -40,7 +40,7 @@ These copies do not contain the Keychain key. An encrypted current-version Appli
 
 ### Portable encrypted archives
 
-For Mac replacement or off-device recovery, open **Preferences → Privacy → Portable encrypted archive** and create a `.chroniclearchive` while the source archive is healthy. Choose a passphrase of at least 12 characters and store it separately: Chronicle does not save it and cannot recover it. The portable file contains the complete encrypted Chronicle database, including history, reviews, notes, categories, and rules. It does not include UserDefaults settings, Keychain items, or ordinary files already exported outside Chronicle.
+For Mac replacement or off-device recovery, open **Settings → Privacy → Create Portable Archive…** and create a `.chroniclearchive` while the source archive is healthy. Choose a passphrase of at least 12 characters and store it separately: Chronicle does not save it and cannot recover it. The portable file contains the complete encrypted Chronicle database, including history, reviews, notes, categories, and rules. It does not include UserDefaults settings, Keychain items, or ordinary files already exported outside Chronicle.
 
 After the file has been fully verified and synchronized, Privacy remembers a local verification receipt containing only a version, random installation identifier, random content-revision identifier, and completion time. It never stores the portable file's path, filename, bookmark, passphrase, content counts, or encrypted hash. The status changes as soon as newer database content is committed and gives additional emphasis once those newer changes have remained uncovered for a week. A matching old receipt remains current when the database has not changed. Because Chronicle deliberately does not retain the destination, a green status means only that no newer Chronicle database revision has been recorded; it cannot prove that the saved file still exists or remains readable.
 
@@ -50,7 +50,7 @@ After confirmation, Chronicle re-verifies the source before any Keychain or runt
 
 For a healthy replacement, the previous primary and side files remain at receipt-owned recovery names until the restore candidate completes its first full launch validation, including schema migrations, index/default repair, and encrypted installation-identity validation. If any part of that validation fails, Chronicle atomically restores the exact previously usable archive, records a terminal rollback state so later launches do not retry the failed replacement, and retains the failed candidate under its hidden receipt-owned name for diagnostics. After the previous archive reopens successfully, Chronicle presents a warning until you acknowledge it and offers direct routes to Timeline and App Health; following either route also acknowledges the notice. A support package may record only the non-content recovery count, observation time, and whether the notice is pending—it never includes the recovery transaction ID, archive path, failed candidate, validation error text, or database contents. Only after validation succeeds does Chronicle take an exclusive maintenance lock, remove the exact old inodes, and reopen the validated database; if another Chronicle process is using the archive, cleanup is deferred without failing the launch.
 
-When recovery replaces an unreadable or otherwise unavailable local archive, the prior database and side files remain under hidden recovery names for support until Wipe Data removes them. Because that prior archive was not verified as usable, Chronicle does not promise to restore it automatically if the candidate fails its first full validation. Reopen Chronicle and verify Timeline, Notes, Insights, and Pending Review before deleting the portable copy. Restoring replaces the in-app database but preserves current settings and external exports.
+When recovery replaces an unreadable or otherwise unavailable local archive, the prior database and side files remain under hidden recovery names for support until you delete local data. Because that prior archive was not verified as usable, Chronicle does not promise to restore it automatically if the candidate fails its first full validation. Reopen Chronicle and verify Timeline, Notes, Work Patterns, and Pending Review before deleting the portable copy. Restoring replaces the in-app database but preserves current settings and external exports.
 
 ### Recovery before local settings start
 
@@ -60,7 +60,7 @@ Startup diagnostics are a separate minimal JSON format. They contain only the ge
 
 Markdown and CSV are useful human-readable exports, but they are plaintext and cannot be imported as a full Chronicle archive.
 
-For CSV and Timesheet exports, **Update unchanged Chronicle exports** never authorizes replacing an arbitrary same-name file. Chronicle keeps a local, path-free ownership receipt only after its coordinated writer commits a file, binding a unique receipt token, the destination directory, artifact type, filename, exact file identity, and SHA-256 of the installed bytes. A later update must still hold that exact token and match every field. If another export records a newer token, a stale operation cannot adopt or delete it. If the receipt is missing or corrupt, the file was edited or replaced, the target is a hard link or another unsupported type, or another process wins a filename race, Chronicle leaves every conflicting entry unchanged and atomically reserves a numbered copy such as `2025-01-15 (1).csv`. Turning the setting off always keeps both. These receipts are local settings and are not part of a portable encrypted archive; losing one only disables automatic replacement.
+For CSV and Timesheet exports, **Update unedited Chronicle exports** never authorizes replacing an arbitrary same-name file. Chronicle keeps a local, path-free ownership receipt only after its coordinated writer commits a file, binding a unique receipt token, the destination directory, artifact type, filename, exact file identity, and SHA-256 of the installed bytes. A later update must still hold that exact token and match every field. If another export records a newer token, a stale operation cannot adopt or delete it. If the receipt is missing or corrupt, the file was edited or replaced, the target is a hard link or another unsupported type, or another process wins a filename race, Chronicle leaves every conflicting entry unchanged and atomically reserves a numbered copy such as `2025-01-15 (1).csv`. Turning the setting off always keeps both. These receipts are local settings and are not part of a portable encrypted archive; losing one only disables automatic replacement.
 
 Chronicle persists only neutral last-export state for CSV and Timesheet: the artifact filename, whether it created a new file, updated a verified Chronicle file, or saved a numbered copy, and whether other conflicting files were preserved. It does not persist the localized success sentence or a destination path. Immediate and post-relaunch status therefore describe the same result in the currently selected language without replaying stale text or exposing a local path.
 
@@ -81,7 +81,7 @@ The sandbox-to-unsandboxed move also fails closed if a canonical destination sid
 ## Validate an upgrade (quick path)
 
 1. Confirm app launches normally.
-2. Open Pending Review, Timeline, Notes, Insights, and Export & Integrations; verify historical work blocks and review snapshots appear.
+2. Open Pending Review, Timeline, Notes, Work Patterns, and Export. Verify that historical work blocks and review snapshots appear.
 3. Complete a disposable review range containing a point or interval Note and confirm the immutable Note copy is visible in Timeline without exporting. Then edit the live Note in Notes and confirm the saved-review text is unchanged.
 4. Export one reviewed Markdown snapshot and one CSV file; confirm the Markdown attempt appears in export history.
 5. Confirm applications outside the window-title allowlist have app-level evidence only. If the privacy mode is not `Raw`, confirm ad-hoc activity exports do not contain raw titles; separately inspect reviewed Markdown because it intentionally preserves the exact title text confirmed in the immutable snapshot.
@@ -89,7 +89,7 @@ The sandbox-to-unsandboxed move also fails closed if a canonical destination sid
 
 ## Deleting reviewed raw evidence
 
-After a review is complete, Export & Integrations can permanently remove RawEvents and Activity evidence inside that reviewed time range. The immutable review snapshot, its titles, tags, boundaries, frozen point/interval Notes, overall review note, and any ordinary exported files remain available.
+After completing a review, you can permanently remove RawEvents and Activity evidence for the reviewed time range from the Export page. The immutable review snapshot, its titles, tags, boundaries, frozen point/interval Notes, overall review note, and any ordinary exported files remain available.
 
 If one Activity crosses both the deleted range and an adjacent retained range, Chronicle keeps the outside segment and records a small structural lineage edge (opaque source/child IDs plus the split timestamp). That edge contains no app name or window-title text; it exists only so raw evidence belonging to an adjacent, non-deleted snapshot can still be expanded. Deleting the middle review does not rewrite frozen snapshot JSON or erase evidence outside the selected half-open range.
 
@@ -118,7 +118,7 @@ Before testing a beta build or release candidate against real data:
 
 ## Data removal
 
-- In-app path: Preferences -> Privacy -> Wipe Data
+- In-app path: Settings → Privacy → Delete Chronicle Local Data…
 - Chronicle first offers to create a passphrase-protected portable archive and warns that deleting the device-only Keychain key makes ordinary Application Support copies unreadable; only the second confirmation exposes the permanent delete action.
 - This removes current and known legacy Chronicle database files, sidecars, migration and portable-recovery remnants, Chronicle's database-key service family (primary, pending, and previous/recovery items), persisted local settings (including folder bookmarks and local usage counters), and support packages stored in Chronicle's current or legacy Application Support folder. Keychain items are removed only after the database and other app-owned local files have been removed.
 - If a filesystem or Keychain step fails, Chronicle keeps ordinary archive access disabled in that process but leaves the wipe action available for a safe retry.

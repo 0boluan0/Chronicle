@@ -1,53 +1,74 @@
 <p align="center">
-  <img src="Chronicle/Assets.xcassets/Journal.appiconset/Journal-128.png" width="72" height="72" alt="">
+  <img src="Chronicle/Assets.xcassets/Journal.appiconset/Journal-256.png" width="80" height="80" alt="">
 </p>
 <h1 align="center">Chronicle</h1>
-<p align="center"><strong>How much time did I spend studying today? Which projects took up my week?</strong></p>
-<p align="center">A private, automatic time journal for macOS. No account, timer or daily review required.</p>
+<p align="center"><strong>How much did I study today? Which project took up my week?</strong></p>
+<p align="center">A private time journal for macOS. It runs in the menu bar, with no timers to start and no daily review required.</p>
 <p align="center">
   <a href="https://github.com/0boluan0/Chronicle/releases/latest"><strong>Download for Mac</strong></a>
   &nbsp; · &nbsp; <a href="README.zh-CN.md">简体中文</a>
+  &nbsp; · &nbsp; <a href="docs/releases/v1.2.1.md">What’s new</a>
   &nbsp; · &nbsp; <a href="docs/time-estimates.md">How it counts</a>
   &nbsp; · &nbsp; <a href="docs/privacy-and-permissions.md">Privacy</a>
-  &nbsp; · &nbsp; <a href="https://github.com/0boluan0/Chronicle/actions/workflows/ci.yml">CI</a>
 </p>
 
-> **Installing 1.2.0** · Signed with Developer ID. Apple notarization is incomplete. Gatekeeper blocked the app in our check. Verify the [release checksum](https://github.com/0boluan0/Chronicle/releases/tag/v1.2.0) and read [Apple’s safety guidance](https://support.apple.com/en-us/102445) before opening.
+> **Before you install** · [Version 1.2.1](https://github.com/0boluan0/Chronicle/releases/tag/v1.2.1) is signed with Developer ID and has not been notarized by Apple. Gatekeeper blocked the app in testing. Verify the checksum and read [Apple’s safety guidance](https://support.apple.com/en-us/102445).
 
 <p align="center">
-  <img src="docs/images/overview-en.png" width="804" alt="Time overview showing 3 hours 40 minutes of study and practice, 2 hours 10 minutes of projects, an hourly chart and a breakdown by course">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/overview-en-light.png">
+    <img src="docs/images/overview-en.png" width="804" alt="Overview shows 3 hours 40 minutes of study and practice and 2 hours 10 minutes of project work, followed by an hourly chart and time by subject and activity.">
+  </picture>
 </p>
-<p align="center"><sub>Native macOS interface with sample records. In this example, study includes 30 minutes of practice.</sub></p>
+<p align="center"><sub>Sample day · 1h 30m on ST447 and 2h 10m on the Atlas project.</sub></p>
 
-## Start once, come back in a month
+## Where did those 3 hours and 40 minutes go?
 
-1. **Install.** Download the DMG and its matching checksum from [GitHub Releases](https://github.com/0boluan0/Chronicle/releases/latest). Read the release's signing and notarization status. Drag Chronicle into Applications and open it.
-2. **Keep it running.** Finish setup and select **Start Chronicle when I sign in**. Closing the main window leaves recording in the menu bar. Quitting stops it.
-3. **Choose the detail.** App names work immediately. To distinguish a lecture from another tab in the same browser, add that browser or reader in **Settings → Privacy**, enable title capture, choose **Full title**, and grant Accessibility access. Full titles can contain private text.
-4. **Check your time.** Click the menu bar for today's learning total. Open **Time overview** with ⌘0 from Chronicle. Switch between day, week, month and year. Select a total, bar or subject to see its underlying intervals.
+From 9 to 10:30 you read **ST447** lecture notes. At 11 you spend an hour on **machine learning**. Another 40 minutes of **quantum mechanics** brings the total to 3h 10m of study and research. The last 30 minutes come from practicing with Anki.
 
-Chronicle runs on macOS 14 or later, on Apple silicon and Intel. To check a download, place both files in the same folder and run `shasum -a 256 -c Chronicle-v1.2.1.dmg.sha256` there, substituting the version you downloaded.
+| In Overview | What it counts | Sample day |
+| --- | --- | ---: |
+| Study & practice | Study and research, plus practice | **3h 40m** |
+| Project work | Time on Atlas | 2h 10m |
+| Study + projects | Study and practice, plus project work | **5h 50m** |
+| Deep work | Study and research, plus project work | 5h 20m |
 
-## What the numbers mean
+Each recorded second belongs to one activity. The totals overlap because they group activities differently. Deep work describes the kind of work you did. It can’t measure concentration. You’ll find email under Routine work, alongside separate totals for leisure, idle time and unclassified activity.
 
-| Question | What Chronicle counts |
-| --- | --- |
-| How long did I study? | Course and research time plus practice. A course mentioned in an email stays under routine work. |
-| Where did that time go? | Recognised course codes, subjects, project names and practice apps. Select a label to inspect the source, change a category or remember an exact match. |
-| How much was deep work? | Study and research plus project work. This describes the kind of activity, without measuring attention. |
-| What can I use in my weekly report? | Select **Week → Weekly report notes** for daily totals and time by subject. Preview before copying. Leisure, idle and unclassified time are hidden by default. Raw titles and personal notes stay out of both versions. |
+<details>
+<summary>See the three records behind Study &amp; research</summary>
 
-These totals overlap. Each recorded second belongs to one activity category. Gaps stay blank, idle time is separate, and uncertain browsing remains unclassified. A short return to the same study document can count as likely reading. Turn that estimate off under **How time is estimated**.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/records-en-light.png">
+    <img src="docs/images/records-en.png" width="660" alt="Sample course records with the apps, window titles, time intervals and reasons for each category">
+  </picture>
+</p>
 
-**Stepping away?** The first five minutes without input can still count toward the current app by default. Media playback and keep-active rules may extend that time. Lock your Mac or pause tracking to end the interval immediately.
+In the main window, press **⌘0** for Overview. Select a total, bar or subject to inspect the intervals. Choose **Edit** on an unreviewed record to correct it once or remember that exact title in the same app.
+</details>
 
-The optional journal keeps a separate record of confirmed work. Add a note, include offline work manually, or refine a block in **Pending Review**. Reviewed snapshots keep the context you confirmed. Export to Markdown or CSV when useful.
+## Set up once, come back in a month
 
-## Your Mac, your archive
+1. **Leave Chronicle in the menu bar.** Select **Open Chronicle at login** during setup. Closing the window keeps recording active. Quitting the app stops it.
+2. **Choose what to record.** App names and timing are enough to start. To tell two courses in the same browser apart, add trusted apps in **Settings → Privacy**. Enable **Record window titles for selected apps**, choose **Full title** and grant Accessibility access. Titles can contain private text. **Fingerprint** lets Chronicle recognize a title it has seen before, but it can’t read a new course name.
+3. **Check your time when you like.** Click the Chronicle icon in the menu bar for today’s study total. Open **Overview** to explore a day, week, month or year. **Week → Weekly notes** gives you a breakdown by subject and day. It leaves out raw window titles and personal notes. Check course, project and app names before sharing.
 
-Activity data is stored locally. Chronicle does not sync or upload your history. It records foreground apps and timing, without screenshots, keystrokes or document indexing. Window titles are off by default. The default private fingerprint cannot reveal a new course name. You can still apply [local tags and rules](docs/time-estimates.md#teaching-chronicle-your-labels).
+**Stepping away?** By default the first five minutes without input can still count toward the current app. Media playback and keep-active rules may extend that time. Lock your Mac or pause recording to end the interval immediately. A short pause followed by a return to the same study document can count as reading. You can turn this off under **How the totals work**.
 
-The SQLCipher database lives in `~/Library/Application Support/Chronicle`. Its key is stored in the Mac’s Keychain. Before moving to another Mac, create and verify a **passphrase-protected portable archive** in Privacy. Keep the passphrase separately. Text reports and CSVs are ordinary files wherever you choose to save them.
+**Working offline?** Use **Add Offline Time** and organize those sessions with your notes in **Pending Review**. The automatic totals in Overview count only recorded Mac activity. Gaps stay blank.
+
+## Installation and storage
+
+Chronicle runs on macOS 14 or later on Apple silicon and Intel. Download the DMG and its matching `.sha256` file from [GitHub Releases](https://github.com/0boluan0/Chronicle/releases/latest). To check that the download matches the published file, run this command in the folder containing both files.
+
+```sh
+shasum -a 256 -c Chronicle-v1.2.1.dmg.sha256
+```
+
+Back up your history and quit Chronicle before upgrading. Once you’ve checked the source and reviewed the installation warning, open the disk image and drag Chronicle into Applications.
+
+Activity data is stored locally. Chronicle does not sync or upload your history, take screenshots, record keystrokes or index documents. The SQLCipher database lives in `~/Library/Application Support/Chronicle`. Its key stays in the Mac’s Keychain. Before moving to another Mac, create and verify a portable archive in **Settings → Privacy** and keep the passphrase separately. Markdown and CSV exports are ordinary files in the folder you choose.
 
 [Permissions and removal](docs/privacy-and-permissions.md) · [Backup and recovery](docs/data-safety.md) · [Upgrade notes](docs/migrations-and-upgrades.md)
 
@@ -55,7 +76,7 @@ The SQLCipher database lives in `~/Library/Application Support/Chronicle`. Its k
 
 Current source version: `1.2.1` (build `10`).
 
-Open `Chronicle.xcodeproj` in Xcode and run the **Chronicle** scheme. CI uses Xcode 26.2 and the checked-in Swift package resolution. The script below runs the unit suite using isolated preferences.
+Open `Chronicle.xcodeproj` in Xcode and run the **Chronicle** scheme. [CI](https://github.com/0boluan0/Chronicle/actions/workflows/ci.yml) uses Xcode 26.2 and the checked-in Swift package resolution. The unit suite runs with isolated preferences.
 
 ```sh
 ./script/run_unit_tests.sh
