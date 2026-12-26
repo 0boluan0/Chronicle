@@ -769,6 +769,7 @@ struct ReportsWorkspaceView: View {
             csvDestinationSummary
             csvDestinationControls
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("reports.csv.destination")
     }
 
@@ -1217,6 +1218,7 @@ struct ReportsWorkspaceView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("reports.reviewReminder")
     }
 

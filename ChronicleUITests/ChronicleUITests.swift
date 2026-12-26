@@ -372,8 +372,13 @@ final class ChronicleUITests: XCTestCase {
         let idleDuration = app.descendants(matching: .any)["popover.todaySummary.idle"]
         XCTAssertTrue(activeDuration.waitForExistence(timeout: 5))
         XCTAssertTrue(idleDuration.waitForExistence(timeout: 5))
-        for metric in [activeDuration, idleDuration] {
-            XCTAssertEqual(metric.value as? String, expectedZeroDuration)
+        for (metric, title) in [
+            (activeDuration, surfaceLabel(english: "Active", simplifiedChinese: "活动")),
+            (idleDuration, surfaceLabel(english: "Idle", simplifiedChinese: "空闲"))
+        ] {
+            let description = accessibilityText(metric)
+            XCTAssertTrue(description.contains(title), description)
+            XCTAssertTrue(description.contains(expectedZeroDuration), description)
         }
 
         clickElement(quickNote, in: app)
@@ -2845,22 +2850,22 @@ final class ChronicleUITests: XCTestCase {
 
     func testOnboardingGuidedSetupSurfaceSmoke() throws {
         let workspace = try makeWorkspace(language: surfaceLanguage)
+        // Keep one normal window open while testing the app-menu route. Closing
+        // the last one intentionally turns Chronicle into a menu-bar accessory.
         let app = makeApp(
-            route: "welcome",
+            route: "dashboard",
             language: surfaceLanguage,
             workspace: workspace,
             resetState: true
         )
+        let unconfigured = try PropertyListSerialization.data(
+            fromPropertyList: ["onboarding.completed": false], format: .binary, options: 0
+        )
+        app.launchEnvironment["CHRONICLE_UI_TEST_DEFAULTS_FIXTURE_BASE64"] = unconfigured.base64EncodedString()
         app.launch()
-
+        let dashboard = app.buttons["dashboard.openPreferences"]
+        XCTAssertTrue(dashboard.waitForExistence(timeout: 10))
         let onboardingValuePage = app.descendants(matching: .any)["onboarding.page.value"]
-        XCTAssertTrue(onboardingValuePage.waitForExistence(timeout: 10))
-        app.typeKey(.escape, modifierFlags: [])
-        XCTAssertTrue(waitUntil(timeout: 5) {
-            !onboardingValuePage.exists || (app.state == .runningBackground &&
-                !app.buttons["onboarding.next.value"].isHittable)
-        })
-        app.activate()
         let chronicleMenus = app.menuBars.menuBarItems.matching(
             NSPredicate(format: "title == %@", "Chronicle")
         )
@@ -2871,6 +2876,14 @@ final class ChronicleUITests: XCTestCase {
         let reopenWelcome = app.menuItems[
             surfaceLabel(english: "Welcome…", simplifiedChinese: "欢迎…")
         ]
+        XCTAssertTrue(reopenWelcome.waitForExistence(timeout: 5))
+        reopenWelcome.click()
+        XCTAssertTrue(onboardingValuePage.waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitUntil(timeout: 5) {
+            !onboardingValuePage.exists && dashboard.isHittable
+        })
+        chronicleMenu.click()
         XCTAssertTrue(reopenWelcome.waitForExistence(timeout: 5))
         reopenWelcome.click()
         XCTAssertTrue(onboardingValuePage.waitForExistence(timeout: 5))

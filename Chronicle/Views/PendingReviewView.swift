@@ -1178,6 +1178,7 @@ struct PendingReviewView: View {
                 }
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pendingReview.notes")
     }
 

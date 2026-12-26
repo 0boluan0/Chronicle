@@ -652,8 +652,9 @@ struct ContentView: View {
         }
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(L(title))
-        .accessibilityValue(value)
+        // VoiceOver can drop AXValue on a group of static text. Keep the
+        // duration and its metric together in a single announcement.
+        .accessibilityLabel(Text(verbatim: "\(L(title)), \(value)"))
         .accessibilityIdentifier(identifier)
     }
 

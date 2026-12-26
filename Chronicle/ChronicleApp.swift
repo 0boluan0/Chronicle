@@ -250,6 +250,21 @@ private struct ArchiveStartupProtectedRoot<Content: View>: View {
     }
 }
 
+private extension Scene {
+    /// Only the router knows whether this launch needs Welcome, a recovery
+    /// surface, or just the menu bar. Keep macOS 14's AppKit delegate fallback.
+    func openedByChronicle() -> some Scene {
+        // SceneBuilder has no if/else overload. Its availability wrapper lets
+        // both branches return the same scene type without duplicating a window.
+        if #available(macOS 15.0, *) {
+            return SceneBuilder.buildOptional(
+                SceneBuilder.buildLimitedAvailability(self.defaultLaunchBehavior(.suppressed))
+            )
+        }
+        return SceneBuilder.buildOptional(SceneBuilder.buildLimitedAvailability(self))
+    }
+}
+
 @main
 struct ChronicleApp: App {
     // This process-local coordinator has no storage dependency. AppDelegate starts its
@@ -269,6 +284,7 @@ struct ChronicleApp: App {
             width: AppWindowMetrics.dashboardDefault.width,
             height: AppWindowMetrics.dashboardDefault.height
         )
+        .openedByChronicle()
         .commands {
             AppWindowRouterCommands(
                 archiveStartupCoordinator: archiveStartupCoordinator
@@ -286,6 +302,7 @@ struct ChronicleApp: App {
             width: AppWindowMetrics.preferencesDefault.width,
             height: AppWindowMetrics.preferencesDefault.height
         )
+        .openedByChronicle()
 
         Window("Welcome", id: AppWindowSceneID.welcome) {
             ArchiveStartupProtectedRoot(
@@ -298,5 +315,6 @@ struct ChronicleApp: App {
             width: AppWindowMetrics.welcomeDefault.width,
             height: AppWindowMetrics.welcomeDefault.height
         )
+        .openedByChronicle()
     }
 }
